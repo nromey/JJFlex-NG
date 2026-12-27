@@ -236,7 +236,6 @@ namespace JJFlexWpf
             }
             double? n = NumberOf(lever);
             if (n == null) return "";
-            if (lever.Kind == NoiseLeverKind.RadioLevel) return RadioLevelText(lever.EngineId, (int)n.Value);
             if (lever.EngineId == "deepfilternet3" && lever.Key == "attenuation_limit_db" && n.Value >= 100)
                 return Lexicon.Get("audio.noise_surface.unlimited");
             string number = n.Value.ToString(lever.Descriptor is { Step: < 0.1 } x && !IsPercent(x) ? "0.###" : "0.#", CultureInfo.InvariantCulture);
@@ -698,6 +697,15 @@ namespace JJFlexWpf
             _levelShadow.Clear();
         }
 
+        /// <summary>
+        /// Say a radio level once the radio has had time to refuse it (#1553).
+        /// A level that still reads as asked is said plainly. FlexLib writes
+        /// its own copy first and the radio never acknowledges a level, so that
+        /// is all an accepted one can show; a refused one comes straight back
+        /// (measured on an 8600, 2026-12-27) and is corrected, here or at the
+        /// second look. "Couldn't confirm" is only for a request that never
+        /// left the rig's queue.
+        /// </summary>
         private void SayLevelOnceAnswered(NoiseLever lever, DenoiseEngineEntry e, INoiseRadio r)
         {
             if (r.LevelAnswerMs <= 0) { SpeakLever(lever, e, null); return; }
@@ -713,14 +721,12 @@ namespace JJFlexWpf
                 {
                     _levelAnswers.Remove(e.Id);
                     if (_radio() != r || !ReferenceEquals(asked.Slice, r.SliceIdentity)) return;
-                    // A drained queue only permits a comparison. It cannot
-                    // tell us whether the radio received or accepted anything.
+                    // Until the request leaves the queue, a level that reads
+                    // as before says nothing about a refusal.
                     if (!drain.IsCompletedSuccessfully || !drain.Result)
                     {
                         if (tries > 0) { Look(tries - 1); return; }
-                        // Stop stepping from the request, but keep its identity
-                        // in case the local copy catches up after this timeout.
-                        _levelShadow[e.Id] = (asked.Level, long.MinValue, asked.Slice);
+                        _levelShadow.Remove(e.Id);   // the next step goes from what the radio holds
                         if (_operatorActions == actions)
                             Say(L("audio.noise_surface.level_unknown", ("engine", NameOf(e.Id))), SpeechSubject.NoiseLevel);
                         return;
@@ -740,24 +746,11 @@ namespace JJFlexWpf
                     }
 
                     if (tries < 0) return;
-                    if (_operatorActions == actions)
-                    {
-                        if (r.LevelReadConfirmsWrite) SpeakLever(lever, e, null);
-                        else Say(L("audio.noise_surface.level_requested", ("engine", NameOf(e.Id)),
-                            ("value", asked.Level)), SpeechSubject.NoiseLevel);
-                    }
+                    if (_operatorActions == actions) SpeakLever(lever, e, null);
                     if (e.Level.ReportedBack) Look(-1);
                 });
             }
         }
-
-        // Even after the step shadow expires the library can still be
-        // returning our own write. Qualify it in readouts as well as replies.
-        private string RadioLevelText(string id, int level) =>
-            _radio() is { LevelReadConfirmsWrite: false } r && _levelShadow.TryGetValue(id, out var asked)
-                && ReferenceEquals(asked.Slice, r.SliceIdentity) && asked.Level == level
-                ? L("audio.noise_surface.level_unconfirmed", ("value", level))
-                : level.ToString(CultureInfo.InvariantCulture);
 
         private bool Write(NoiseLever lever, DenoiseEngineEntry e, EngineSettingValue value, string source)
         {
@@ -1049,7 +1042,7 @@ namespace JJFlexWpf
                 {
                     string name = Lexicon.Get(e.LabelKey);
                     radioItems.Add(e.Level != null && ReadRadioLevel(e) is int level
-                        ? L("audio.noise_surface.active.radio_item", ("engine", name), ("level", RadioLevelText(e.Id, level))) : name);
+                        ? L("audio.noise_surface.active.radio_item", ("engine", name), ("level", level)) : name);
                 }
             var pcItems = new List<string>();
             foreach (var family in new[] { DenoiseFamily.Spectral, DenoiseFamily.Neural })

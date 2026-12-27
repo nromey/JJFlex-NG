@@ -45,7 +45,6 @@ internal sealed class NoiseFixture : IDisposable
         public int LevelAnswerMs { get; set; }
         public bool LevelWriteSent { get; set; } = true;
         public System.Threading.Tasks.Task<bool> LevelWriteDrain => System.Threading.Tasks.Task.FromResult(LevelWriteSent);
-        public bool LevelReadConfirmsWrite { get; set; } = true;
         public string? CapabilityRefusal(RadioCapability c) => Refused.TryGetValue(c, out var why) ? why : null;
         public bool CapabilityClosed(RadioCapability c) => Refused.ContainsKey(c);
         public bool ClosedByHardware(RadioCapability c) => Refused.TryGetValue(c, out var why) && why.Contains("model");

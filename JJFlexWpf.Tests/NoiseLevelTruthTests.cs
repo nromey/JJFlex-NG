@@ -267,20 +267,37 @@ public sealed class NoiseLevelTruthTests
     }
 
     [Fact]
-    public void An_optimistic_copy_only_allows_an_unconfirmed_answer()
+    public void A_level_that_still_reads_as_asked_shows_the_plain_number_everywhere()
     {
         var (f, keys) = On(StandardNr, 50);
         using (f)
         {
-            f.Radio.LevelReadConfirmsWrite = false;
+            var lever = f.Noise.CurrentLever!;
+            string item = Lexicon.Get("audio.noise_surface.active.radio_item", ("engine", EngineName(StandardNr)), ("level", 55));
             keys.Handle(Keys.Up);
+            Assert.Equal("55", f.Noise.ValueText(lever));   // while the answer is still awaited
             f.Clock.RunAll();
-            Assert.Equal(55, f.Radio.Levels[StandardNr]);
-            Assert.Contains("unconfirmed", Assert.Single(f.Spoken.Said).Text);
-            Assert.Contains("55", f.Spoken.Last);
-            Assert.Contains("unconfirmed", f.Noise.ValueText(f.Noise.CurrentLever!));
+            Assert.Equal(Level(StandardNr, 55), Assert.Single(f.Spoken.Said).Text);
+            Assert.Equal("55", f.Noise.ValueText(lever));
+            f.Clock.RunAll();                               // and after the second look
+            Assert.Equal("55", f.Noise.ValueText(lever));
+            f.Spoken.Clear();
+            f.Noise.SpeakActive();
+            Assert.Contains(item, f.Spoken.Last);
+        }
+    }
+
+    [Fact]
+    public void A_correction_is_still_said_after_another_key()
+    {
+        var (f, keys) = On(StandardNr, 50);
+        using (f)
+        {
+            keys.Handle(Keys.Up);
+            f.Noise.NoteOperatorAction("a key");
             f.Radio.Levels[StandardNr] = 50;
             f.Clock.RunAll();
+            Assert.Contains(Refused, f.Spoken.Last);
             Assert.Contains(Level(StandardNr, 50), f.Spoken.Last);
         }
     }

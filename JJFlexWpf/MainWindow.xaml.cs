@@ -9699,14 +9699,18 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// For actions without a queue outcome, count the choice before asking.
-    /// The overload for direct mode requests counts only accepted requests. Counting at each road separately let one road forget
+    /// For an action that cannot say whether it was queued: count the choice,
+    /// then ask. A plain mode request uses the overload above, which counts it
+    /// only once it is queued.
+    /// </summary>
+    /// <remarks>
+    /// Counting at each road separately let one road forget
     /// (Codex, round 2: the band jump's 60 m correction), and a text search for
     /// roads could be evaded. A structural test (Radios.Tests'
     /// ModeRequestFunnelTests) finds every mode write, 60 m correction and
     /// memory recall in the WPF project and the app's VB files and fails on one
-    /// made outside this call.
-    /// </summary>
+    /// made outside these calls.
+    /// </remarks>
     /// <param name="ask">The request itself, run at once, on the operator's action: a write of the mode, a 60 m correction, a memory recalled.</param>
     public void AskRadioForMode(Action ask)
     {

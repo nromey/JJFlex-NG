@@ -4861,13 +4861,11 @@ namespace Radios.Tests
                 "settings.mode_layer.closed",
                 "settings.mode_layer.restored",
                 "settings.mode_layer.restored_nothing",
-                // Mode request refusals (#518) and uncertain level replies (#1553).
+                // Mode request refusals (#518) and an unsent level (#1553).
                 "settings.mode_layer.transmitting",
                 "settings.mode_layer.no_slice",
                 "settings.mode_layer.stopped",
                 "audio.noise_surface.level_unknown",
-                "audio.noise_surface.level_requested",
-                "audio.noise_surface.level_unconfirmed",
                 "settings.mode_help.usb",
                 "settings.mode_help.lsb",
                 "settings.mode_help.cw",

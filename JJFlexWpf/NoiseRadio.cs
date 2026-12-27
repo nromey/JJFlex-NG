@@ -47,8 +47,6 @@ namespace JJFlexWpf
         int LevelAnswerMs => 0;
         /// <summary>The queue marker for the last write. Capture it before another engine writes.</summary>
         Task<bool> LevelWriteDrain => Task.FromResult(true);
-        /// <summary>False for FlexLib, whose setter updates its copy before sending the command.</summary>
-        bool LevelReadConfirmsWrite => false;
         /// <summary>Why a write of this capability would be refused, hardware first, then the licence; null when it is open.</summary>
         string? CapabilityRefusal(RadioCapability capability);
         /// <summary>Whether the capability is shut on this radio (for the marker on a menu row or list entry).</summary>
