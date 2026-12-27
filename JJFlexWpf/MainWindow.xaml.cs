@@ -9576,8 +9576,9 @@ public partial class MainWindow : UserControl
             // Interrupt, as the band step does (#1546): queued, the sentence
             // was withdrawn with the one the key press had just cut short, and
             // about every other channel was never said. Keyed so a newer stop
-            // retires an unheard older one.
-            ScreenReaderOutput.Speak(stop.Arrival, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Terse,
+            // retires an unheard older one. A transmit warning or refusal is
+            // not cut: the stop follows it.
+            ScreenReaderOutput.SpeakYieldingToSafety(stop.Arrival, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.SixtyMeterStop);
             return;
         }

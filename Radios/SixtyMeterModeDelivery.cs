@@ -65,7 +65,11 @@ namespace Radios
                 ? rig.RequestModeForTune(correction.RequiredMode, target)
                 : rig.RequestMode(correction.RequiredMode);
             string sentence = Compose(arrival, correction, outcome);
-            ScreenReaderOutput.Speak(sentence, intent, VerbosityLevel.Terse, subject: SpeechSubject.SixtyMeterStop);
+            // An interrupting stop never cuts a transmit warning or refusal (#1546).
+            if (intent == SpeechIntent.Interrupt)
+                ScreenReaderOutput.SpeakYieldingToSafety(sentence, VerbosityLevel.Terse, SpeechSubject.SixtyMeterStop);
+            else
+                ScreenReaderOutput.Speak(sentence, intent, VerbosityLevel.Terse, subject: SpeechSubject.SixtyMeterStop);
             return sentence;
         }
     }

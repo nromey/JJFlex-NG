@@ -24,6 +24,7 @@ public sealed class SixtyMeterStepSpeechTests : IDisposable
     private readonly string _transcript = Path.Combine(Path.GetTempPath(), "jjflex-60m-step-" + Guid.NewGuid().ToString("N") + ".jsonl");
     private readonly TuningDoorTargetTests.Station _s;
     private readonly VerbosityLevel _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
+    private const string Warning = "Transmit stopped.";
 
     public SixtyMeterStepSpeechTests()
     {
@@ -34,6 +35,7 @@ public sealed class SixtyMeterStepSpeechTests : IDisposable
         _s = new TuningDoorTargetTests.Station(split: false);
         typeof(MainWindow).GetField("_radioPowerOn", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_s.Main, true);
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+        SpeechStateReset.Now();
         OutputChannelRecorder.Configure(render: false, record: true, explicitPath: _transcript);
     }
 
@@ -41,6 +43,7 @@ public sealed class SixtyMeterStepSpeechTests : IDisposable
     {
         OutputChannelRecorder.Configure(render: false, record: false);
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
+        SpeechStateReset.Now();
         _s.Dispose();
         try { File.Delete(_transcript); } catch { }
     }
@@ -53,13 +56,32 @@ public sealed class SixtyMeterStepSpeechTests : IDisposable
         try { _s.Slices[0].StatusUpdate("mode=" + mode); } catch (Exception) { /* no filter adapter in the fixture */ }
 
         _s.Main.SixtyMeterChannelNavigate(+1);
-        OutputChannelRecorder.Configure(render: false, record: false);
-
-        var said = File.ReadAllLines(_transcript).Select(l => JsonDocument.Parse(l).RootElement)
-            .Where(e => e.GetProperty("event").GetString() == "speech").ToArray();
-        var e = Assert.Single(said);
+        var e = Assert.Single(Said());
         Assert.Contains("Channel 2", e.GetProperty("text").GetString(), StringComparison.Ordinal);
         Assert.Equal(mode == "LSB", e.GetProperty("text").GetString()!.Contains("switching to USB", StringComparison.Ordinal));
         Assert.Equal("Interrupt", e.GetProperty("intent").GetString(), ignoreCase: true);
+    }
+
+    /// <summary>A step on either road leaves a transmit warning or a transmit refusal whole (repair round 1).</summary>
+    [Theory]
+    [InlineData("USB", true)]
+    [InlineData("LSB", true)]
+    [InlineData("USB", false)]
+    [InlineData("LSB", false)]
+    public void A_channel_step_does_not_cut_a_transmit_warning_or_refusal(string mode, bool warning)
+    {
+        try { _s.Slices[0].StatusUpdate("mode=" + mode); } catch (Exception) { /* no filter adapter in the fixture */ }
+        ScreenReaderOutput.Speak(Warning, warning ? Radios.Speech.SpeechIntent.Urgent : Radios.Speech.SpeechIntent.Interrupt,
+            VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TransmitKeyRefused);
+
+        _s.Main.SixtyMeterChannelNavigate(+1);
+        Assert.Equal(Warning, Assert.Single(Said()).GetProperty("text").GetString());
+    }
+
+    private JsonElement[] Said()
+    {
+        OutputChannelRecorder.Configure(render: false, record: false);
+        return File.ReadAllLines(_transcript).Select(l => JsonDocument.Parse(l).RootElement)
+            .Where(e => e.GetProperty("event").GetString() == "speech").ToArray();
     }
 }

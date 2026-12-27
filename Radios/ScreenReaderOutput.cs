@@ -644,7 +644,8 @@ namespace Radios
 
         /// <summary>
         /// An interrupting one-shot that WAITS for the safety speaking turn
-        /// instead of cutting it (#778b round five). With no transmit-safety
+        /// instead of cutting it (#778b round five), and for a transmit refusal
+        /// being said (#1546). With no transmit-safety
         /// sentence or alarm holding the turn, and none waiting for it, this
         /// is <see cref="Speak(string, Speech.SpeechIntent, VerbosityLevel, string?, Speech.SpeechCoalesceKind, string?, bool, Func{bool}?, string, int, string)"/>
         /// with <see cref="Speech.SpeechIntent.Interrupt"/>, spoken at once.
@@ -654,8 +655,8 @@ namespace Radios
         /// </summary>
         /// <remarks>
         /// For speech that must be heard at Off and must never take the reader
-        /// from a safety announcement: today, a value layer's refusal when its
-        /// tone cannot sound. Opt-in; no other speech changes.
+        /// from a safety announcement: a value layer's refusal when its tone
+        /// cannot sound, a 60 meter channel step. Opt-in; no other speech changes.
         /// </remarks>
         public static void SpeakYieldingToSafety(
             string message,

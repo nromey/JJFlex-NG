@@ -78,6 +78,53 @@ namespace Radios.Tests
             Assert.Equal(0, _arbiter.YieldingToSafetyCount);
         }
 
+        private const string Rules = "Transmitting is not allowed on this frequency.";
+        private static string Step(int channel) => "60 meter Channel " + channel + ", USB";
+
+        private void StepTo(int channel)
+            => _arbiter.EmitYieldingToSafety(Step(channel), VerbosityLevel.Terse, "ChannelStep", SpeechSubject.SixtyMeterStop);
+
+        private void RefuseTransmit()
+            => _arbiter.Emit(Rules, interrupt: true, SpeechIntent.Interrupt, VerbosityLevel.Critical, "TransmitRules",
+                SpeechSubject.TransmitKeyRefused);
+
+        /// <summary>#1546, repair round 1: a transmit refusal takes no safety turn, and is waited for all the same.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void During_a_transmit_refusal_the_newest_channel_step_waits_and_is_said_after_it(bool tracked)
+        {
+            _tracked = tracked;
+            RefuseTransmit();
+            _clock.Advance(300);
+            StepTo(2);
+            StepTo(3);
+            Assert.Equal(new[] { Rules }, Messages);
+
+            if (tracked) Complete(Rules);
+            _clock.Advance(tracked ? 200 : 15000);
+            Assert.Equal(new[] { Rules, Step(3) }, Messages);
+        }
+
+        /// <summary>The channel key itself makes the reader drop the refusal; the step is said then, not when the refusal would have ended.</summary>
+        [Fact]
+        public void A_refusal_the_reader_dropped_holds_nobody()
+        {
+            RefuseTransmit();
+            StepTo(2);
+            _arbiter.OnOutcome(TicketOf(Rules), Rules, SpeechOutcome.Cancelled(1, Words(Rules), byUs: false, elapsedMs: 200));
+            _clock.Advance(100);
+            Assert.Equal(new[] { Rules, Step(2) }, Messages);
+        }
+
+        [Fact]
+        public void Ten_fast_steps_are_ten_sentences_each_at_once()
+        {
+            for (int i = 1; i <= 10; i++) { StepTo(i); _clock.Advance(80); }
+            Assert.Equal(Enumerable.Range(1, 10).Select(Step), Messages);
+            Assert.All(_calls, c => Assert.True(c.Interrupt));
+        }
+
         [Fact]
         public void During_an_alarm_it_does_not_cut_it_and_is_said_after_it()
         {

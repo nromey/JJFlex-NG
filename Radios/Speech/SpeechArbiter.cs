@@ -1244,7 +1244,8 @@ namespace Radios.Speech
             {
                 var now = _clock.UtcNow;
                 if (_yieldingToSafety.Count == 0 && _alarmPending.Count == 0
-                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now))
+                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now)
+                    && (subject == SpeechSubject.TransmitKeyRefused || !TransmitRefusalSoundingLocked(now)))
                 {
                     EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
                     return;
@@ -1275,10 +1276,31 @@ namespace Radios.Speech
 
                 Tracing.TraceLine(
                     $"SpeechArbiter: '{Clip(message)}' waits behind the safety turn rather than cutting it"
-                    + (_safety.Current != null ? $" ({_safety.Current})" : " (an alarm or a safety retry is waiting for it)")
+                    + (_safety.Current != null ? $" ({_safety.Current})"
+                        : TransmitRefusalSoundingLocked(now) ? " (a transmit refusal is being said)"
+                        : " (an alarm or a safety retry is waiting for it)")
                     + (subject != null ? $" [subject '{subject}']" : string.Empty), TraceLevel.Info);
                 ArmAlarmTimerLocked(now);
             }
+        }
+
+        /// <summary>
+        /// The interrupting transmit refusal being said (#1546, repair round 1):
+        /// its ticket, and when it is assumed over if nobody reports it. A
+        /// refusal is ordinary speech and takes no safety turn, but what yields
+        /// to safety speech yields to it too. Any later interrupt ends it.
+        /// </summary>
+        private long _refusalTicket;
+        private DateTime _refusalUntilUtc = DateTime.MinValue;
+
+        private bool TransmitRefusalSoundingLocked(DateTime now) => now < _refusalUntilUtc;
+
+        /// <summary>The refusal ended, or something else took the reader: what waited for it goes next.</summary>
+        private void EndTransmitRefusalLocked(DateTime now)
+        {
+            if (_refusalUntilUtc == DateTime.MinValue) return;
+            _refusalUntilUtc = DateTime.MinValue;
+            if (_yieldingToSafety.Count > 0) ArmAlarmTimerLocked(now);
         }
 
         private sealed class YieldingUtterance
@@ -2252,6 +2274,9 @@ namespace Radios.Speech
         private void ArmAlarmTimerLocked(DateTime now)
         {
             DateTime? ends = _safety.EndsAtUtc;
+            // Only what yields waits for a refusal; an alarm or a safety retry does not.
+            if (ends == null && _alarmPending.Count == 0 && !AnyProtectedAwaitingTurnLocked()
+                && TransmitRefusalSoundingLocked(now)) ends = _refusalUntilUtc;
             int due = ends == null ? 50 : Math.Max(50, (int)(ends.Value - now).TotalMilliseconds + 50);
             _alarmTimer?.Dispose();
             int generation = ++_alarmGeneration;
@@ -2403,7 +2428,7 @@ namespace Radios.Speech
                 // discard it.
                 if (_alarmPending.Count == 0 && !AnyProtectedAwaitingTurnLocked() && _yieldingToSafety.Count > 0)
                 {
-                    if (_safety.IsBusy(now)) ArmAlarmTimerLocked(now);
+                    if (_safety.IsBusy(now) || TransmitRefusalSoundingLocked(now)) ArmAlarmTimerLocked(now);
                     else ReleaseYieldingLocked(now);
                 }
                 else if (AnyTurnWaiterLocked()) ArmAlarmTimerLocked(now);
@@ -2667,6 +2692,7 @@ namespace Radios.Speech
 
                 KeepProtectedLocked("the operator silenced speech");
                 _readerBusyUntilUtc = DateTime.MinValue;
+                _refusalUntilUtc = DateTime.MinValue;
                 EndHoldLocked("the operator silenced speech", keepProtected: true);
 
                 // Alarms waiting their turn, and the one bounded retry, go
@@ -2860,6 +2886,12 @@ namespace Radios.Speech
             _safety.NoteOrdinaryInterruptCutTheReader(now);
             _interruptsReached++;
             _lastInterruptReachedUtc = now;
+            EndTransmitRefusalLocked(now);
+            if (subject == SpeechSubject.TransmitKeyRefused)
+            {
+                _refusalTicket = sounding.Tracked ? sounding.Ticket : 0;
+                _refusalUntilUtc = now.AddMilliseconds(sounding.Tracked ? SalvageCapMs : EstimateLocked(message));
+            }
 
             // The interrupt flushed the reader. Everything believed unspoken
             // is gone from its queue and must be re-queued, in order, behind
@@ -4108,6 +4140,8 @@ namespace Radios.Speech
                 // the CURRENT turn's own ticket may end the current turn.
                 OnSafetyOutcomeLocked(ticket, outcome, now);
 
+                if (ticket != 0 && ticket == _refusalTicket) EndTransmitRefusalLocked(now);
+
                 // And the alarm's own accounting, by ticket, whether or not
                 // that ticket owned the turn (blocker 2).
                 OnAlarmOutcomeLocked(ticket, outcome, now);
@@ -4586,6 +4620,9 @@ namespace Radios.Speech
             foreach (var entry in _pending.Values) entry.Timer?.Dispose();
             _pending.Clear();
             _composedOutcomes.Clear();
+
+            // The urgent warning or the discard cut a refusal being said.
+            _refusalUntilUtc = DateTime.MinValue;
 
             // Forget what was last spoken as well, so the next value after
             // an urgent warning always speaks rather than being suppressed
