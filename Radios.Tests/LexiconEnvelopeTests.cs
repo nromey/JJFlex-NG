@@ -4192,6 +4192,10 @@ namespace Radios.Tests
                 "settings.slice.split_transmit_on",
                 "settings.slice.transceive_at",
                 "settings.slice.transmit_at",
+                // #890: what Alt+Z did in CW.
+                "settings.zerobeat.did_not_move",
+                "settings.zerobeat.moved",
+                "settings.zerobeat.nothing_found",
                 "settings.split.on_both_sides",
                 // Junk box batch 34 (2026-12-15), #1364: a CW message key that
                 // would send nothing says so instead of "Sending". DRAFT.
@@ -5018,7 +5022,9 @@ namespace Radios.Tests
             // Five fewer (2954 to 2949): #1547 retired settings.slice.active,
             // split_rx_tx, transceive and transmit, and settings.split.on, for
             // sentences that carry the frequency and are classified from the start.
-            Assert.Equal(2949, unclassified);
+            // One fewer (2949 to 2948): #890 retired settings.zerobeat.done, said
+            // whether or not anything was found.
+            Assert.Equal(2948, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

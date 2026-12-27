@@ -856,7 +856,7 @@ public class FreqOutHandlers
     /// Format a frequency in Hz to a spoken string, respecting the units preference.
     /// Hz: "14.250.000", kHz: "14,225 kilohertz", MHz: "14.225 megahertz"
     /// </summary>
-    private string FormatFreqForSpeech(ulong freqHz)
+    internal string FormatFreqForSpeech(ulong freqHz)
     {
         switch (FrequencyUnits)
         {

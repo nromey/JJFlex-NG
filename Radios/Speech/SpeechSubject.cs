@@ -411,6 +411,12 @@ namespace Radios.Speech
         public const string ConnectLead = "connect-lead";
 
         /// <summary>
+        /// What Alt+Z did in CW (#890). It is said up to three seconds after
+        /// the key, so a second press replaces the first one's answer.
+        /// </summary>
+        public const string ZeroBeat = "zero-beat";
+
+        /// <summary>
         /// How a connect attempt the operator stopped ended: "Connection
         /// attempt cancelled", or the five-minute ceiling's own sentence. The
         /// Connecting window does not say it; it hands it to

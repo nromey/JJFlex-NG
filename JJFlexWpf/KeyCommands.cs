@@ -1128,8 +1128,34 @@ public class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.zerobeat.requires_cw"), Radios.VerbosityLevel.Critical, true);
             return;
         }
-        rig.CWZeroBeat();
-        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.zerobeat.done"), Radios.VerbosityLevel.Terse, true);
+        _ = ZeroBeatAndSay(rig);
+    }
+
+    /// <summary>
+    /// Zero beat, then say what the frequency read back shows (#890): never
+    /// "Zerobeat" for one that found nothing or did not move.
+    /// </summary>
+    private async Task ZeroBeatAndSay(FlexBase rig)
+    {
+        try
+        {
+            var (outcome, hz) = await rig.ZeroBeat();
+            string? key = outcome switch
+            {
+                ZeroBeatOutcome.Moved => "settings.zerobeat.moved",
+                ZeroBeatOutcome.DidNotMove => "settings.zerobeat.did_not_move",
+                ZeroBeatOutcome.NothingFound => "settings.zerobeat.nothing_found",
+                _ => null,
+            };
+            if (key == null) return;
+            string where = TuningHandlers?.FormatFreqForSpeech(hz) ?? "";
+            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(key, ("frequency", where)),
+                Radios.VerbosityLevel.Terse, true, subject: Radios.Speech.SpeechSubject.ZeroBeat);
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroBeatAndSay: " + ex, System.Diagnostics.TraceLevel.Error);
+        }
     }
 
     #endregion

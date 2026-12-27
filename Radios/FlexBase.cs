@@ -15297,7 +15297,12 @@ namespace Radios
             q.Enqueue(new cwText(cwBufferState.stop), "StopCW");
         }
 
-        public void CWZeroBeat()
+        /// <summary>
+        /// Our own zero beat, from the waterfall. <see cref="ZeroBeat"/> is what
+        /// the key calls.
+        /// </summary>
+        /// <returns>Whether a signal was found and the radio asked to move to it.</returns>
+        private bool CWZeroBeat()
         {
             ulong freq = 0;
             freq = FilterObj.ZeroBeatFreq();
@@ -15312,6 +15317,7 @@ namespace Radios
                 }
                 else RXFrequency = freq;
             }
+            return freq != 0;
         }
         #endregion
 
