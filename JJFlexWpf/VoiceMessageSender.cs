@@ -896,6 +896,8 @@ internal static class VoiceMessageSender
         // only when the send would start a carrier: a box send under a
         // hardware push to talk joins it, and keys nothing.
         if (route == SendRoute.Box && RefuseSendDoor(rig, "a recording send")) return false;
+        // The route that only joins asks one thing: whose transmission it is (#1532).
+        if (route == SendRoute.JoinTransmission && ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, "a recording send")) return false;
         return true;
     }
 
@@ -914,10 +916,13 @@ internal static class VoiceMessageSender
     /// the callsign question, so the gate fails closed. If the transmission
     /// ends before the send begins, the send would key, and the late door
     /// (the box's <c>"a send"</c>) and the radio's own chokepoint refuse it.
+    /// <para>A transmission an Audio Check holds is nobody's to join (#1532):
+    /// the send would go out in place of the voice being checked. Asked first,
+    /// with the sentence Tune says there.</para>
     /// </remarks>
     private static bool RefuseSendDoor(FlexBase rig, string door) =>
         JoinsAHeldTransmission(rig)
-            ? ZeroPowerDoors.RefuseTransmit(rig, door)
+            ? ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, door) || ZeroPowerDoors.RefuseTransmit(rig, door)
             : ZeroPowerDoors.RefuseTransmitPress(rig, door);
 
     /// <summary>The radio reads as already transmitting, so a send now joins and keys nothing.</summary>
@@ -1391,6 +1396,9 @@ internal static class VoiceMessageSender
             return;
         // The same for a rig reading 0 watts (#859); it speaks, and the send stays paused.
         if (way != ResumeWay.Join && ZeroPowerDoors.RefuseTransmitPress(rig, "a send carrying on"))
+            return;
+        // Joining a check's transmission is refused as a fresh send is (#1532).
+        if (way == ResumeWay.Join && ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, "a send carrying on"))
             return;
         if (rig.TxToneEngaged)
         {

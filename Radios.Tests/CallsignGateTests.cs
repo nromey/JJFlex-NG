@@ -446,7 +446,7 @@ public sealed class CallsignGateTests : IDisposable
         // own push to talk holds, because that keys nothing. It is pinned here
         // whole, so the callsign half cannot quietly drop out of it.
         const string sendDoor =
-            "JoinsAHeldTransmission(rig)\n            ? ZeroPowerDoors.RefuseTransmit(rig, door)\n            : ZeroPowerDoors.RefuseTransmitPress(rig, door);";
+            "JoinsAHeldTransmission(rig)\n            ? ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, door) || ZeroPowerDoors.RefuseTransmit(rig, door)\n            : ZeroPowerDoors.RefuseTransmitPress(rig, door);";
         string voice = Src("JJFlexWpf/VoiceMessageSender.cs").Replace("\r\n", "\n");
         Assert.Contains(sendDoor, voice, StringComparison.Ordinal);
         var plain = Regex.Matches(string.Concat(new[] { "JJFlexWpf/KeyCommands.cs", "JJFlexWpf/MainWindow.xaml.cs",
