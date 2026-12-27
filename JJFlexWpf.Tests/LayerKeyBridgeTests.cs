@@ -19,8 +19,10 @@ namespace JJFlexWpf.Tests;
 /// Windowless: an MTA thread, no hook installed, no dispatcher handed to the
 /// hook, so nothing it posts runs. The callback is called directly, as in
 /// <see cref="HookCallbackTraceTests"/>, with function keys no keyboard here
-/// has. The callback does read the real keyboard's Ctrl, Alt and Shift, so
-/// each test waits until the operator at the desk has none of them down.
+/// has. The callback does read the real keyboard's Ctrl, Alt and Shift, and
+/// whether a key held by the bridge was down already, which some tests ask of
+/// Space. So each test waits until the operator at the desk has none of the
+/// four down.
 /// </remarks>
 public sealed class LayerKeyBridgeTests : IDisposable
 {
@@ -39,8 +41,8 @@ public sealed class LayerKeyBridgeTests : IDisposable
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         Assert.False(SystemWideKeys.Installed, "precondition: no hook is installed in the test process");
-        Assert.True(SpinWait.SpinUntil(NoModifierIsDown, TimeSpan.FromSeconds(30)),
-            "precondition: a Ctrl, Alt or Shift key was held down at the desk for thirty seconds");
+        Assert.True(SpinWait.SpinUntil(NoKeyThatMattersIsDown, TimeSpan.FromSeconds(30)),
+            "precondition: a Ctrl, Alt, Shift or Space key was held down at the desk for thirty seconds");
         Decider.Reset();
         SystemWideKeys.Apply(new SystemWideKeySet(true, true, Keys.F23, Keys.F24, Keys.None));
         Decider.LayerDoors = new HashSet<Keys> { Keys.F22 };
@@ -214,7 +216,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
         try
         {
             Door();
-            Assert.True(Press((uint)Keys.Space));
+            HoldSpace();
             Assert.True(Decider.HoldingAt(Environment.TickCount64));
             var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
             typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
@@ -244,7 +246,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
         {
             hook.SetValue(null, (IntPtr)1);
             Door();
-            Assert.True(Press(space));
+            HoldSpace();
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
 
@@ -267,6 +269,13 @@ public sealed class LayerKeyBridgeTests : IDisposable
         }
     }
 
+    /// <summary>Straight to the decider: the callback would ask about the Space at the desk.</summary>
+    private static void HoldSpace()
+    {
+        Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None);
+        Assert.True(Decider.Decide((uint)Keys.Space, true, default).Swallow);
+    }
+
     private static void LetSpaceGo()
     {
         Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None);
@@ -279,8 +288,8 @@ public sealed class LayerKeyBridgeTests : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
-    private static bool NoModifierIsDown() =>
-        ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12)) & 0x8000) == 0;
+    private static bool NoKeyThatMattersIsDown() =>
+        ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12) | GetAsyncKeyState(0x20)) & 0x8000) == 0;
 
     private void Door()
     {
