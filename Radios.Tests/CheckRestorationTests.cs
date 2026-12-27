@@ -256,6 +256,65 @@ public sealed class CheckRestorationTests : IDisposable
         Assert.False(await owner.CompletionAsync());
     }
 
+    // ── The listening slice's own antenna and gain (#1529) ──────────────
+
+    /// <summary>The arrangement, with the listening slice arriving on ANT1 at RF gain 8 as the bench's did.</summary>
+    private static async Task<RadioCase> ArrangedWithEarsOnAnt1()
+    {
+        var c = Arranged();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            answer!(command);
+            if (!command.StartsWith("display panafall create", StringComparison.Ordinal)) return;
+            Field(c.Ears, "_rxant", "ANT1");
+            Field(c.Ears, "_rfGain", 8);
+        };
+        Assert.True(await c.Pump(c.F.Rig.StartLoopbackArrangementAsync()));
+        RunQueue(c);
+        return c;
+    }
+
+    [Fact]
+    public async Task The_listening_slices_antenna_and_gain_are_put_back_before_it_is_removed()
+    {
+        // The radio gives a new slice what the last one had. The check's slice
+        // was removed still on the transverter port at the check's gain, and
+        // the operator's next slice came up deaf.
+        using var c = await ArrangedWithEarsOnAnt1();
+        var setup = c.F.Vendor.Transport.Commands.ToList();
+        Assert.Contains(setup, x => x.StartsWith("slice set 0 rxant=XVT-", StringComparison.Ordinal));
+        Assert.Contains(setup, x => x.StartsWith("slice set 0 rfgain=", StringComparison.Ordinal) && x != "slice set 0 rfgain=8");
+
+        Assert.Equal("", await c.Pump(c.F.Rig.EndLoopbackArrangementAsync()));
+        var sent = c.F.Vendor.Transport.Commands.Skip(setup.Count).ToList();
+        int antenna = sent.IndexOf("slice set 0 rxant=ANT1"), gain = sent.IndexOf("slice set 0 rfgain=8"),
+            removed = sent.IndexOf("slice remove 0");
+        Assert.True(removed >= 0, "the listening slice was removed");
+        Assert.InRange(antenna, 0, removed - 1);
+        Assert.InRange(gain, 0, removed - 1);
+    }
+
+    [Theory]
+    [InlineData("slice set 0 rxant=ANT1", "audio.check.loopback_ears_antenna_not_restored")]
+    [InlineData("slice set 0 rfgain=8", "audio.check.loopback_ears_gain_not_restored")]
+    public async Task A_refused_put_back_on_the_listening_slice_is_said_and_the_slice_still_goes(string refused, string key)
+    {
+        using var c = await ArrangedWithEarsOnAnt1();
+        int before = c.F.Vendor.Transport.Commands.Count;
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command == refused) c.F.Vendor.Reply(c.F.Vendor.LastSequence, 0x50000016, "refused");
+            else answer!(command);
+        };
+        var outcome = await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        Assert.Contains(refused, c.F.Vendor.Transport.Commands.Skip(before));
+        Assert.Contains("slice remove 0", c.F.Vendor.Transport.Commands.Skip(before));
+        Assert.Contains(Lexicon.Get(key), outcome.Sentence());
+        Assert.False(await c.F.Rig.CheckRestorations.CompletionAsync().WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
     // ── The owner on its own ────────────────────────────────────────────
 
     private static async Task<bool> Within(Func<bool> condition, TimeSpan time)

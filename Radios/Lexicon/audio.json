@@ -2005,6 +2005,8 @@
   "audio.recorder.carry_on_play_from_computer_button": {"text": "Carry on playing from computer", "delivery": null},
   "audio.check.loopback_ended_partly_restored": {"text": "Loopback ended. It restored {restored}, but not {missing}. Details are in the trace.", "delivery": null},
   "audio.check.loopback_ended_nothing_restored": {"text": "Loopback ended without restoring {missing}. Details are in the trace.", "delivery": null},
+  "audio.check.loopback_ears_antenna_not_restored": {"text": "WORDING PLACEHOLDER: the listening slice's receive antenna was not put back, so your next new slice may use the check's antenna.", "delivery": null},
+  "audio.check.loopback_ears_gain_not_restored": {"text": "WORDING PLACEHOLDER: the listening slice's RF gain was not put back, so your next new slice may use the check's gain.", "delivery": null},
   "audio.check.loopback_part.antenna": {"text": "the transmit antenna", "delivery": null},
   "audio.check.loopback_part.power": {"text": "transmit power", "delivery": null},
   "audio.check.loopback_part.monitor": {"text": "the monitor", "delivery": null},

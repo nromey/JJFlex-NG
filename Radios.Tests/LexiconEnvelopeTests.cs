@@ -2705,6 +2705,9 @@ namespace Radios.Tests
                 // connect. Draft prose, awaiting Noel.
                 "audio.check.loopback_ended_partly_restored",
                 "audio.check.loopback_ended_nothing_restored",
+                // #1529: a put-back on the listening slice itself that the radio refused. WORDING PLACEHOLDERS.
+                "audio.check.loopback_ears_antenna_not_restored",
+                "audio.check.loopback_ears_gain_not_restored",
                 "audio.check.loopback_part.antenna",
                 "audio.check.loopback_part.power",
                 "audio.check.loopback_part.monitor",

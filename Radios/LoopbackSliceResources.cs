@@ -20,6 +20,27 @@ internal sealed class LoopbackSliceResources
     internal double SavedFrequency { get; private set; }
     internal string SavedMode { get; private set; }
     internal double SavedPanCenter { get; private set; }
+
+    /// <summary>
+    /// The listening slice's own receive antenna, as it stood before
+    /// <see cref="Configure(IEnumerable{Slice}, IEnumerable{Panadapter}, Slice, string, double)"/>,
+    /// put back before the slice is removed (#1529): the radio remembers what a
+    /// slice last had and hands it to the next one, so a removal alone left the
+    /// operator's next slice on the transverter port. One record for both
+    /// endings, the off-air take's and the Loopback Check's.
+    /// </summary>
+    internal Listenback.SavedRadioSetting AntennaPutBack() => new("ears-antenna", SavedRxAnt,
+        $"slice set {Slice.Index} rxant={SavedRxAnt}", $"slice {Slice.Index}",
+        "rxant", "slice", (uint)Slice.Index, RequestedValue: Slice.RXAnt);
+
+    /// <summary>The listening slice's own RF gain, put back with <see cref="AntennaPutBack"/>.</summary>
+    internal Listenback.SavedRadioSetting RFGainPutBack()
+    {
+        string gain = SavedRFGain.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new("ears-rf-gain", gain, $"slice set {Slice.Index} rfgain={gain}", $"slice {Slice.Index}",
+            "rfgain", "slice", (uint)Slice.Index,
+            RequestedValue: EarsRFGain.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
     private uint? _replyPan;
     private bool _requireReply;
     internal void ExpectCreationReply() => _requireReply = true;

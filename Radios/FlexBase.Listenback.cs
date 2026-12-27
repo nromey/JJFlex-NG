@@ -438,13 +438,8 @@ public partial class FlexBase
                     snapshot.Settings.Add(new("ears-mode", ownedLoopback.SavedMode,
                         $"slice set {ears.Index} mode={ownedLoopback.SavedMode}", $"slice {ears.Index}",
                         "mode", "slice", (uint)ears.Index, RequestedValue: ears.DemodMode));
-                    snapshot.Settings.Add(new("ears-antenna", ownedLoopback.SavedRxAnt,
-                        $"slice set {ears.Index} rxant={ownedLoopback.SavedRxAnt}", $"slice {ears.Index}",
-                        "rxant", "slice", (uint)ears.Index, RequestedValue: ears.RXAnt));
-                    snapshot.Settings.Add(new("ears-rf-gain", ownedLoopback.SavedRFGain.ToString(CultureInfo.InvariantCulture),
-                        $"slice set {ears.Index} rfgain={ownedLoopback.SavedRFGain}", $"slice {ears.Index}",
-                        "rfgain", "slice", (uint)ears.Index,
-                        RequestedValue: ownedLoopback.EarsRFGain.ToString(CultureInfo.InvariantCulture)));
+                    snapshot.Settings.Add(ownedLoopback.AntennaPutBack());
+                    snapshot.Settings.Add(ownedLoopback.RFGainPutBack());
                     bool desiredEarsMute = !options.HearSelfDuringOffAir;
                     if (ownedLoopback.SavedMute != desiredEarsMute)
                     {

@@ -286,6 +286,13 @@ public partial class FlexBase
         q.Enqueue((FunctionDel)(() => SendRestoreWrite(replies, write)), name);
     }
 
+    /// <summary>A restore's write that has no setter of its own; only inside <see cref="RestoreWritesAtReceiveAsync"/>.</summary>
+    private void EnqueueRestoreWrite(Listenback.SavedRadioSetting write)
+    {
+        var replies = RestoreWriteReplies.Ambient ?? throw new InvalidOperationException("no-restore-open");
+        q.Enqueue((FunctionDel)(() => SendRestoreWrite(replies, write)), write.Name);
+    }
+
     /// <summary>A write's command and the status form the radio echoes it in, for <see cref="EnqueueSettingWrite"/> and the put-back.</summary>
     private static Listenback.SavedRadioSetting RadioWrite(string name, string command, string statusPrefix, string statusKey, string value) =>
         new(name, value, command, statusPrefix, statusKey);

@@ -13992,6 +13992,15 @@ namespace Radios
                         return RestoreOutcome.Retry;
                     return RestoreOutcome.Done;
                 }),
+                // The listening slice's own receive antenna and RF gain, before it
+                // goes (#1529): the radio gives the next new slice what the last
+                // one had, so the operator's came up on the transverter port.
+                owner.Register("loopback: listening slice antenna", () => ListeningSlicePutBackAsync(
+                    "loopback listening slice antenna", resources, Same, r => r.AntennaPutBack(),
+                    () => Notice(Lexicon.Get("audio.check.loopback_ears_antenna_not_restored") + " "))),
+                owner.Register("loopback: listening slice RF gain", () => ListeningSlicePutBackAsync(
+                    "loopback listening slice RF gain", resources, Same, r => r.RFGainPutBack(),
+                    () => Notice(Lexicon.Get("audio.check.loopback_ears_gain_not_restored") + " "))),
                 owner.Register("loopback: listening slice removal", async () =>
                 {
                     if (!Same()) return RestoreOutcome.Failed;
@@ -14114,6 +14123,24 @@ namespace Radios
             });
             DescribeLoopbackPutBacks(steps, savedTxAnt, arrangedTxAnt, savedPower, savedMonitor, savedFdx, driveBand, savedDriveDbm);
             return FinishLoopbackEndAsync(steps, trouble, notes, driveBand != null);
+        }
+
+        /// <summary>
+        /// One setting of the check's own listening slice, put back on the radio's
+        /// reply before the slice is removed (#1529). Nothing to put back when the
+        /// slice was never set up, or has already gone.
+        /// </summary>
+        private async Task<RestoreOutcome> ListeningSlicePutBackAsync(string name, LoopbackSliceResources resources,
+            Func<bool> same, Func<LoopbackSliceResources, Listenback.SavedRadioSetting> setting, Action refused)
+        {
+            if (!same()) return RestoreOutcome.Failed;
+            bool present;
+            lock (mySlices) present = resources?.Slice != null && mySlices.Contains(resources.Slice);
+            if (!present || string.IsNullOrEmpty(resources.SavedRxAnt)) return RestoreOutcome.Done;
+            var write = setting(resources);
+            var outcome = await RestoreWritesAtReceiveAsync(name, () => EnqueueRestoreWrite(write)).ConfigureAwait(false);
+            if (outcome == RestoreOutcome.Failed) refused();
+            return outcome;
         }
 
         /// <summary>
