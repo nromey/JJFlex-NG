@@ -34,15 +34,15 @@ public sealed class NoiseCatalogTests
     }
 
     [Theory]
-    [InlineData("radio_nr", 0, 100, true, null)]
+    [InlineData("radio_nr", 0, 99, true, null)]
     // Legacy NR, Spectral NR and Legacy Auto-Notch are reported since the
     // Track E follow-up (#1012, S5). NR Filter's level, the one that was held,
     // went with FlexLib 4.3.19 (Slice.NRFLevel removed): see the switch-only test.
     [InlineData("radio_nrl", 1, 100, true, null)]
-    [InlineData("radio_nrs", 0, 100, true, RadioCapability.NoiseReductionSpectral)]
+    [InlineData("radio_nrs", 0, 50, true, RadioCapability.NoiseReductionSpectral)]
     [InlineData("radio_nb", 0, 100, true, null)]
     [InlineData("radio_wnb", 0, 100, true, null)]
-    [InlineData("radio_anf", 0, 100, true, null)]
+    [InlineData("radio_anf", 0, 99, true, null)]
     [InlineData("radio_anfl", 0, 100, true, null)]
     [InlineData("radio_apf", 0, 100, true, null)]
     public void Every_radio_level_has_its_range_whether_the_radio_reports_it_and_its_gate(

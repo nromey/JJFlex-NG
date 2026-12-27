@@ -272,6 +272,7 @@ The other keys work in the current direction:
 - **0** turns the computer noise reduction engines off; press it again to restore the engines it turned off during this layer session. It does not switch the radio engines or the transmit gate off.
 - **Shift+Alt+F** adds or removes the selected engine, including its model where applicable, from the shared favourites list.
 - **Shift+Alt+R** restores the selected engine's default settings.
+- **Backspace** returns the level you are on to its default.
 - **Shift+Alt+[ / Shift+Alt+]** applies the previous or next noise preset. A preset applies every section it contains, even if it includes both receive and transmit settings.
 - **Shift+A through Shift+H** selects that slice without leaving the layer. A radio change already made on the slice being left is kept. Computer receive settings follow the new active slice's mode group; transmit has no per-mode memory.
 - **Enter** keeps the changes and closes the layer.

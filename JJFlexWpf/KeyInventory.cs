@@ -1396,6 +1396,10 @@ public static class KeyInventory
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+R", "Return the engine you are on to its defaults",
             new[] { "defaults", "default", "reset", "return", "factory" }, "Radio", "DSP")
             { ListName = Radios.Lexicon.Get("leader.help.name.noise_defaults") },
+        // WORDING PLACEHOLDER (#1553): awaiting Codex.
+        new(NoiseLayerContext, "Noise layer", "Backspace", "Return the level you are on to its default",
+            new[] { "backspace", "default", "level", "reset", "return" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_level_default") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+] / Shift+Alt+[", "Next or previous noise preset",
             new[] { "preset", "presets", "next", "previous", "step", "apply" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "0", "Every computer engine off, and back",

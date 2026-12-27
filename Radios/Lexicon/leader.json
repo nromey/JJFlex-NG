@@ -82,6 +82,7 @@
   "leader.help.name.noise_ends": {"text": "Least and most of the lever you are on, WORDING PLACEHOLDER", "delivery": null},
   "leader.help.name.noise_favourite": {"text": "Favourite mark, WORDING PLACEHOLDER", "delivery": null},
   "leader.help.name.noise_defaults": {"text": "Engine defaults, WORDING PLACEHOLDER", "delivery": null},
+  "leader.help.name.noise_level_default": {"text": "Level default, WORDING PLACEHOLDER", "delivery": null},
   "leader.help.name.noise_say": {"text": "Active noise reduction, WORDING PLACEHOLDER", "delivery": null},
   "leader.help.name.tune_coarse": {"text": "Coarse tuning, WORDING PLACEHOLDER", "delivery": null},
   "leader.help.name.tune_fine": {"text": "Fine tuning, WORDING PLACEHOLDER", "delivery": null},

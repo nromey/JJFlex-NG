@@ -6485,7 +6485,9 @@ public class KeyCommands
             DescribeLayerRestored = (layer, restored) => noise.WithRestoreTiming(Radios.Lexicon.Get(
                 noise.RestoreClosingKey(restoredSomething))),
             // In the layer's direction (words round): after T the radio letters do nothing.
-            PickTargetHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey),
+            // With an engine chosen there is nothing to choose, so an unknown
+            // key gets the ordinary "not a key" line (#1553).
+            PickTargetHint = () => keys.SomethingChosen ? "" : Radios.Lexicon.Get(noise.SwitchesOnlyKey),
             WrongAxisHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey),
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
@@ -6909,6 +6911,13 @@ public class KeyCommands
             }
 
             var picked = _valueLayer?.CurrentTarget;
+            // One press, one band (#1542): a held key does nothing, as in
+            // Home's Band field (ScreenFieldsPanel.BandFieldKey says what a
+            // reader's down and up pairs do).
+            if (win.RegistryKeyIsRepeat && (k is Keys.Home or Keys.End
+                || (k is Keys.Up or Keys.Down && picked == bands)))
+                return true;
+
             // Home and End are the band ends whatever is picked (the steps 6
             // to 8 repair round, repair 6, a builder's choice): with the 60
             // metre channels picked they pick the bands again, as B would,

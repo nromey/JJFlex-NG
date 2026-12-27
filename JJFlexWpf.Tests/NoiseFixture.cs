@@ -34,7 +34,16 @@ internal sealed class NoiseFixture : IDisposable
         public bool ReadSwitch(DenoiseEngineEntry e) => Switches.TryGetValue(e.Id, out var on) && on;
         public void WriteSwitch(DenoiseEngineEntry e, bool on) { Writes.Add(e.Id + "=" + (on ? "on" : "off")); Switches[e.Id] = on; }
         public int ReadLevel(DenoiseEngineEntry e) => Levels.TryGetValue(e.Id, out var l) ? l : 0;
-        public void WriteLevel(DenoiseEngineEntry e, int level) { Writes.Add(e.Id + ".level=" + level); Levels[e.Id] = level; }
+        public void WriteLevel(DenoiseEngineEntry e, int level)
+        {
+            Writes.Add(e.Id + ".level=" + level);
+            if (RefusesLevel?.Invoke(level) != true) Levels[e.Id] = level;
+        }
+        /// <summary>#1553: a level this radio refuses reads back as the old one.</summary>
+        public Func<int, bool>? RefusesLevel { get; set; }
+        /// <summary>#1553: above 0, the controller waits this long before it says a level was set; 0 for every older test.</summary>
+        public int LevelAnswerMs { get; set; }
+        public bool LevelWriteSent { get; set; } = true;
         public string? CapabilityRefusal(RadioCapability c) => Refused.TryGetValue(c, out var why) ? why : null;
         public bool CapabilityClosed(RadioCapability c) => Refused.ContainsKey(c);
         public bool ClosedByHardware(RadioCapability c) => Refused.TryGetValue(c, out var why) && why.Contains("model");

@@ -4955,6 +4955,7 @@ namespace Radios.Tests
                 "leader.help.name.noise_ends",
                 "leader.help.name.noise_favourite",
                 "leader.help.name.noise_defaults",
+                "leader.help.name.noise_level_default",
                 "leader.help.name.noise_say",
                 "leader.help.name.tune_coarse",
                 "leader.help.name.tune_fine",

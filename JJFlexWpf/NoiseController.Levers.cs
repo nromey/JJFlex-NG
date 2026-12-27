@@ -656,7 +656,60 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.lever_refused", ("lever", LeverName(lever))), SpeechSubject.NoiseLevel);
                 return;
             }
-            SpeakLever(lever, e, before.Choice);
+            if (lever.Kind == NoiseLeverKind.RadioLevel) SayLevelOnceAnswered(lever, e, _radio()!);
+            else SpeakLever(lever, e, before.Choice);
+        }
+
+        /// <summary>The pending look at a radio level just asked for; a newer level replaces it.</summary>
+        private IDisposable? _levelAnswer;
+
+        /// <summary>The second look, for a link slower than the first allows.</summary>
+        private const int LateLevelAnswerMs = 1000;
+
+        /// <summary>
+        /// Say a radio level once the radio has had time to refuse it (#1553): a
+        /// refused level comes back as the old one, an accepted one brings no
+        /// answer. The wait is <see cref="INoiseRadio.LevelAnswerMs"/>; a write
+        /// still in the rig's queue then is given that long again, a few times
+        /// at most. A key pressed meanwhile has its own answer, so this one is
+        /// not said over it.
+        /// </summary>
+        private void SayLevelOnceAnswered(NoiseLever lever, DenoiseEngineEntry e, INoiseRadio r)
+        {
+            _levelAnswer?.Dispose();
+            if (r.LevelAnswerMs <= 0) { SpeakLever(lever, e, null); return; }
+            if (!_levelShadow.TryGetValue(e.Id, out var asked)) { SpeakLever(lever, e, null); return; }
+            long actions = _operatorActions;
+            Look(tries: 4);
+
+            void Look(int tries) => _levelAnswer = _scheduler.After(TimeSpan.FromMilliseconds(r.LevelAnswerMs), () =>
+            {
+                if (!StillThere()) return;
+                if (tries > 0 && !r.LevelWriteSent) { Look(tries - 1); return; }
+                bool taken = r.ReadLevel(e) == asked.Level || !r.LevelWriteSent;
+                if (!taken) { SentBack(); return; }
+                if (_operatorActions == actions) SpeakLever(lever, e, null);
+                long after = _operatorActions;
+                _levelAnswer = _scheduler.After(TimeSpan.FromMilliseconds(LateLevelAnswerMs), () =>
+                {
+                    if (!StillThere() || r.ReadLevel(e) == asked.Level) return;
+                    actions = after;
+                    SentBack();
+                });
+            });
+
+            bool StillThere() => _radio() == r && ReferenceEquals(asked.Slice, r.SliceIdentity);
+
+            // The level the radio holds is the one to read, and to say.
+            void SentBack()
+            {
+                _levelShadow.Remove(e.Id);
+                System.Diagnostics.Trace.WriteLine($"NoiseController: {e.Id} level {asked.Level} was not kept; the radio holds {r.ReadLevel(e)}");
+                if (_operatorActions != actions) return;
+                using var oneUtterance = OneUtterance();
+                Say(L("audio.noise_surface.lever_refused", ("lever", LeverName(lever))), SpeechSubject.NoiseLevel);
+                SpeakLever(lever, e, null);
+            }
         }
 
         private bool Write(NoiseLever lever, DenoiseEngineEntry e, EngineSettingValue value, string source)
@@ -804,6 +857,36 @@ namespace JJFlexWpf
             if (CurrentLever is { } lever) { Place(lever, edge, source); return; }
             Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
         }
+
+        /// <summary>
+        /// Backspace (#1553, ruled 2026-12-27): the level the arrows are on goes
+        /// back to its default, and nothing else moves. A radio level has no
+        /// known default, so it says why and writes nothing, as
+        /// <see cref="ReturnToDefaults"/> does.
+        /// </summary>
+        public void ReturnCurrentToDefault(string source)
+        {
+            if (CurrentLever is not { } lever)
+            {
+                Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
+                return;
+            }
+            var e = _catalog.Find(lever.EngineId)!;
+            if (lever.Kind == NoiseLeverKind.RadioLevel) { SayNoRadioDefault(NameOf(e.Id)); return; }
+            Move(lever, source, _ => lever.Kind switch
+            {
+                NoiseLeverKind.Floor => new EngineSettingValue(NoiseFloor.DefaultFloor(e.Id, lever.Direction)),
+                NoiseLeverKind.ListenRemoved => new EngineSettingValue(0),
+                _ when lever.Direction == DenoiseDirection.Transmit => lever.Descriptor!.Default,
+                // As Return to defaults: in CW the model is the CW rule's pick.
+                _ when e.Id == "nnr" && lever.Key == "model" && CurrentGroup == NoiseModeGroup.Cw => new EngineSettingValue(0, ChooseCwModel(source).Model),
+                _ => DefaultFor(e, lever.Descriptor!),
+            }, 0);
+        }
+
+        /// <summary>The radio reports no factory level, so there is none to return to (open fact 16); nothing is written.</summary>
+        public void SayNoRadioDefault(string name) =>
+            Say(L("audio.noise_surface.defaults_radio", ("engine", name)), SpeechSubject.NoiseDefaults);
 
         /// <summary>
         /// What the layer says for an engine with no lever: the general "a switch,

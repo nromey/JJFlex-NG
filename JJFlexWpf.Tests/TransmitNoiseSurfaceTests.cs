@@ -1362,7 +1362,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         Assert.Equal(Lexicon.Get("audio.noise_surface.tx.no_engine_yet", VerbosityLevel.Chatty), f.Spoken.Last);
         Assert.Equal("audio.noise_layer.tx.switches_only", f.Noise.SwitchesOnlyKey);
         string commands = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "KeyCommands.cs"));
-        Assert.Contains("PickTargetHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
+        Assert.Contains("PickTargetHint = () => keys.SomethingChosen ? \"\" : Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
         Assert.Contains("WrongAxisHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
     }
 

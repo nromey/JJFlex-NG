@@ -107,6 +107,7 @@ namespace Radios
         public void WriteHeldNoiseLevel(HeldNoiseLevel which, int value)
         {
             if (which == HeldNoiseLevel.SpectralNoiseReduction && RefuseCapabilityWrite(RadioCapability.NoiseReductionSpectral)) return;
+            if (which == HeldNoiseLevel.SpectralNoiseReduction) value = Math.Min(value, SpectralNoiseReductionValueMax);
             if (!HasActiveSlice) return;
             NoteOperatorChangedRadioSetting(which switch
             {

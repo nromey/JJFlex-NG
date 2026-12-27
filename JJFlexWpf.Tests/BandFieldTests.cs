@@ -69,6 +69,38 @@ public sealed class BandFieldTests
         Assert.True(ScreenFieldsPanel.BandFieldKey(Key.Up, null, null));
     }
 
+    /// <summary>#1542: a key held down is the field's and does nothing; each real press steps once, however close together.</summary>
+    [Fact]
+    public void A_held_key_steps_one_band_per_press()
+    {
+        Run(() =>
+        {
+            var steps = new List<int>();
+            var ends = new List<bool>();
+            var c = new CycleFieldControl();
+            c.Setup("Band", ScreenFieldsPanel.BandFieldOptions(), 5);
+            c.KeyFirst = key => ScreenFieldsPanel.BandFieldKey(key, steps.Add, ends.Add, c.KeyIsRepeat);
+            foreach (var key in new[] { Key.Down, Key.End })
+            {
+                Assert.True(c.HandleKey(key));
+                for (int i = 0; i < 5; i++) Assert.True(c.HandleKey(key, isRepeat: true));
+            }
+            Assert.Equal(new[] { -1 }, steps);
+            Assert.Equal(new[] { true }, ends);
+            Assert.True(c.HandleKey(Key.Down));
+            Assert.True(c.HandleKey(Key.Down));
+            Assert.Equal(new[] { -1, -1, -1 }, steps);
+            Assert.Equal(5, c.SelectedIndex);
+        });
+        // The panel wires it: the field's own flag reaches the rule.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "JJFlexRadio.sln"))) root = root.Parent;
+        string panel = File.ReadAllText(Path.Combine(root!.FullName, "JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
+        Assert.Contains("BandFieldKey(key, BandStep, BandToEnd, _bandControl.KeyIsRepeat)", panel);
+        string field = File.ReadAllText(Path.Combine(root.FullName, "JJFlexWpf", "Controls", "CycleFieldControl.xaml.cs"));
+        Assert.Contains("HandleKey(e.Key, e.IsRepeat)", field);
+    }
+
     [Fact]
     public void A_cycle_field_with_a_key_first_owner_does_not_move_its_own_value()
     {

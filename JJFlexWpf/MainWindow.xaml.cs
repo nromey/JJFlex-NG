@@ -9019,6 +9019,7 @@ public partial class MainWindow : UserControl
     /// refused, so a pair still stops it.
     /// </summary>
     private bool _registryKeyIsRepeat;
+    internal bool RegistryKeyIsRepeat => _registryKeyIsRepeat;   // the band layer asks it too (#1542)
 
     /// <summary>The clock the tune key's press gate reads; a test stands in for it.</summary>
     internal static Func<long> TuneKeyClock = () => Environment.TickCount64;

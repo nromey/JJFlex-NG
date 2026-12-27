@@ -112,6 +112,27 @@ public sealed class NoiseLayerRouteTests : IDisposable
         Assert.Null(_noise.Noise.Current);
     }
 
+    /// <summary>#1553: Page Up and Page Down on an engine said "Choose an engine first" with one chosen.</summary>
+    [Theory]
+    [InlineData(Keys.PageUp)]
+    [InlineData(Keys.PageDown)]
+    [InlineData(Keys.Z)]
+    public void A_key_the_layer_has_no_use_for_asks_for_an_engine_only_while_none_is_chosen(Keys key)
+    {
+        var commands = Commands();
+        commands.EnterNoiseLayer(_noise.Noise);
+        string choose = Lexicon.Get(_noise.Noise.SwitchesOnlyKey);
+        Assert.True(commands.DoCommand(key, fromDialog: false));
+        Assert.Equal(choose, ScreenReaderOutput.RecentMessages.FirstOrDefault());
+
+        Assert.True(commands.DoCommand(Keys.N, fromDialog: false));   // Standard NR
+        Assert.NotNull(_noise.Noise.CurrentInLayer);
+        Assert.True(commands.DoCommand(key, fromDialog: false));
+        Assert.Equal(Lexicon.Get("audio.value_layer.unknown_key", ("layer", KeyLayerHelp.LayerName(KeyInventory.NoiseLayerContext))),
+            ScreenReaderOutput.RecentMessages.FirstOrDefault());
+        Assert.NotNull(commands.LiveValueLayer);
+    }
+
     [Fact]
     public void In_the_audio_layer_a_bracket_changes_no_filter_and_says_so()
     {

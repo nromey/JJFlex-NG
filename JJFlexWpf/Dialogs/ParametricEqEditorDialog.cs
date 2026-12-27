@@ -217,6 +217,15 @@ namespace JJFlexWpf
             return Write(s, Lexicon.Get("audio.eq.field_value", ("field", FieldName(field)), ("value", FieldValue(b, field))));
         }
 
+        /// <summary>The field the cursor is on, back to what an added band has.</summary>
+        public string ReturnFieldToDefault() => Current switch
+        {
+            Field.Kind => Set(Field.Kind, ParametricEqKinds.All.ToList().IndexOf(ParametricEqKinds.Peaking)),
+            Field.Frequency => Set(Field.Frequency, 1000),
+            Field.Gain => Set(Field.Gain, 0),
+            _ => Set(Field.Q, 1),
+        };
+
         /// <summary>Add a band after the current one: a bell at 1 kHz, 0 dB, Q 1, which changes nothing until it is moved.</summary>
         public string AddBand()
         {

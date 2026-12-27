@@ -42,6 +42,15 @@ namespace JJFlexWpf
         /// <summary>The radio's current level (for the one unreported level, NR Filter's, only what this session wrote, or zero).</summary>
         int ReadLevel(DenoiseEngineEntry engine);
         void WriteLevel(DenoiseEngineEntry engine, int level);
+        /// <summary>
+        /// How long the radio is given to send a level back before the app says
+        /// it was set (#1553). A radio that takes a level answers nothing; one
+        /// that refuses it sends the old level. 0: the answer is there at once
+        /// (the tests' fake).
+        /// </summary>
+        int LevelAnswerMs => 0;
+        /// <summary>Whether the last <see cref="WriteLevel"/> has gone out: until then a level that reads as before says nothing about a refusal.</summary>
+        bool LevelWriteSent => true;
         /// <summary>Why a write of this capability would be refused, hardware first, then the licence; null when it is open.</summary>
         string? CapabilityRefusal(RadioCapability capability);
         /// <summary>Whether the capability is shut on this radio (for the marker on a menu row or list entry).</summary>
@@ -94,7 +103,26 @@ namespace JJFlexWpf
         public bool ReadSwitch(DenoiseEngineEntry engine) => engine.ReadRadio?.Invoke(_rig) == FlexBase.OffOnValues.on;
         public void WriteSwitch(DenoiseEngineEntry engine, bool on) => engine.WriteRadio?.Invoke(_rig, on ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off);
         public int ReadLevel(DenoiseEngineEntry engine) => engine.Level?.Read(_rig) ?? 0;
-        public void WriteLevel(DenoiseEngineEntry engine, int level) => engine.Level?.Write(_rig, level);
+        public void WriteLevel(DenoiseEngineEntry engine, int level)
+        {
+            engine.Level?.Write(_rig, level);
+            _ = NoteWhenSent(++_levelWrites);
+        }
+
+        // Measured on an 8600 over the local network, 2026-12-27: a refused
+        // level comes straight back. This is long enough for that and short
+        // enough not to be heard as a pause; a slower link is caught by the
+        // controller's second look.
+        public int LevelAnswerMs => 120;
+        public bool LevelWriteSent => System.Threading.Volatile.Read(ref _levelWritesSent) >= _levelWrites;
+        private long _levelWrites, _levelWritesSent;
+
+        /// <summary>The rig's writes wait in its command queue; this one is out when everything queued before now has run.</summary>
+        private async System.Threading.Tasks.Task NoteWhenSent(long write)
+        {
+            if (await _rig.DrainCommandQueueAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+                System.Threading.Volatile.Write(ref _levelWritesSent, write);   // the queue runs in order, so the last one stands
+        }
         public string? CapabilityRefusal(RadioCapability capability) => _rig.CapabilityWriteRefusal(capability);
         public bool CapabilityClosed(RadioCapability capability) => _rig.CapabilityIsClosedOnThisRadio(capability);
         public bool ClosedByHardware(RadioCapability capability) => _rig.CapabilityClosedReason(capability) == CapabilityBlock.Hardware;
