@@ -133,7 +133,7 @@ namespace Radios.Tests
         [Fact]
         public void A_door_named_by_a_near_miss_starts_the_bridge_too()
         {
-            var h = new Hook(Keys.K | Keys.Alt);
+            var h = new Hook(Keys.K | Keys.Alt).Open(VK_7);   // JJ key, then a key nothing is on
             h.D.SetHelpArmed(true, Keys.K | Keys.Alt);
             Assert.Equal(SystemWideAction.LeaderKey, h.Down(VK_K, new(false, true, false)).Action);
             h.Up(VK_K);
@@ -289,6 +289,34 @@ namespace Radios.Tests
             h.AssertPasses(VK_A);
             Assert.False(h.D.HoldingAt(h.Now));
             Assert.Null(h.Take());
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void A_wait_from_before_the_JJ_key_was_switched_off_opens_no_bridge(bool help, bool onAgain)
+        {
+            var h = Live();
+            h.Down(VK_J, CtrlShift);
+            h.Up(VK_J);
+            if (help)
+            {
+                h.Down(VK_7);
+                h.Up(VK_7);
+                h.D.SetHelpArmed(true, Keys.T);
+            }
+            h.D.Set = SystemWideKeySet.Defaults with { LeaderEnabled = false };
+            if (onAgain) h.D.Set = SystemWideKeySet.Defaults;
+            var second = h.Down(VK_T);
+            Assert.Equal(SystemWideAction.LeaderKey, second.Action);   // the wait itself ends as it does today
+            Assert.Null(second.Request);
+            h.Up(VK_T);
+            h.AssertPasses(VK_X);
+
+            h.D.Set = SystemWideKeySet.Defaults;
+            Assert.True(h.Open().Down(VK_X).Swallow);                  // the JJ key pressed again opens one
         }
 
         [Theory]
@@ -513,6 +541,56 @@ namespace Radios.Tests
             Assert.True(h.Up(VK_SPACE).Swallow);
             h.Now += 20;
             Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+        }
+
+        [Fact]
+        public void A_made_up_up_that_comes_too_late_does_not_start_the_wait_again()
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_SPACE).Swallow);
+            h.Now += PttHoldSpan.ContinuesWithinMs;
+            Assert.True(h.Feed(VK_SPACE, false, Nothing, ShiftSide.None, madeUp: true).Swallow);   // its down never went out
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+            Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
+        }
+
+        [Theory]
+        [InlineData("taken", true)]
+        [InlineData("taken", false)]
+        [InlineData("dropped", true)]
+        [InlineData("dropped", false)]
+        [InlineData("hook lost", true)]
+        [InlineData("hook lost", false)]
+        public void A_made_up_up_does_not_end_the_hold_of_another_key_that_can_transmit(string ending, bool pushToTalk)
+        {
+            // An operator's own chord for one of the two, on the Right Arrow.
+            var h = Live();
+            var chord = pushToTalk ? CtrlAlt : AltShift;
+            h.D.Set = SystemWideKeySet.Defaults.With(
+                pushToTalk ? SystemWideRole.PushToTalk : SystemWideRole.TransmitLock, Keys.Right | chord.Flags);
+            h.Open();
+            Assert.True(h.Down(VK_RIGHT).Swallow);
+            h.Feed(VK_RIGHT, true, Nothing, ShiftSide.None, madeUp: true);
+            h.Feed(VK_RIGHT, false, Nothing, ShiftSide.None, madeUp: true);
+            if (ending == "taken") Assert.Single(h.Take()!);
+            if (ending == "dropped") h.Drop();
+            if (ending == "hook lost") h.D.Reset();
+            h.Now += 500;
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_RIGHT, chord));
+            h.Up(VK_RIGHT);
+            Assert.Equal(pushToTalk ? SystemWideAction.PttDown : SystemWideAction.LockToggle, h.Down(VK_RIGHT, chord).Action);
+        }
+
+        [Fact]
+        public void Made_up_taps_of_a_key_that_cannot_transmit_are_separate_presses()
+        {
+            var h = Live().Open();
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.True(h.Feed(VK_RIGHT, true, Nothing, ShiftSide.None, madeUp: true).Swallow);
+                Assert.True(h.Feed(VK_RIGHT, false, Nothing, ShiftSide.None, madeUp: true).Swallow);
+            }
+            Assert.Equal(3, h.Take()!.Count);
         }
 
         /// <summary>

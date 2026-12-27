@@ -56,10 +56,13 @@ namespace Radios
     /// <see cref="PttHoldSpan.ContinuesWithinMs"/> passes with no event for it,
     /// because an up can be lost (the lock screen, an administrator's window).
     /// Until then its repeats never run into the logger and never become push
-    /// to talk or the lock. A made-up Space up is not a real one: JAWS sends a
-    /// made-up down and up for every repeat of a held Space (measured
+    /// to talk or the lock. For a key that can transmit
+    /// (<see cref="TransmitKeys"/>) a made-up up is not a real one: JAWS sends
+    /// a made-up down and up for every repeat of a held Space (measured
     /// 2026-12-27). Made-up keys are never ignored, only not believed about
-    /// that: when JAWS sees the keyboard before us they are the only ones we get.
+    /// that: when JAWS sees the keyboard before us they are the only ones we
+    /// get. For any other key a made-up up counts, so quick made-up taps stay
+    /// separate presses.
     /// </para>
     /// <para>
     /// Pure and not thread-safe: <see cref="SystemWideKeyDecider"/> owns it,
@@ -75,6 +78,12 @@ namespace Radios
 
         private readonly Dictionary<uint, (SystemWideLayerRequest Owner, long LastMs)> _down = new();
         internal SystemWideLayerRequest? Pending { get; private set; }
+
+        /// <summary>
+        /// The keys that can transmit: Space, which does with Ctrl in our own
+        /// windows, and the main keys of the push to talk and lock chords.
+        /// </summary>
+        internal IReadOnlySet<uint> TransmitKeys { get; set; } = new HashSet<uint> { VK_SPACE };
 
         public bool IsOpenAt(long nowMs) => Pending != null && nowMs < Pending.DeadlineMs;
 
@@ -96,13 +105,10 @@ namespace Radios
         {
             if (!_down.TryGetValue(vk, out var press)) return null;
             bool space = vk == VK_SPACE;
-            if (isDown && nowMs - press.LastMs >= PttHoldSpan.ContinuesWithinMs)
-            {
-                _down.Remove(vk);
-                return null;
-            }
-            if (isDown || (space && madeUp)) _down[vk] = (press.Owner, nowMs);
+            bool expired = nowMs - press.LastMs >= PttHoldSpan.ContinuesWithinMs;
+            if (!expired && (isDown || (madeUp && TransmitKeys.Contains(vk)))) _down[vk] = (press.Owner, nowMs);
             else _down.Remove(vk);
+            if (expired && isDown) return null;
             return space || !press.Owner.Taken || transmitChord;
         }
 
@@ -136,13 +142,14 @@ namespace Radios
 
         /// <summary>
         /// Stop capture. A lost hook cannot eat repeats, so the window needs
-        /// the retained Space even when the rest of the hook has gone.
+        /// the retained Space even when the rest of the hook has gone, and a
+        /// hook put back must not take a repeat for a new transmit press.
         /// </summary>
         internal void Reset()
         {
             Drop();
             foreach (uint vk in _down.Keys)
-                if (vk != VK_SPACE) _down.Remove(vk);
+                if (!TransmitKeys.Contains(vk)) _down.Remove(vk);
         }
     }
 }

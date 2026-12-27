@@ -210,19 +210,12 @@ public sealed class LayerKeyBridgeTests : IDisposable
     public void The_host_ends_capture_but_keeps_a_Space_that_the_window_must_ignore(string path)
     {
         var fault = typeof(SystemWideKeys).GetField("_faulted", Any)!;
-        var hook = typeof(SystemWideKeys).GetField("_hookHandle", Any)!;
         object? saved = fault.GetValue(null);
         try
         {
             Door();
             Assert.True(Press((uint)Keys.Space));
             Assert.True(Decider.HoldingAt(Environment.TickCount64));
-            // While the hook lives it eats this Space itself, and a window
-            // that asks is told no. (No hook runs: only its handle is set.)
-            hook.SetValue(null, (IntPtr)1);
-            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
-            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
-            if (path != "Fault") hook.SetValue(null, IntPtr.Zero);
             var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
             typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
             Assert.False(Decider.HoldingAt(Environment.TickCount64));
@@ -233,11 +226,51 @@ public sealed class LayerKeyBridgeTests : IDisposable
         }
         finally
         {
-            hook.SetValue(null, IntPtr.Zero);
             fault.SetValue(null, saved);
-            Decider.NoteMoment(Environment.TickCount64 + 2000, false, ShiftSide.None);
-            Decider.Decide((uint)Keys.Space, false, default);
+            LetSpaceGo();
         }
+    }
+
+    [Fact]
+    public void A_window_can_ask_about_a_held_Space_even_when_Windows_removed_the_hook_without_a_word()
+    {
+        // Then the handle still looks good and no fault is on record. (No
+        // hook runs here: only its handle is set.)
+        const uint space = (uint)Keys.Space;
+        var ctrlAlt = new SystemWideModifiers(true, true, false);
+        var hook = typeof(SystemWideKeys).GetField("_hookHandle", Any)!;
+        SystemWideKeys.Apply(new SystemWideKeySet(true, true, Keys.F23, Keys.Space | Keys.Control | Keys.Alt, Keys.None));
+        try
+        {
+            hook.SetValue(null, (IntPtr)1);
+            Door();
+            Assert.True(Press(space));
+            Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+            Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
+
+            // Controls: a fresh Space is the window's own, and the release of
+            // a push to talk held since before the layer is not taken from it.
+            Assert.True(Lift(space));
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
+            SystemWideKeys.DropHeldKeys(_request);
+            Assert.Equal(SystemWideAction.PttDown, Decider.Decide(space, true, ctrlAlt).Action);
+            Door();
+            Assert.True(Decider.Decide(space, true, ctrlAlt).Swallow);     // its repeat
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
+            Assert.Equal(SystemWideAction.PttUp, Decider.Decide(space, false, default).Action);
+        }
+        finally
+        {
+            hook.SetValue(null, IntPtr.Zero);
+            LetSpaceGo();
+        }
+    }
+
+    private static void LetSpaceGo()
+    {
+        Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None);
+        Decider.Decide((uint)Keys.Space, false, default);
     }
 
     [DllImport("user32.dll")]

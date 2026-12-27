@@ -394,13 +394,13 @@ namespace JJFlexWpf
         /// <summary>
         /// When the hook can no longer swallow a held Space, the window
         /// can consult the same press owner on each Space edge. Never
-        /// intercept the release of a real push-to-talk hold here.
+        /// intercept the release of a real push-to-talk hold here. It does not
+        /// ask whether the hook is gone: Windows can remove it without a word.
         /// </summary>
         internal static bool RetainedSpaceAfterHookLoss(bool down)
         {
             lock (_gate)
-                return (_faulted || !Installed) &&
-                    _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
+                return _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
         }
 
         /// <summary>

@@ -140,6 +140,7 @@ namespace Radios
         private ShiftSide _shiftSide;
         private bool _madeUp;
         private bool _alreadyDown;
+        private bool _jjKeyStillOn;   // since the press that began this wait
 
         /// <summary>
         /// The chords in force. Replaceable live; held state survives the
@@ -153,7 +154,15 @@ namespace Radios
             set
             {
                 _set = (value ?? SystemWideKeySet.Off).AsHonoured();
-                if (_set.Leader == Keys.None) _bridge.Drop();
+                _bridge.TransmitKeys = new HashSet<uint>
+                {
+                    (uint)Keys.Space,
+                    SystemWideChord.VirtualKeyOf(_set.PushToTalk),
+                    SystemWideChord.VirtualKeyOf(_set.TransmitLock),
+                };
+                if (_set.Leader != Keys.None) return;
+                _jjKeyStillOn = false;
+                _bridge.Drop();
             }
         }
 
@@ -256,9 +265,10 @@ namespace Radios
         public SystemWideLayerRequest? PendingRequest => _bridge.Pending;
 
         /// <summary>
-        /// The hook is gone and a window of ours got a Space: is it still the
-        /// one the bridge held? A window cannot tell a made-up up from a real
-        /// one, so only time ends it here.
+        /// A window of ours got a Space: is it still the one the bridge held?
+        /// While the hook lives it never is, because the hook eats that one.
+        /// A window cannot tell a made-up up from a real one, so only time
+        /// ends it here.
         /// </summary>
         public bool RetainedSpaceAfterHookLoss(bool down, long nowMs) =>
             _bridge.Eats((uint)Keys.Space, down, madeUp: true, transmitChord: false, nowMs) == true;
@@ -415,6 +425,7 @@ namespace Radios
             {
                 _leaderDown = true;
                 _leaderArmed = true;
+                _jjKeyStillOn = true;
                 return new SystemWideDecision(true, SystemWideAction.LeaderArmed, helpLetGo: helpLetGo);
             }
 
@@ -433,7 +444,7 @@ namespace Radios
         {
             _secondKeyVk = vk;
             SystemWideLayerRequest? request = null;
-            if (_anotherProgramInFront && LayerDoors.Contains(chord))
+            if (_jjKeyStillOn && _anotherProgramInFront && LayerDoors.Contains(chord))
             {
                 if (_bridge.IsOpenAt(_nowMs)) return SystemWideDecision.Eat;
                 request = _bridge.Open(_foreground, _nowMs);
