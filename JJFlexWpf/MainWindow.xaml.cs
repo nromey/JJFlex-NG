@@ -765,11 +765,13 @@ public partial class MainWindow : UserControl
     private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
         // Read again when it is said: the recording may have ended or begun by then.
-        if (ArrivalWaitsForReturn(message, () => NoteRunningInstrumentation(ReadRunningNotice()))) return false;
+        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn)) return false;
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
         return admitted;
     }
+
+    private static void NoteInstrumentationOnReturn() => NoteRunningInstrumentation(ReadRunningNotice());
 
     private static string? ReadRunningNotice()
     {
@@ -2442,6 +2444,10 @@ public partial class MainWindow : UserControl
         _connectQuiet.Close();
         Tracing.TraceLine("ConnectQuiet: finish - no power-on, running the return-to-app landing",
             TraceLevel.Info);
+        // The welcome may already be waiting for this flow to finish. While
+        // away, give it to the cancellation before either landing can speak.
+        if (AwayWithACancelledConnect())
+            Radios.ConnectBriefing.Current.HoldPendingArrivalForReturn(NoteInstrumentationOnReturn);
         // #1453: a cancelled connect's sentence, through the guarded landing
         // and ahead of the held arrival it releases.
         SayCarriedAtConfirmedLanding("by the flow's landing");
@@ -9579,7 +9585,7 @@ public partial class MainWindow : UserControl
             // was withdrawn with the one the key press had just cut short, and
             // about every other channel was never said. Keyed so a newer stop
             // retires an unheard older one. A transmit warning or refusal is
-            // not cut: the stop follows it.
+            // not cut. A blocked stop is skipped because it can go stale.
             ScreenReaderOutput.SpeakYieldingToSafety(stop.Arrival, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.SixtyMeterStop);
             return;

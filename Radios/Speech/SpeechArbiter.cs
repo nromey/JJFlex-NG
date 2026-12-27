@@ -1210,6 +1210,9 @@ namespace Radios.Speech
         /// waiting for the turn has had it and the turn is free.
         /// </summary>
         /// <remarks>
+        /// <para>A channel stop describes only the instant of the step. If
+        /// blocked, skip it. Parking the text could put an old location after
+        /// a band change or ahead of a newer refusal (#1546).</para>
         /// <para><b>Why it exists.</b> A value layer's refusal, when its tone
         /// cannot sound, is spoken at every verbosity, Off included, so it is
         /// tagged Critical. Critical is a verbosity level, not a priority: an
@@ -1243,9 +1246,15 @@ namespace Radios.Speech
             lock (_lock)
             {
                 var now = _clock.UtcNow;
-                if (_yieldingToSafety.Count == 0 && _alarmPending.Count == 0
-                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now)
-                    && (subject == SpeechSubject.TransmitKeyRefused || !TransmitRefusalSoundingLocked(now)))
+                bool free = _yieldingToSafety.Count == 0 && _alarmPending.Count == 0
+                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now);
+                if (subject == SpeechSubject.SixtyMeterStop)
+                {
+                    if (free && !ChannelBlockedLocked(now))
+                        EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
+                    return;
+                }
+                if (free && (subject == SpeechSubject.TransmitKeyRefused || !TransmitRefusalSoundingLocked(now)))
                 {
                     EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
                     return;
@@ -1285,22 +1294,30 @@ namespace Radios.Speech
         }
 
         /// <summary>
-        /// The interrupting transmit refusal being said (#1546, repair round 1):
-        /// its ticket, and when it is assumed over if nobody reports it. A
-        /// refusal is ordinary speech and takes no safety turn, but what yields
-        /// to safety speech yields to it too. Any later interrupt ends it.
+        /// Queued speech, including a refusal released after an alarm or
+        /// recovered after a cut, already has a ticket or a stacked estimate
+        /// in the ledger. Only an interrupt needs separate accounting.
         /// </summary>
+        private bool ChannelBlockedLocked(DateTime now) =>
+            (_refusalUntilUtc != DateTime.MinValue && (_refusalTicket != 0 || now < _refusalUntilUtc))
+            || _believedQueued.Exists(e => e.State == Owed.Pending && e.EstFinishUtc > now
+                && SpeechSubject.ProtectFromChannelStep(e.Subject));
+
+        private string? _refusalSubject;
         private long _refusalTicket;
         private DateTime _refusalUntilUtc = DateTime.MinValue;
 
-        private bool TransmitRefusalSoundingLocked(DateTime now) => now < _refusalUntilUtc;
+        // Only a key refusal delays the value layer, just as before.
+        private bool TransmitRefusalSoundingLocked(DateTime now) =>
+            _refusalSubject == SpeechSubject.TransmitKeyRefused && now < _refusalUntilUtc;
 
         /// <summary>The refusal ended, or something else took the reader: what waited for it goes next.</summary>
         private void EndTransmitRefusalLocked(DateTime now)
         {
             if (_refusalUntilUtc == DateTime.MinValue) return;
             _refusalUntilUtc = DateTime.MinValue;
-            if (_yieldingToSafety.Count > 0) ArmAlarmTimerLocked(now);
+            if (_refusalSubject == SpeechSubject.TransmitKeyRefused && _yieldingToSafety.Count > 0)
+                ArmAlarmTimerLocked(now);
         }
 
         private sealed class YieldingUtterance
@@ -2887,8 +2904,9 @@ namespace Radios.Speech
             _interruptsReached++;
             _lastInterruptReachedUtc = now;
             EndTransmitRefusalLocked(now);
-            if (subject == SpeechSubject.TransmitKeyRefused)
+            if (SpeechSubject.ProtectFromChannelStep(subject))
             {
+                _refusalSubject = subject;
                 _refusalTicket = sounding.Tracked ? sounding.Ticket : 0;
                 _refusalUntilUtc = now.AddMilliseconds(sounding.Tracked ? SalvageCapMs : EstimateLocked(message));
             }

@@ -58,7 +58,8 @@ public sealed class ZeroBeatKeyTests : IDisposable
     private static void Press(bool? licence, ulong found, double? radioGoesTo,
         Action<string[], Waterfall, List<string>, FlexBase> judge,
         Action<TuningDoorTargetTests.Station>? before = null,
-        Action<TuningDoorTargetTests.Station, Action>? during = null) => FrequencyRowRig.OnSta(() =>
+        Action<TuningDoorTargetTests.Station, Action>? during = null,
+        Action<TuningDoorTargetTests.Station>? beforeDrain = null) => FrequencyRowRig.OnSta(() =>
     {
         using var s = new TuningDoorTargetTests.Station(split: true);
         s.Rig.ShowingXmitFrequency = false;
@@ -101,6 +102,7 @@ public sealed class ZeroBeatKeyTests : IDisposable
         pressed = keys;
         if (licence == true) Assert.Equal(CapabilityBlock.None, s.Rig.EvaluateCapability(RadioCapability.CwAutotune).Block);
         var said = FrequencyRowRig.Said(Key);
+        beforeDrain?.Invoke(s);
         s.RunQueue();
         string[] sent;
         lock (s.R.Transport.Written) sent = s.R.Transport.Written.Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToArray();
@@ -183,6 +185,33 @@ public sealed class ZeroBeatKeyTests : IDisposable
                 typeof(FlexBase).GetField("_RIT", Any)!.SetValue(s.Rig, new FlexBase.RITData { Active = true });
                 typeof(Slice).GetField("_ritOn", Any)!.SetValue(s.Slices[0], true);
             });
+
+    [Theory]
+    [InlineData("still selected")]
+    [InlineData("replaced")]
+    [InlineData("another slice")]
+    [InlineData("another slice and back")]
+    public void Zero_beat_writes_RIT_only_on_the_original_receive_slice_while_still_selected(string choice) =>
+        Press(licence: false, found: 14_100_375, radioGoesTo: null, (sent, waterfall, _, _) =>
+        {
+            Assert.Equal(1, waterfall.Asked);
+            var writes = sent.Where(c => c.Contains(" rit_", StringComparison.Ordinal));
+            Assert.Equal(choice == "still selected" ? new[] { "slice set 0 rit_freq=375" } : Array.Empty<string>(), writes);
+        }, before: s =>
+        {
+            typeof(FlexBase).GetField("_RIT", Any)!.SetValue(s.Rig, new FlexBase.RITData { Active = true });
+            typeof(Slice).GetField("_ritOn", Any)!.SetValue(s.Slices[0], true);
+            typeof(Slice).GetField("_active", Any)!.SetValue(s.Slices[0], false);
+            typeof(Slice).GetField("_active", Any)!.SetValue(s.Slices[1], true);
+        }, beforeDrain: s =>
+        {
+            switch (choice)
+            {
+                case "replaced": s.Replace(0, 14.200); break;
+                case "another slice": s.Rig.RXVFO = 1; break;
+                case "another slice and back": s.Rig.RXVFO = 1; s.Rig.RXVFO = 0; break;
+            }
+        });
 
     [Theory]
     [InlineData("another slice")]

@@ -649,7 +649,8 @@ namespace Radios
         /// sentence or alarm holding the turn, and none waiting for it, this
         /// is <see cref="Speak(string, Speech.SpeechIntent, VerbosityLevel, string?, Speech.SpeechCoalesceKind, string?, bool, Func{bool}?, string, int, string)"/>
         /// with <see cref="Speech.SpeechIntent.Interrupt"/>, spoken at once.
-        /// Otherwise it is said after the last of them; see
+        /// Otherwise a channel stop is skipped while other answers wait
+        /// until after the last of them. See
         /// <see cref="Speech.SpeechArbiter.EmitYieldingToSafety"/>. The
         /// verbosity gate is the same one, applied now.
         /// </summary>

@@ -656,6 +656,19 @@ namespace Radios
         }
 
         /// <summary>
+        /// The welcome can arrive before the cancellation. Move that hold to
+        /// the same ending as a later welcome before the flow releases it.
+        /// </summary>
+        public void HoldPendingArrivalForReturn(Action behind)
+        {
+            lock (_gate)
+            {
+                if (_heldArrival is { } arrival && HoldArrivalForReturn(arrival.Text, behind))
+                    _heldArrival = null;
+            }
+        }
+
+        /// <summary>
         /// Whether a launch greeting that was cut may still be said again:
         /// not while a cancelled connect's ending waits with another program
         /// in front, and not once Home's arrival has waited with it (#1550).

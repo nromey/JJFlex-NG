@@ -852,6 +852,17 @@ namespace Radios.Speech
         public const string SixtyMeterStop = "sixty-meter-stop";
 
         /// <summary>
+        /// Ordinary transmit refusals and warnings that a channel step must
+        /// leave whole, whether queued or interrupting. Urgent speech already
+        /// owns the safety turn. Verbosity cannot tell these apart from a step.
+        /// </summary>
+        internal static bool ProtectFromChannelStep(string? subject) =>
+            (subject != ScanStartRefused && subject?.EndsWith("-refused", System.StringComparison.Ordinal) == true)
+            || subject is TuneNotKeyed or TuneAlreadyTuning or TuneStillOn or TuneKeyStranded or TuneKeyStrandedUnkeyed
+                or TransmitUnconfirmed or TransmitRadioEnded or RadioStillTransmitting or TransmitDroppedWithConnection
+                or TransmitHold or VoxPausedAfterCut;
+
+        /// <summary>
         /// The transmit holds saying what they did (the power caps, Dummy Load
         /// mode as a ceiling, and the 60 m transmit filter): power lowered for a
         /// cap or put back on leaving, a cap that cannot be held, a hold that

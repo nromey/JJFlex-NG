@@ -48,7 +48,7 @@ namespace Radios
 
         /// <summary>
         /// Zero beat the CW signal in the filter of the receive slice: the
-        /// radio's own auto tune where it is licensed, <see cref="CWZeroBeat"/>
+        /// radio's own auto tune where it is licensed, our waterfall estimate
         /// everywhere else, then the frequency read back to see whether it moved.
         /// </summary>
         /// <remarks>
@@ -63,13 +63,16 @@ namespace Radios
         {
             int press = Interlocked.Increment(ref _zeroBeats);
             var radio = theRadio;
-            Slice? slice = ValidVFO(RXVFO) ? VFOToSlice(RXVFO) : null;
+            Slice? slice = SelectedSliceNow();
             if (radio == null || slice == null) return (ZeroBeatOutcome.Overtaken, 0);
 
             bool licensed = EvaluateCapability(RadioCapability.CwAutotune).Allowed;
             int choices = RXSliceChoices;
             object mark = FrequencyProvenanceMark(TuneTarget.Receive);
             (bool On, int Hz) rit = (slice.RITOn, slice.RITFreq);
+            bool StillSelected() => press == Volatile.Read(ref _zeroBeats) && SliceStillOurs(slice)
+                && RXSliceChoices == choices && ReferenceEquals(SelectedSliceNow(), slice)
+                && (slice.RITOn, slice.RITFreq) == rit;
             ulong before = ListeningHz(slice);
             TuneRequest? own = null;
             int refusedReply = 0;
@@ -86,10 +89,24 @@ namespace Radios
             }
             else
             {
-                bool byRit = RIT.Active;
-                if (!CWZeroBeat()) return (ZeroBeatOutcome.NothingFound, before);
-                // The offset is only our own copy until the radio confirms it, and it never does.
-                if (byRit) return (ZeroBeatOutcome.NoChangeReported, before);
+                ulong found = FilterObj.ZeroBeatFreq();
+                Tracing.TraceLine("CWZeroBeatFreq:" + found, TraceLevel.Info);
+                if (!StillSelected()) return (ZeroBeatOutcome.Overtaken, 0);
+                if (found == 0) return (ZeroBeatOutcome.NothingFound, before);
+                if (rit.On)
+                {
+                    // RIT is already on. Only move this slice's offset, and only
+                    // while the original choice and dial still own the measurement.
+                    int offset = (int)((long)found - (long)ValueOf(slice));
+                    q.Enqueue((FunctionDel)(() =>
+                    {
+                        if (StillSelected() && !ReportedFromElsewhereSince(mark)
+                            && OtherRequestsSince(mark, Array.Empty<TuneRequest>()) == 0)
+                            slice.RITFreq = offset;
+                    }));
+                    return (ZeroBeatOutcome.NoChangeReported, before);
+                }
+                RXFrequency = found;
                 if (TuneAdmittedHere != true) return (ZeroBeatOutcome.NotAdmitted, before);
                 own = LastTuneRequestHere;
             }
@@ -99,9 +116,8 @@ namespace Radios
             for (int waited = 0; waited < ZeroBeatWaitMs; waited += ZeroBeatPollMs)
             {
                 await ZeroBeatDelay(ZeroBeatPollMs);
-                if (press != Volatile.Read(ref _zeroBeats) || !SliceStillOurs(slice) || RXSliceChoices != choices
-                    || OtherRequestsSince(mark, ownRequests) != 0 || (own != null && ReportedFromElsewhereSince(mark))
-                    || (slice.RITOn, slice.RITFreq) != rit)
+                if (!StillSelected() || OtherRequestsSince(mark, ownRequests) != 0
+                    || (own != null && ReportedFromElsewhereSince(mark)))
                 {
                     Tracing.TraceLine("ZeroBeat: overtaken", TraceLevel.Info);
                     return (ZeroBeatOutcome.Overtaken, 0);

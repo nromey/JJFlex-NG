@@ -88,11 +88,11 @@ namespace Radios.Tests
             => _arbiter.Emit(Rules, interrupt: true, SpeechIntent.Interrupt, VerbosityLevel.Critical, "TransmitRules",
                 SpeechSubject.TransmitKeyRefused);
 
-        /// <summary>#1546, repair round 1: a transmit refusal takes no safety turn, and is waited for all the same.</summary>
+        // A channel describes the instant of the step. A later key has its own answer.
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void During_a_transmit_refusal_the_newest_channel_step_waits_and_is_said_after_it(bool tracked)
+        public void A_step_blocked_by_a_refusal_is_never_replayed_afterwards(bool tracked)
         {
             _tracked = tracked;
             RefuseTransmit();
@@ -103,18 +103,115 @@ namespace Radios.Tests
 
             if (tracked) Complete(Rules);
             _clock.Advance(tracked ? 200 : 15000);
-            Assert.Equal(new[] { Rules, Step(3) }, Messages);
+            Assert.Equal(new[] { Rules }, Messages);
+            StepTo(4);
+            Assert.Equal(new[] { Rules, Step(4) }, Messages);
         }
 
-        /// <summary>The channel key itself makes the reader drop the refusal; the step is said then, not when the refusal would have ended.</summary>
         [Fact]
         public void A_refusal_the_reader_dropped_holds_nobody()
         {
             RefuseTransmit();
             StepTo(2);
+            Assert.Equal(new[] { Rules }, Messages);
             _arbiter.OnOutcome(TicketOf(Rules), Rules, SpeechOutcome.Cancelled(1, Words(Rules), byUs: false, elapsedMs: 200));
-            _clock.Advance(100);
-            Assert.Equal(new[] { Rules, Step(2) }, Messages);
+            StepTo(3);
+            Assert.Equal(new[] { Rules, Step(3) }, Messages);
+            Assert.True(_calls.Last().Interrupt);
+        }
+
+        [Fact]
+        public void Leaving_the_band_during_a_refusal_never_replays_the_old_channel()
+        {
+            RefuseTransmit();
+            StepTo(2);
+            const string band = "20 meters 14.100";
+            _arbiter.Emit(band, true, SpeechIntent.Interrupt, VerbosityLevel.Terse, "band", SpeechSubject.WhereYouAre);
+            _clock.Advance(15000);
+            Assert.Equal(new[] { Rules, band }, Messages);
+        }
+
+        [Fact]
+        public void A_new_dialog_refusal_is_never_held_behind_a_channel()
+        {
+            RefuseTransmit();
+            StepTo(2);
+            _arbiter.EmitYieldingToSafety(Refusal, VerbosityLevel.Critical, "dialog", SpeechSubject.TransmitKeyRefused);
+            Assert.Equal(new[] { Rules, Refusal }, Messages);
+            Complete(Rules);
+            StepTo(3);
+            Assert.Equal(new[] { Rules, Refusal }, Messages);
+        }
+
+        [Fact]
+        public void A_dialog_refusal_released_from_behind_an_alarm_is_not_cut_by_a_step()
+        {
+            _arbiter.UrgentAlarm(Alarm, VerbosityLevel.Critical, "alarm", Subject(), () => Alarm);
+            _arbiter.EmitYieldingToSafety(Refusal, VerbosityLevel.Critical, "dialog", SpeechSubject.TransmitKeyRefused);
+            Complete(Alarm);
+            _clock.Advance(200);
+            Assert.Equal(new[] { Alarm, Refusal }, Messages);
+            Assert.False(_calls.Last().Interrupt);
+            StepTo(2);
+            Assert.Equal(new[] { Alarm, Refusal }, Messages);
+            Complete(Refusal);
+            StepTo(3);
+            Assert.Equal(new[] { Alarm, Refusal, Step(3) }, Messages);
+        }
+
+        [Theory]
+        [InlineData(SpeechSubject.TuneRefused, true)]
+        [InlineData(SpeechSubject.ZeroPowerRefused, true)]
+        [InlineData(SpeechSubject.CheckHoldRefused, true)]
+        [InlineData(SpeechSubject.CheckPlayRefused, true)]
+        [InlineData(SpeechSubject.TuneAlreadyTuning, true)]
+        [InlineData(SpeechSubject.TransmitRadioRefused, false)]
+        [InlineData(SpeechSubject.TuneNotKeyed, false)]
+        public void A_step_preserves_each_refusal_until_its_outcome(string subject, bool interrupt)
+        {
+            _arbiter.Emit(Rules, interrupt, interrupt ? SpeechIntent.Interrupt : SpeechIntent.Queue,
+                VerbosityLevel.Terse, "refusal", subject);
+            StepTo(2);
+            Assert.Equal(new[] { Rules }, Messages);
+            Complete(Rules);
+            StepTo(3);
+            Assert.Equal(new[] { Rules, Step(3) }, Messages);
+        }
+
+        [Fact]
+        public void A_tracked_refusal_protects_the_whole_delivery_even_past_the_estimate()
+        {
+            RefuseTransmit();
+            _clock.Advance(SpeechArbiter.SalvageCapMs + 100);
+            StepTo(2);
+            Assert.Equal(new[] { Rules }, Messages);
+            Complete(Rules);
+            StepTo(3);
+            Assert.Equal(new[] { Rules, Step(3) }, Messages);
+        }
+
+        [Fact]
+        public void A_step_cannot_cut_a_queued_transmit_warning_after_a_refusal_finishes()
+        {
+            RefuseTransmit();
+            _arbiter.Emit(Cut, false, SpeechIntent.Queue, VerbosityLevel.Critical, "tune", SpeechSubject.TuneKeyStranded);
+            Complete(Rules);
+            StepTo(2);
+            Assert.Equal(new[] { Rules, Cut }, Messages);
+            Complete(Cut);
+            StepTo(3);
+            Assert.Equal(new[] { Rules, Cut, Step(3) }, Messages);
+        }
+
+        [Fact]
+        public void A_step_still_interrupts_an_unrelated_answer_and_a_value_layer_still_interrupts_tune()
+        {
+            _arbiter.Emit("Slice A", true, SpeechIntent.Interrupt, VerbosityLevel.Critical, "keys", SpeechSubject.WhereYouAre);
+            StepTo(2);
+            _arbiter.Emit(Rules, true, SpeechIntent.Interrupt, VerbosityLevel.Terse, "tune", SpeechSubject.TuneRefused);
+            Refuse();
+            Assert.Equal(new[] { "Slice A", Step(2), Rules, Refusal }, Messages);
+            Assert.All(_calls, c => Assert.True(c.Interrupt));
         }
 
         [Fact]

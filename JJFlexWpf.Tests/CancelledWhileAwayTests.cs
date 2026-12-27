@@ -181,6 +181,40 @@ public sealed class CancelledWhileAwayTests : IDisposable
 
     private const string AtLaunch = "Recording is on, as it was at launch.";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_startup_arrival_already_held_when_cancelled_waits_with_the_recording_notice(bool recordingOnReturn)
+        => Recording(() => recordingOnReturn, () =>
+    {
+        var quiet = new ConnectQuietScope();
+        quiet.Begin();
+        typeof(MainWindow).GetField("_connectQuiet", Any)!.SetValue(_main, quiet);
+        typeof(MainWindow).GetField("_homeWelcomed", Any)!.SetValue(_main, true);
+        var b = ConnectBriefing.Current;
+        b.FlowBegan();
+        b.RadioChosen();
+        try
+        {
+            Call("RequestWelcomeArrival", Lexicon.Get("connect.home.arrival_no_radio"), AtLaunch);
+            CancelAConnect();
+            b.RadioGone();
+            Call("FinishConnectFlowQuiet", false);
+            Assert.False(b.InFlight);
+            Assert.Empty(Said());
+            Assert.True(b.SayCarriedAtLanding("the return"));
+            Assert.False(b.SayCarriedAtLanding("a second landing"));
+            var expected = new List<string> { Joined };
+            if (recordingOnReturn) expected.Add(RunningCostRegister.DescribeNotableForSpeech()!);
+            Assert.Equal(expected, Said());
+        }
+        finally
+        {
+            b.RadioGone();
+            b.FlowEndedWithoutRadio();
+        }
+    });
+
     /// <summary>What is recording while <paramref name="body"/> runs, as the register answers it.</summary>
     private static void Recording(Func<bool> on, Action body)
     {
