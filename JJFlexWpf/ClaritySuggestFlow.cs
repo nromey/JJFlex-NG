@@ -338,6 +338,7 @@ namespace JJFlexWpf
                 parts.Add(r.Refusal switch
                 {
                     ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.refused.no_take"),
+                    ClaritySuggestRefusal.NoClaritySettings => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
                     ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.refused.not_playable"),
                     ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.refused.no_speech_render"),
                     ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.refused.passband_holds_no_band"),
@@ -587,7 +588,7 @@ namespace JJFlexWpf
                 d.Add(r.Refusal switch
                 {
                     ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.details.refused.no_take"),
-                    ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
+                    ClaritySuggestRefusal.NotPlayable or ClaritySuggestRefusal.NoClaritySettings => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
                     ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.details.refused.no_speech_render", ("mode", Fact(o.TakeMode))),
                     ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.details.refused.passband_holds_no_band"),
                     ClaritySuggestRefusal.NoTransmitFilter => Lexicon.Get("audio.clarity_suggest.details.refused.no_transmit_filter"),

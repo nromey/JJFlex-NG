@@ -95,6 +95,37 @@ public sealed class TxCleanupBoxPressTests
         OnSta(() => PressTwiceWhileKeyed(b, (CheckBox)Get(Editor(b, show), box), which));
     }
 
+    [Theory]
+    [InlineData("_txClarityHighOn", false)]
+    [InlineData("_txClarityLowOn", false)]
+    [InlineData("_clarityHighOn", true)]
+    [InlineData("_clarityLowOn", true)]
+    public void Undoing_a_held_band_press_preserves_the_loaded_preset(string name, bool editor)
+    {
+        using var b = new Bridge();
+        b.F.Noise.LoadClarityPreset(JJPortaudio.ClarityPresets.Gentle, "test");
+        b.X.Buffer();
+        var preset = b.F.Noise.ClarityPresetInPlace;
+        Assert.NotNull(preset);
+        OnSta(() =>
+        {
+            object host = editor ? Editor(b, TxShapingEditorSections.Clarity) : Panel(b);
+            var box = (CheckBox)Get(host, name);
+            void Press() => box.IsChecked = box.IsChecked != true;
+            b.Key();
+            Press();
+            Press();
+            b.Unkey();
+            Assert.Equal(preset!.Settings, TxAudioConditioning.ClaritySetup.ToSettings());
+            Assert.Same(preset, b.F.Noise.ClarityPresetInPlace);
+            b.Key();
+            Press();
+            b.Unkey();
+            Assert.Null(b.F.Noise.ClarityPresetInPlace);
+            Assert.Empty(TxAudioConditioning.ClaritySetup.PresetId);
+        });
+    }
+
     private static void PressTwiceWhileKeyed(Bridge b, CheckBox box, string which)
     {
         void Press() => box.IsChecked = box.IsChecked != true;   // what the operator's Space does, and all of it the handler sees

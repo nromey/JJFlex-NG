@@ -178,6 +178,9 @@ namespace JJPortaudio
         /// </summary>
         public bool StreamDied => aud != null && aud.Died;
 
+        /// <summary>After the first input buffer, has this stream died or missed its delivery deadline?</summary>
+        public bool InputStopped => aud != null && aud.InputStopped;
+
         private Action? _diedHook;
         /// <summary>
         /// Called on PortAudio's thread when the stream dies. It must only

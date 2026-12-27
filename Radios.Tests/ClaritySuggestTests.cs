@@ -547,7 +547,7 @@ public sealed class ClaritySuggestTests
         string root = Root();
         try
         {
-            var r = ClaritySuggest.FromTake(Take(root, presenceDb: -10), new ClaritySuggestInput(ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false))));
+            var r = ClaritySuggest.FromTake(Take(root, presenceDb: -10, pcChain: PcChain("off")), new ClaritySuggestInput(ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false))));
             Assert.True(r.Available);
             foreach (var d in r.Proposal.Deviations) _out.WriteLine($"band {d.NominalHz}: {d.DeviationDb:F1} dB");
             _out.WriteLine($"presence shortfall {r.Proposal.PresenceShortfallDb:F1} dB");
@@ -577,7 +577,7 @@ public sealed class ClaritySuggestTests
         {
             var before = Tones(48000, 1, (1200, 0.3), (700, 0.2));
             var off = ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false));
-            var r = ClaritySuggest.FromTake(Take(root, presenceDb: -20), new ClaritySuggestInput(off, before, 48000));
+            var r = ClaritySuggest.FromTake(Take(root, presenceDb: -20, pcChain: PcChain("off")), new ClaritySuggestInput(off, before, 48000));
             Assert.True(r.GuardRan);
             // With the guard run, there is a keepable offer, and it is the guarded proposal.
             Assert.True(r.CanKeep);
@@ -605,6 +605,64 @@ public sealed class ClaritySuggestTests
         var x = Tones(48000, 4, (1200, 0.06), (700, 0.03));
         for (int i = 0; i < x.Length; i++) if ((i / 24000) % 2 == 1) x[i] *= 0.003f;
         return x;
+    }
+
+    [Fact]
+    public void The_peak_guard_compares_the_offer_to_Hear_Before_even_when_the_take_was_louder()
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, fullnessDb: -8, pcChain: PcChain("high band tune 1600 Hz, drive 20 dB, mix 15 percent, even harmonics; low band off"));
+            var now = ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false));
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000,
+                Render: s => new[] { s.High.Enabled ? 1.2f : s.Low.Enabled ? 1.1f : 0.5f }));
+            Assert.True(result.Proposal.ProposesFullness);
+            Assert.Equal(20 * Math.Log10(0.5), result.Guard.PeakBeforeDbfs, 4);
+            Assert.Equal(0, result.Guard.OverFullScaleBefore);
+            Assert.False(result.CanKeep);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("no attached chain")]
+    public void A_take_without_recorded_settings_cannot_be_kept(string? header)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, fullnessDb: -8, pcChain: header);
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(ClaritySettings.Default, Voice(), 48000));
+            Assert.False(result.TryGetGuardedOffer(out _));
+            Assert.False(result.Available);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(5f)]
+    [InlineData(85f)]
+    public void A_take_measures_the_gap_but_the_offer_respects_todays_band_choices(float mix)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, presenceDb: -8, fullnessDb: -8, pcChain: PcChain(
+                "high band tune 1600 Hz, drive 20 dB, mix 15 percent, even harmonics; low band tune 120 Hz, drive 10 dB, mix 10 percent, both harmonics"));
+            var now = new ClaritySettings(new ClarityBand(true, 1900, 17, mix, ClarityHarmonics.Odd),
+                new ClarityBand(true, 220, 8, mix, ClarityHarmonics.Even));
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000,
+                Render: _ => new[] { 0.2f }));
+            Assert.True(result.TryGetGuardedOffer(out var offer));
+            Assert.Equal(now.High.WithMix(offer.Proposed.High.MixPercent), offer.Proposed.High);
+            Assert.Equal(now.Low.WithMix(offer.Proposed.Low.MixPercent), offer.Proposed.Low);
+            Assert.True(offer.Proposed.High.MixPercent >= mix);
+            Assert.True(offer.Proposed.Low.MixPercent >= mix);
+            if (mix == 5) Assert.InRange(offer.Proposed.Low.MixPercent, 35, 39);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
     [Theory]

@@ -29,11 +29,16 @@ namespace Radios.Tests
         {
             public int Stops, Starts, Closes;
             public bool Produces = true;
+            public Action? AfterFirstBuffer;
             private bool _taken, _withdrawn;
             public override bool StopAudio() { Stops++; return true; }
             public override bool StartAudio() { Starts++; return true; }
             public override void Close() { Closes++; }
-            public override bool WaitUntilProducing(int timeoutMs) => Produces;
+            public override bool WaitUntilProducing(int timeoutMs)
+            {
+                AfterFirstBuffer?.Invoke();
+                return Produces;
+            }
             public override void RequestTakeOver() { if (!_withdrawn) _taken = true; }
             public override bool HasTakenOver => _taken;
             public override void ForceTakeOver() { if (!_withdrawn) _taken = true; }
@@ -181,6 +186,89 @@ namespace Radios.Tests
             Assert.Equal(1, _opens);
             Assert.Same(_running, _channel.PortAudioStream);
             Assert.True(Held!.Passed);                                        // the pass still opens the next connection at 50
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_dead_standby_never_replaces_the_healthy_microphone(bool beforeWorkerReturns)
+        {
+            Hold(passed: true);
+            var audio = new Audio();
+            var cb = (Audio.StreamCB)typeof(Audio).GetProperty("CBData", Any)!.GetValue(audio)!;
+            var fresh = _fresh!;
+            typeof(JJAudioStream).GetField("aud", Any)!.SetValue(fresh, audio);
+            try
+            {
+                Action? worker = null;
+                _base.TxCaptureWorkerForTest = work => worker = work;
+                if (beforeWorkerReturns) fresh.AfterFirstBuffer = () => cb.Died = true;
+                TxCallbackRate.HelperFrameCostP99Nanos = 1_000_000;
+                Look();
+                worker!();
+                Assert.Same(_running, _channel.PortAudioStream);
+                Assert.Equal(beforeWorkerReturns, fresh.StreamDied);
+                if (!beforeWorkerReturns) cb.Died = true;
+                _base.TxCaptureWorkerForTest = work => work();
+                Look();
+                Assert.Same(_running, _channel.PortAudioStream);
+                Assert.False(fresh.HasTakenOver);
+                Assert.Equal(0, _running.Closes);
+                Assert.Equal(1, fresh.Closes);
+                Assert.True(Held!.Passed);
+            }
+            finally { Audio.queues.Remove((int)typeof(Audio).GetField("qKey", Any)!.GetValue(audio)!); }
+        }
+
+        [Theory]
+        [InlineData("asked")]
+        [InlineData("written")]
+        [InlineData("release owed")]
+        [InlineData("release unconfirmed")]
+        [InlineData("check")]
+        public void A_software_key_outlives_the_admission_clock(string phase)
+        {
+            Hold(passed: true);
+            var vendor = new StationConnect.VendorRadioFixture("1111-2222-6300-4444");
+            _base.theRadio = vendor.Radio;
+            var connection = vendor.Radio.CurrentCommandConnection;
+            Assert.True(InterlockReports.Watch(vendor.Radio));
+            CheckPowerClaim? claim = null;
+            try
+            {
+                var key = new FlexBase.OwnKey(1, askedOn: connection);
+                if (phase == "check")
+                    claim = new CheckPowerClaim(_base, vendor.Radio, connection, "capture test");
+                else
+                {
+                    typeof(FlexBase).GetMethod("NoteTxKeyDownAdmitted", Any)!.Invoke(_base, null);
+                    Set("_latestOwnKey", key);
+                    Set("_txKeyAdmittedTick", Environment.TickCount64 - FlexBase.TxKeyAdmissionFreshMs - 1);
+                    if (phase != "asked") Assert.True(key.NoteOnWritten(connection));
+                    if (phase.StartsWith("release"))
+                        typeof(FlexBase).GetMethod("NoteTxKeyUpRequested", Any)!.Invoke(_base, null);
+                    if (phase == "release unconfirmed") Assert.True(key.NoteOffWritten(InterlockReports.Sequence));
+                }
+
+                TxCallbackRate.HelperFrameCostP99Nanos = 1_000_000;
+                Look();
+                Assert.Same(_running, _channel.PortAudioStream);
+                Assert.Equal(0, _opens);
+                if (claim != null) claim.Close();
+                else if (phase == "asked") Assert.True(key.NoteNeverWent());
+                else
+                {
+                    if (phase != "release unconfirmed") Assert.True(key.NoteOffWritten(InterlockReports.Sequence));
+                    vendor.Status("interlock state=READY");
+                }
+                Look();
+                Assert.Same(_fresh, _channel.PortAudioStream);
+            }
+            finally
+            {
+                if (claim?.IsOpen == true) claim.Close();
+                _base.theRadio = null;
+            }
         }
 
         [Fact]

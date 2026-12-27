@@ -68,8 +68,16 @@ public sealed record ClarityProposal(
     public ClarityProposal LeavingTheRestAs(ClaritySettings now) => this with
     {
         LeftAs = now,
-        Proposed = new ClaritySettings(ProposesBrightness ? Proposed.High : now.High, ProposesFullness ? Proposed.Low : now.Low),
+        Proposed = new ClaritySettings(
+            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High) : now.High,
+            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low) : now.Low),
     };
+
+    // The take supplies the amount to aim for. The operator supplies the
+    // sound. Keep the rule's initial tune when the take had no active band.
+    private static ClarityBand Offer(ClarityBand measured, ClarityBand proposed, ClarityBand now) =>
+        now.WithEnabled(true).WithTune(measured.AddsNothing ? proposed.TuneHz : now.TuneHz)
+            .WithMix(proposed.MixPercent);
 
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;
     public bool ProposesFullness => Fullness == ClarityJudgement.Proposed;

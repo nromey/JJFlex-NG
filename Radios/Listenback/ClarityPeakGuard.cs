@@ -94,7 +94,7 @@ public static class ClarityPeakGuard
         // The drive floor is checked at step zero too (repair 2): a proposal
         // that would lower a band's stored drive is lifted back to it before
         // anything is rendered, so no candidate ever goes below the floor.
-        var candidate = AtLeastStoredDrive(proposal);
+        var candidate = RespectCurrentLevels(proposal);
         int steps = 0;
         bool withdrawn = false;
         while (true)
@@ -210,13 +210,16 @@ public static class ClarityPeakGuard
         };
     }
 
-    /// <summary>A proposal whose changed bands each keep at least the operator's stored drive.</summary>
-    private static ClarityProposal AtLeastStoredDrive(ClarityProposal p)
+    /// <summary>Keep the stored drive and the mix in force as floors, including at step zero.</summary>
+    private static ClarityProposal RespectCurrentLevels(ClarityProposal p)
     {
         var s = p.Proposed;
-        if (p.ProposesBrightness && s.High.DriveDb < p.Current.High.DriveDb) s = s.WithHigh(s.High.WithDrive(p.Current.High.DriveDb));
-        if (p.ProposesFullness && s.Low.DriveDb < p.Current.Low.DriveDb) s = s.WithLow(s.Low.WithDrive(p.Current.Low.DriveDb));
-        return ReferenceEquals(s, p.Proposed) ? p : p with { Proposed = s };
+        static ClarityBand Floor(ClarityBand offer, ClarityBand live) =>
+            offer.WithDrive(Math.Max(offer.DriveDb, live.DriveDb))
+                .WithMix(live.Enabled ? Math.Max(offer.MixPercent, live.MixPercent) : offer.MixPercent);
+        if (p.ProposesBrightness) s = s.WithHigh(Floor(s.High, p.Current.High));
+        if (p.ProposesFullness) s = s.WithLow(Floor(s.Low, p.Current.Low));
+        return s.Equals(p.Proposed) ? p : p with { Proposed = s };
     }
 
     /// <summary>
