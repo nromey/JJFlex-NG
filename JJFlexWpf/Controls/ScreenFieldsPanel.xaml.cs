@@ -544,8 +544,8 @@ public partial class ScreenFieldsPanel : UserControl
         // the menu item) answer back identically. A tone here as well would
         // sound twice per press, the same defect the sweep audit removed from
         // the PC audio chord on 2026-08-21.
-        _peakWatcherCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = true; ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_on"), VerbosityLevel.Terse); } };
-        _peakWatcherCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = false; ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_off"), VerbosityLevel.Terse); } };
+        _peakWatcherCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = true; MetersPanel.PersistPeakWatcher(); ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_on"), VerbosityLevel.Terse); } };
+        _peakWatcherCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = false; MetersPanel.PersistPeakWatcher(); ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_off"), VerbosityLevel.Terse); } };
         DspContent.Children.Add(_peakWatcherCheck);
     }
 

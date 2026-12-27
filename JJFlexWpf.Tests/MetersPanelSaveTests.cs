@@ -129,6 +129,114 @@ public sealed class MetersPanelSaveTests : IDisposable
         Assert.Contains("PersistMeterChoices();", body);
     }
 
+    // ── Peak Watcher's other two roads (#1534) ──────────────────────────
+
+    private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance
+        | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+
+    /// <summary>
+    /// The Audio menu's item and Home's box set Peak Watcher and saved
+    /// nothing, so the next connect undid it. The real item and the real box,
+    /// built with no window, against the hooks MainWindow sets: with a radio
+    /// open into the live config, without one into the root file.
+    /// </summary>
+    [Theory]
+    [InlineData("menu", true)]
+    [InlineData("menu", false)]
+    [InlineData("Home", true)]
+    [InlineData("Home", false)]
+    public void Peak_Watcher_set_from_the_menu_or_Home_is_there_after_a_reload(string road, bool radioOpen)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(Infrastructure.QuietRun.Silenced, Infrastructure.QuietRun.Describe());
+        Assert.True(Infrastructure.TestSettingsRoot.Isolated, Infrastructure.TestSettingsRoot.Failure);
+        string root = Radios.RadioConfig.AppDataRoot;
+        bool was = MeterToneEngine.PeakWatcherEnabled;
+        var source = MetersPanel.AudioConfigSource;
+        var save = MetersPanel.AudioConfigSave;
+        try
+        {
+            var live = new AudioOutputConfig { PeakWatcherEnabled = true };
+            live.Save(root);
+            MeterToneEngine.PeakWatcherEnabled = true;
+            MetersPanel.AudioConfigSource = () => radioOpen ? live : null;
+            MetersPanel.AudioConfigSave = () => live.Save(root);
+
+            OnItsOwnThread(road == "menu" ? PressPeakWatcherItem : ClearHomesPeakWatcherBox);
+
+            Assert.False(MeterToneEngine.PeakWatcherEnabled);   // the press did reach the engine
+            Assert.False(AudioOutputConfig.Load(root).PeakWatcherEnabled);
+        }
+        finally
+        {
+            MetersPanel.AudioConfigSource = source;
+            MetersPanel.AudioConfigSave = save;
+            MeterToneEngine.PeakWatcherEnabled = was;
+            try { File.Delete(Path.Combine(root, "audioConfig.xml")); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>Fill in the collections a type's field initializers would have made.</summary>
+    private static void MakeCollections(Type type, object target)
+    {
+        foreach (var f in type.GetFields(Any))
+            if (f.FieldType.IsGenericType && f.FieldType.Namespace == "System.Collections.Generic"
+                && !f.FieldType.IsInterface && f.GetValue(target) == null)
+                f.SetValue(target, Activator.CreateInstance(f.FieldType));
+    }
+
+    private static void PressPeakWatcherItem()
+    {
+        var menu = (NativeMenuBar)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(NativeMenuBar));
+        MakeCollections(typeof(NativeMenuBar), menu);
+        // The menu speaks through its window's dispatcher, which nothing pumps here.
+        object window = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        Set(typeof(System.Windows.Threading.DispatcherObject), window, "_dispatcher",
+            System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        Set(typeof(NativeMenuBar), menu, "_window", window);
+        typeof(NativeMenuBar).GetMethod("BuildMeterToneItems", Any)!.Invoke(menu, new object[] { IntPtr.Zero });
+        var names = (System.Collections.Generic.Dictionary<int, string>)typeof(NativeMenuBar).GetField("_itemNames", Any)!.GetValue(menu)!;
+        var handlers = (System.Collections.Generic.Dictionary<int, Action>)typeof(NativeMenuBar).GetField("_handlers", Any)!.GetValue(menu)!;
+        handlers[System.Linq.Enumerable.Single(names, n => n.Value == "Peak Watcher").Key]();
+    }
+
+    private static void ClearHomesPeakWatcherBox()
+    {
+        var panel = (ScreenFieldsPanel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ScreenFieldsPanel));
+        Set(typeof(System.Windows.Threading.DispatcherObject), panel, "_dispatcher",
+            System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        MakeCollections(typeof(ScreenFieldsPanel), panel);
+        Set(typeof(ScreenFieldsPanel), panel, "DspContent", new System.Windows.Controls.StackPanel());
+        Set(typeof(ScreenFieldsPanel), panel, "DspExpander", new System.Windows.Controls.Expander());
+        typeof(ScreenFieldsPanel).GetMethod("BuildDSPControls", Any)!.Invoke(panel, null);
+        var box = (System.Windows.Controls.CheckBox)typeof(ScreenFieldsPanel).GetField("_peakWatcherCheck", Any)!.GetValue(panel)!;
+        Set(typeof(ScreenFieldsPanel), panel, "_polling", true);
+        box.IsChecked = true;                            // as the poll shows the engine's state
+        Set(typeof(ScreenFieldsPanel), panel, "_polling", false);
+        box.IsChecked = false;                           // the operator's press
+    }
+
+    private static void OnItsOwnThread(Action body)
+    {
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try { body(); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The STA thread did not finish.");
+        if (failure != null) throw new InvalidOperationException(failure.ToString(), failure);
+    }
+
+    private static void Set(Type type, object target, string name, object value)
+    {
+        var f = type.GetField(name, Any);
+        Assert.True(f != null, type.Name + "." + name + " is missing");
+        f!.SetValue(target, value);
+    }
+
     [Fact]
     public void The_panels_own_three_switches_save_both_ways()
     {

@@ -1431,6 +1431,15 @@ public partial class MetersPanel : UserControl
     }
 
     /// <summary>
+    /// Peak Watcher set from its two roads outside this panel, the Audio
+    /// menu's item and Home's box, saved the way the panel saves it (#1534).
+    /// Without it the next connect undid the choice.
+    /// </summary>
+    internal static void PersistPeakWatcher() =>
+        PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot,
+            c => c.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled);
+
+    /// <summary>
     /// The save itself, apart from the panel so a test can run it.
     /// </summary>
     /// <remarks>

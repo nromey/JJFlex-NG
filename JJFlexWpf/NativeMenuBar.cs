@@ -1105,6 +1105,7 @@ public partial class NativeMenuBar : IDisposable
         AddChecked(parent, "Peak Watcher", () =>
         {
             MeterToneEngine.PeakWatcherEnabled = !MeterToneEngine.PeakWatcherEnabled;
+            Controls.MetersPanel.PersistPeakWatcher();
             SpeakAfterMenuClose(MeterToneEngine.PeakWatcherEnabled
                 ? Radios.Lexicon.Get("audio.meter.peak_watcher_on")
                 : Radios.Lexicon.Get("audio.meter.peak_watcher_off"));
