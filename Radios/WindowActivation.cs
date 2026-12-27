@@ -95,36 +95,49 @@ namespace Radios
 
                 if (IsIconic(hWnd)) ShowWindow(hWnd, SW_RESTORE);
 
-                var foreground = GetForegroundWindow();
-                uint ourThread = GetCurrentThreadId();
-                uint theirThread = foreground == IntPtr.Zero
-                    ? 0
-                    : GetWindowThreadProcessId(foreground, out _);
-
-                bool attached = theirThread != 0
-                                && theirThread != ourThread
-                                && AttachThreadInput(ourThread, theirThread, true);
-                try
-                {
-                    BringWindowToTop(hWnd);
-                    if (!SetForegroundWindow(hWnd))
-                    {
-                        Tracing.TraceLine(
-                            "WindowActivation: SetForegroundWindow refused even while "
-                            + "attached — the window will flash in the taskbar instead.",
-                            TraceLevel.Warning);
-                    }
-                }
-                finally
-                {
-                    if (attached) AttachThreadInput(ourThread, theirThread, false);
-                }
+                RaiseOver(hWnd);
             }
             catch (Exception ex)
             {
                 Tracing.TraceLine(
                     $"WindowActivation: EnsureForeground failed: {ex.Message}",
                     TraceLevel.Warning);
+            }
+        }
+
+        /// <summary>
+        /// The attach, raise and detach of <see cref="EnsureForeground"/> with
+        /// none of its conditions, shared with the layer window (#749), which
+        /// has its own. Attaching ties this thread to the thread of the
+        /// program in front until it returns, so a caller that can meet a hung
+        /// program asks about that first. Whether it worked is for the caller
+        /// to read from Windows.
+        /// </summary>
+        public static void RaiseOver(IntPtr hWnd)
+        {
+            var foreground = GetForegroundWindow();
+            uint ourThread = GetCurrentThreadId();
+            uint theirThread = foreground == IntPtr.Zero
+                ? 0
+                : GetWindowThreadProcessId(foreground, out _);
+
+            bool attached = theirThread != 0
+                            && theirThread != ourThread
+                            && AttachThreadInput(ourThread, theirThread, true);
+            try
+            {
+                BringWindowToTop(hWnd);
+                if (!SetForegroundWindow(hWnd))
+                {
+                    Tracing.TraceLine(
+                        "WindowActivation: SetForegroundWindow refused even while "
+                        + "attached — the window will flash in the taskbar instead.",
+                        TraceLevel.Warning);
+                }
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(ourThread, theirThread, false);
             }
         }
 
