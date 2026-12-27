@@ -133,7 +133,7 @@ public sealed class CountdownWiringTests
             CountdownSettings.Current = new CountdownSettings { PipSound = "Bell" };
             Assert.Same(EarconVoices.ResolveCwWaveform("Bell").Voice, EarconPlayer.CountdownVoice);
             CountdownSettings.Current = new CountdownSettings();
-            Assert.Same(EarconVoices.ResolveCwWaveform("Hollow").Voice, EarconPlayer.CountdownVoice);
+            Assert.Same(EarconPlayer.CountdownVoiceFor("Sine"), EarconPlayer.CountdownVoice);
         }
         finally { CountdownSettings.Current = original; }
     }

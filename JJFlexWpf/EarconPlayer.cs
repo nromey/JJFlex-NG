@@ -1124,8 +1124,8 @@ namespace JJFlexWpf
 
         /// <summary>
         /// The countdown's voice: the operator's pip sound from the Countdown
-        /// settings, one of the CW waveform set's spectra (Hollow, the
-        /// clarinet, unless they chose another), resolved rather than
+        /// settings, one of the CW waveform set's spectra (Sine since
+        /// 2026-12-27, unless they chose another), resolved rather than
         /// re-declared so there is still one definition of each in the
         /// assembly. The Fix tool's figure and its test-finished fall play it.
         /// </summary>
@@ -1154,7 +1154,8 @@ namespace JJFlexWpf
         /// <b>Superseded in part, 2026-10-29 00:51:</b> Noel heard Hollow's pips
         /// and ruled a pip-sound choice of all six CW waveforms, Sine included.
         /// The voice-set switch still does not move it; only the operator's own
-        /// choice in the Countdown group does, and Hollow stays the default.
+        /// choice in the Countdown group does. On 2026-12-27 he ruled Sine the
+        /// default (#835), so the case for the clarinet above is history.
         /// </para>
         /// </remarks>
         internal static MeterVoice CountdownVoice =>

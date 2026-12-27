@@ -299,11 +299,11 @@ namespace Radios.Tests
         // ── The pip sound (ruled 2026-10-29 00:51) ─────────────────────────
 
         [Fact]
-        public void The_pip_sound_offers_the_six_CW_sounds_and_Hollow_stays_the_default()
+        public void The_pip_sound_offers_the_six_CW_sounds_and_Sine_is_the_default()
         {
             Assert.Equal(new[] { "Sine", "Square", "Sawtooth", "Reed", "Hollow", "Bell" }, CountdownSettings.PipSounds);
-            Assert.Equal("Hollow", CountdownSettings.DefaultPipSound);
-            Assert.Equal("Hollow", new CountdownSettings().PipSound);
+            Assert.Equal("Sine", CountdownSettings.DefaultPipSound);
+            Assert.Equal("Sine", new CountdownSettings().PipSound);
         }
 
         [Fact]
@@ -311,12 +311,14 @@ namespace Radios.Tests
         {
             Assert.Equal("Bell", RoundTrip(new CountdownSettings { PipSound = "Bell" }).PipSound);
             Assert.Equal("Bell", new CountdownSettings { PipSound = "Bell" }.Clone().PipSound);
+            // The default before 2026-12-27, saved: kept, not moved to the new one (#835).
+            Assert.Equal("Hollow", RoundTrip(new CountdownSettings { PipSound = "Hollow" }).PipSound);
 
             // A hand-edited file: the right sound in the wrong case is that sound;
             // a sound that does not exist is the default, never silence.
             Assert.Equal("Sawtooth", new CountdownSettings { PipSound = "sawTOOTH" }.Clamped().PipSound);
-            Assert.Equal("Hollow", new CountdownSettings { PipSound = "Kazoo" }.Clamped().PipSound);
-            Assert.Equal("Hollow", new CountdownSettings { PipSound = null! }.Clamped().PipSound);
+            Assert.Equal("Sine", new CountdownSettings { PipSound = "Kazoo" }.Clamped().PipSound);
+            Assert.Equal("Sine", new CountdownSettings { PipSound = null! }.Clamped().PipSound);
             var original = CountdownSettings.Current;
             try
             {
