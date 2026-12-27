@@ -132,7 +132,7 @@ namespace Radios
         /// True when the foreground window already belongs to this process, so
         /// there is nothing to take and nothing to take it from.
         /// </summary>
-        private static bool AlreadyOurs()
+        internal static bool AlreadyOurs()
         {
             var foreground = GetForegroundWindow();
             if (foreground == IntPtr.Zero) return false;

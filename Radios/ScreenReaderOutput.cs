@@ -1124,7 +1124,12 @@ namespace Radios
                     return;
             }
 
-            Speak(msg, Speech.SpeechIntent.Queue, VerbosityLevel.Critical);
+            // A greeting cut at launch is said again once the reader is free,
+            // which could be seconds after a cancelled connect had sent the
+            // operator to another program (#1550, 2026-12-27 10:25:51). Not
+            // then, and not once Home's arrival has waited for the return.
+            Speak(msg, Speech.SpeechIntent.Queue, VerbosityLevel.Critical,
+                stillValid: () => ConnectBriefing.Current.GreetingStillWanted(WindowActivation.AlreadyOurs));
         }
 
         /// <summary>

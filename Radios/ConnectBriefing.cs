@@ -208,7 +208,13 @@ namespace Radios
             public BriefingUtterance Utterance { get; }
             public object Attempt { get; }
             public bool WindowGone { get; set; }
+
+            /// <summary>Home's arrival, said in the same hearing (<see cref="HoldArrivalForReturn"/>). Null when none waits.</summary>
+            public string? Arrival { get; set; }
         }
+
+        /// <summary>Home's arrival has waited behind a cancelled connect's ending (#1550). The launch greeting is over then.</summary>
+        private bool _arrivalWaited;
         private readonly List<ConnectFact> _facts = new();
         private readonly List<string> _reference = new();
 
@@ -621,6 +627,45 @@ namespace Radios
         }
 
         /// <summary>
+        /// Home's arrival joins the cancelled connect's ending still waiting
+        /// for the operator to come back, so the return is one hearing: how
+        /// the connect ended, then where they are (#1550). The caller has
+        /// found another program in front. Asked twice, the newer arrival is
+        /// kept.
+        /// </summary>
+        /// <returns>False, with nothing kept, when no ending is waiting: the
+        /// caller then says the arrival itself.</returns>
+        public bool HoldArrivalForReturn(string arrival, VerbosityLevel level)
+        {
+            lock (_gate)
+            {
+                if (_carried == null) return false;
+                if (_admits(level)) _carried.Arrival = arrival;
+                _arrivalWaited = true;
+            }
+            Tracing.TraceLine("ConnectBriefing: another program is in front - Home's arrival waits, joined to the cancelled connect's sentence",
+                System.Diagnostics.TraceLevel.Info);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether a launch greeting that was cut may still be said again:
+        /// not while a cancelled connect's ending waits with another program
+        /// in front, and not once Home's arrival has waited with it (#1550).
+        /// </summary>
+        /// <param name="inFront">Whether a window of ours holds the foreground.</param>
+        internal bool GreetingStillWanted(Func<bool> inFront)
+        {
+            bool carrying;
+            lock (_gate)
+            {
+                if (_arrivalWaited) return false;
+                carrying = _carried != null;
+            }
+            return !carrying || inFront();
+        }
+
+        /// <summary>
         /// The shell's landing says the carried ending now. Only when its
         /// window is gone; once: true only when this call said it. The caller
         /// is the guarded landing, which has already checked the foreground
@@ -635,9 +680,11 @@ namespace Radios
                 if (_carried != null && _carried.WindowGone) carried = TakeCarriedLocked();
             }
             if (carried == null) return false;
-            Tracing.TraceLine($"ConnectBriefing: saying the carried '{carried.Utterance.Text}' {by}",
+            var said = carried.Utterance;
+            if (carried.Arrival != null) said = said with { Text = $"{said.Text}. {carried.Arrival}." };
+            Tracing.TraceLine($"ConnectBriefing: saying the carried '{said.Text}' {by}",
                 System.Diagnostics.TraceLevel.Info);
-            EmitAsserting(carried.Utterance);
+            EmitAsserting(said);
             return true;
         }
 

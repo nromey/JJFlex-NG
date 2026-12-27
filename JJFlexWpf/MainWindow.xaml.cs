@@ -760,27 +760,49 @@ public partial class MainWindow : UserControl
     /// Home's arrival at the welcome, and the running-instrumentation notice
     /// behind it. True only when the where-you-are sentence was admitted for
     /// speech now (<see cref="Radios.ConnectBriefing.RequestHomeArrival"/>):
-    /// not when it is held for a connect settle, and not when the operator's
-    /// verbosity setting keeps it back.
+    /// not when it is held for a connect settle, not when it waits for the
+    /// operator to come back from another program (#1550), and not when the
+    /// operator's verbosity setting keeps it back.
     /// </summary>
-    private static bool RequestWelcomeArrival(string message, string? runningNotice)
+    private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
-        var briefing = Radios.ConnectBriefing.Current;
-        bool admitted = briefing.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
-        if (runningNotice != null)
+        if (ArrivalWaitsForReturn(message, Radios.VerbosityLevel.Terse))
         {
-            // Critical because the operator did not ask and cannot see it.
-            // Brief at connect because "Recording is on." is the part that
-            // changes what they do next; the rest is reference.
-            briefing.Note(new Radios.ConnectFact(
-                Radios.ConnectFactKind.RunningInstrumentation,
-                runningNotice,
-                Radios.Lexicon.Get("logging.running.startup_brief"),
-                Radios.VerbosityLevel.Critical,
-                Radios.Speech.SpeechSubject.RunningInstrumentation));
+            _runningNoticeForReturn = runningNotice;
+            return false;
         }
+        bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
+        NoteRunningInstrumentation(runningNotice);
         return admitted;
     }
+
+    private static void NoteRunningInstrumentation(string? runningNotice)
+    {
+        if (runningNotice == null) return;
+        // Critical because the operator did not ask and cannot see it.
+        // Brief at connect because "Recording is on." is the part that
+        // changes what they do next; the rest is reference.
+        Radios.ConnectBriefing.Current.Note(new Radios.ConnectFact(
+            Radios.ConnectFactKind.RunningInstrumentation,
+            runningNotice,
+            Radios.Lexicon.Get("logging.running.startup_brief"),
+            Radios.VerbosityLevel.Critical,
+            Radios.Speech.SpeechSubject.RunningInstrumentation));
+    }
+
+    /// <summary>
+    /// Home's where-you-are sentence after a connect cancelled with another
+    /// program now in front: nothing is said over that program, and the
+    /// sentence joins the cancelled one for the return (#1550). False, and the
+    /// caller says it, in every other case.
+    /// </summary>
+    private bool ArrivalWaitsForReturn(string sentence, Radios.VerbosityLevel level) =>
+        Radios.ConnectBriefing.Current.CarriedState != Radios.ConnectBriefing.CarriedEndingState.None
+        && ForegroundForTheCarriedSentence() == Radios.CarriedLanding.Front.Elsewhere
+        && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, level);
+
+    /// <summary>The running-instrumentation notice that waited with Home's arrival; said behind it.</summary>
+    private string? _runningNoticeForReturn;
 
     /// <summary>
     /// Sprint 22 Phase 8: Speak radio status after connect. Delayed 1.5s to let
@@ -2557,6 +2579,12 @@ public partial class MainWindow : UserControl
             by);
         if (result == Radios.CarriedLanding.Result.Waiting) _foregroundReturn?.Arm();
         else _foregroundReturn?.Disarm();
+        if (result != Radios.CarriedLanding.Result.Waiting)
+        {
+            var notice = _runningNoticeForReturn;
+            _runningNoticeForReturn = null;
+            NoteRunningInstrumentation(notice);
+        }
         return result == Radios.CarriedLanding.Result.Said;
     }
 
@@ -2904,6 +2932,8 @@ public partial class MainWindow : UserControl
                     System.Diagnostics.TraceLevel.Info);
                 return;
             }
+            // The welcome's own sentence, so the return says the same whichever way the connect was started.
+            if (ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"), Radios.VerbosityLevel.Critical)) return;
             Tracing.TraceLine(
                 "FocusReturnCallback: no radio - saying where the operator came back to (connect.no_radio.plain)",
                 System.Diagnostics.TraceLevel.Info);
