@@ -105,6 +105,17 @@ public sealed class CancelledWhileAwayTests : IDisposable
         Assert.Equal(new[] { Joined }, Said());
     }
 
+    /// <summary>With speech set to Off the cancellation is still said, and so is where the operator came back to.</summary>
+    [Fact]
+    public void At_speech_off_the_return_still_says_both()
+    {
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;
+        CancelAConnect();
+        HomeArrives();
+        Assert.True(ConnectBriefing.Current.SayCarriedAtLanding("the return"));
+        Assert.Equal(new[] { Joined }, Said());
+    }
+
     /// <summary>A connect started from the menu ends in the return-to-app landing, not the welcome.</summary>
     [Fact]
     public void After_a_menu_connect_the_landing_waits_the_same_way()

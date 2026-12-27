@@ -146,13 +146,13 @@ namespace Radios.Tests
         public void An_arrival_held_for_the_return_is_said_in_the_cancels_own_utterance()
         {
             var b = New();
-            Assert.False(b.HoldArrivalForReturn("Home", VerbosityLevel.Terse), "nothing carried: the caller says it");
+            Assert.False(b.HoldArrivalForReturn("Home"), "nothing carried: the caller says it");
             Assert.True(b.GreetingStillWanted(() => false), "an ordinary start keeps its greeting wherever the operator is");
 
             CancelledAndGone(b);
             Assert.True(b.GreetingStillWanted(() => true), "cancelled with a window of ours in front: as before");
             Assert.False(b.GreetingStillWanted(() => false));
-            Assert.True(b.HoldArrivalForReturn("Home", VerbosityLevel.Terse));
+            Assert.True(b.HoldArrivalForReturn("Home"));
             Assert.Empty(_spoken);
 
             Assert.True(b.SayCarriedAtLanding("the return"));
@@ -167,7 +167,7 @@ namespace Radios.Tests
         {
             var b = New();
             CancelledAndGone(b);
-            Assert.True(b.HoldArrivalForReturn("Home", VerbosityLevel.Terse));
+            Assert.True(b.HoldArrivalForReturn("Home"));
             b.DropCarried("a new door");
             Assert.False(b.SayCarriedAtLanding("a later landing"));
             Assert.Empty(_spoken);

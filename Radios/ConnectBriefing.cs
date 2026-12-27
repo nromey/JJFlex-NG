@@ -631,16 +631,17 @@ namespace Radios
         /// for the operator to come back, so the return is one hearing: how
         /// the connect ended, then where they are (#1550). The caller has
         /// found another program in front. Asked twice, the newer arrival is
-        /// kept.
+        /// kept. It is said at the ending's own level, speech set to Off
+        /// included: on its own the cancelled connect would not say where they are.
         /// </summary>
         /// <returns>False, with nothing kept, when no ending is waiting: the
         /// caller then says the arrival itself.</returns>
-        public bool HoldArrivalForReturn(string arrival, VerbosityLevel level)
+        public bool HoldArrivalForReturn(string arrival)
         {
             lock (_gate)
             {
                 if (_carried == null) return false;
-                if (_admits(level)) _carried.Arrival = arrival;
+                _carried.Arrival = arrival;
                 _arrivalWaited = true;
             }
             Tracing.TraceLine("ConnectBriefing: another program is in front - Home's arrival waits, joined to the cancelled connect's sentence",

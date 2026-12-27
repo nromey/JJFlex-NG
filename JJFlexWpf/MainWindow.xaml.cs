@@ -766,7 +766,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
-        if (ArrivalWaitsForReturn(message, Radios.VerbosityLevel.Terse))
+        if (ArrivalWaitsForReturn(message))
         {
             _runningNoticeForReturn = runningNotice;
             return false;
@@ -796,8 +796,8 @@ public partial class MainWindow : UserControl
     /// sentence joins the cancelled one for the return (#1550). False, and the
     /// caller says it, in every other case.
     /// </summary>
-    private bool ArrivalWaitsForReturn(string sentence, Radios.VerbosityLevel level) =>
-        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, level);
+    private bool ArrivalWaitsForReturn(string sentence) =>
+        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence);
 
     /// <summary>A cancelled connect's sentence waits, and another program is in front.</summary>
     private bool AwayWithACancelledConnect() =>
@@ -2835,7 +2835,7 @@ public partial class MainWindow : UserControl
             // way the connect was started, waits for them to come back.
             if (RigControl == null && AwayWithACancelledConnect()
                 && (TakeArrivalJustReplayed()
-                    || ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"), Radios.VerbosityLevel.Critical)))
+                    || ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"))))
                 return;
 
             // The failsafe's rescue announcement, spoken only once the guard
