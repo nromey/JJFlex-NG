@@ -52,7 +52,7 @@ namespace Radios.Tests
                         => a.Left is not IdentifierNameSyntax && Name(a.Left) is "Mode" or "RXMode",
                     InvocationExpressionSyntax i => Name(i.Expression) switch
                     {
-                        "RequestMode" or "SelectMemory" or "SelectMemoryByName" => true,
+                        "RequestMode" or "RequestModeForTune" or "SelectMemory" or "SelectMemoryByName" => true,
                         // SixtyMeterModeDelivery.Deliver, however it is spaced or qualified.
                         "Deliver" => i.Expression.ToString().Replace(" ", "").Replace("\n", "").Replace("\r", "").Contains("SixtyMeterModeDelivery.Deliver"),
                         // A memory recalled: Memory.Select() takes no arguments (LINQ's Select always does).

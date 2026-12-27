@@ -4189,13 +4189,14 @@ public class FreqOutHandlers
             ("band", BandDisplayName(band)));
 
     /// <summary>
-    /// Band memory — remembers last frequency per band per mode.
+    /// Band memory — remembers the last place on each band, frequency and
+    /// mode together (#1543).
     /// Loaded when radio connects, saved when band changes.
     /// </summary>
     public BandMemory? BandMem { get; set; }
 
     /// <summary>
-    /// When true, band jumps save/recall frequency per band+mode.
+    /// When true, band jumps save and recall the last place on each band.
     /// When false, band jumps always go to band center.
     /// </summary>
     public bool BandMemoryEnabled { get; set; } = true;
@@ -4316,8 +4317,9 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Jump to a specific band. Uses band memory to restore last frequency
-    /// for the current mode on that band.
+    /// Jump to a specific band: back to the last place on it, in the mode used
+    /// there (#1543, ruled by Noel 2026-12-27), or the band's default place with
+    /// nothing remembered.
     /// </summary>
     /// <param name="targetBand">The band.</param>
     /// <param name="target">Which slice moves (#1429 repair round): the shown
@@ -4330,12 +4332,19 @@ public class FreqOutHandlers
         // Save current frequency to band memory before jumping
         if (BandMemoryEnabled) SaveCurrentToBandMemory(target);
 
-        string mode = Rig.Mode ?? "USB";
+        string mode = Rig.ModeTunedBy(target) ?? "USB";
+        // The mode remembered with the band's place, put back after the tune.
+        // A mode this radio does not have is left alone (band memory is the
+        // operator's, not one radio's).
+        string? remembered = null;
         ulong targetFreq;
 
         if (BandMemoryEnabled && BandMem != null)
         {
-            targetFreq = BandMem.GetFrequency(targetBand, mode);
+            remembered = BandMem.Spot(targetBand)?.Mode;
+            if (string.IsNullOrWhiteSpace(remembered) || !ModeCycle.Contains(ModeCycle.KnownModes(Rig.RadioModeList), remembered))
+                remembered = null;
+            targetFreq = BandMem.GetFrequency(targetBand, remembered ?? mode);
         }
         else
         {
@@ -4361,7 +4370,14 @@ public class FreqOutHandlers
         // Catches stale band memory, including the centre-frequency USB dials
         // the old channel stops saved, and leaves a correct dial alone.
         if (targetBand == Bands.BandNames.m60)
-            targetFreq = SixtyMeterChannels.SnapToDial(License?.Country ?? "US", targetFreq, mode);
+        {
+            string country = License?.Country ?? "US";
+            targetFreq = SixtyMeterChannels.SnapToDial(country, targetFreq, remembered ?? mode);
+            // 60 m keeps its own mode rules: a remembered mode the place does
+            // not allow becomes the one it needs.
+            if (remembered != null)
+                remembered = SixtyMeterChannels.GetModeCorrection(country, targetFreq, remembered)?.RequiredMode ?? remembered;
+        }
 
         // Only an admitted tune names its arrival, moves the band memory or
         // asks 60 m for its mode, the rule SayTypedTuneAnswer states: a band
@@ -4395,12 +4411,18 @@ public class FreqOutHandlers
         var jump = BandJumpOutcome(bandName, freqStr,
             targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode,
             BandWordComesFirst(targetBand));
-        if (jump.Correction != null && Rig != null)
+        if (jump.Correction != null && Rig != null && (remembered == null || remembered == jump.Correction.RequiredMode))
         {
             _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt));
         }
         else
+        {
+            // Asked behind the tune, so it comes after the radio's own choice
+            // of mode for the band, whose report arrives later still.
+            if (remembered != null && Rig is { } rig) _window.AskRadioForMode(() => rig.RequestModeForTune(remembered, target));
             Radios.ScreenReaderOutput.Speak(jump.Arrival, VerbosityLevel.Terse, interrupt: true);
+        }
+        _bandArrival = (targetFreq, _window.ModeChoices);
         EarconPlayer.BandBoundaryBeep();
 
         // Save band memory
@@ -4507,17 +4529,26 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Save the current frequency to band memory for the current band+mode.
+    /// Where the last band jump landed, and how many modes had been chosen by
+    /// then. Still there with no mode chosen since, the operator has only passed
+    /// through: a place the jump chose, in a mode the radio may not have
+    /// reported yet, is not a place he left (#1543).
+    /// </summary>
+    private (ulong Hz, int ModeChoices)? _bandArrival;
+
+    /// <summary>
+    /// Save the current frequency and mode as the last place on its band.
     /// </summary>
     private void SaveCurrentToBandMemory(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (BandMem == null || Rig == null || GetRXFrequency == null) return;
 
         if (FrequencyOf(target) is not ulong freq) return;
+        if (_bandArrival == (freq, _window.ModeChoices)) return;
         var bandInfo = Bands.Query(freq);
         if (bandInfo == null) return;
 
-        string mode = Rig.Mode ?? "USB";
+        string mode = Rig.ModeTunedBy(target) ?? "USB";
         BandMem.SetFrequency(bandInfo.Band, mode, freq);
     }
 

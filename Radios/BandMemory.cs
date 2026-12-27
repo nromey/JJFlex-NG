@@ -8,7 +8,9 @@ using HamBands;
 namespace Radios
 {
     /// <summary>
-    /// Per-operator band memory: remembers last frequency per band per mode.
+    /// Per-operator band memory: the last place on each band, frequency and
+    /// mode together (#1543, ruled by Noel 2026-12-27; it was one frequency per
+    /// band per mode).
     /// Stored as {OperatorName}_bandMemory.xml in the config directory.
     /// </summary>
     [XmlRoot("BandMemory")]
@@ -17,9 +19,31 @@ namespace Radios
         public List<BandModeEntry> Entries { get; set; } = new();
 
         /// <summary>
-        /// Get the remembered frequency for a band+mode combination.
+        /// The remembered place on a band, or null when nothing is remembered.
+        /// </summary>
+        /// <remarks>
+        /// A file written before #1543 can hold several modes for one band and
+        /// does not say which is newest. The rule: the first entry that is not
+        /// the band's middle, else the first. The middle is where a band change
+        /// that missed the memory landed, and such strays were added after the
+        /// real one. The next visit leaves one entry.
+        /// </remarks>
+        public BandModeEntry? Spot(Bands.BandNames band) =>
+            Entries.FirstOrDefault(e => e.Band == band && e.Frequency != Middle(band))
+            ?? Entries.FirstOrDefault(e => e.Band == band);
+
+        private static ulong Middle(Bands.BandNames band)
+        {
+            var info = Bands.Query(band);
+            return info != null ? (info.Low + info.High) / 2 : 0;
+        }
+
+        /// <summary>
+        /// Get the remembered frequency for a band, whatever mode it was left in.
         /// Falls back to band center, or Channel 1 for channelized bands (60m).
         /// </summary>
+        /// <param name="mode">The mode the slice will be in: on 60 m it decides
+        /// the lawful dial. Every other band ignores it.</param>
         /// <remarks>
         /// On 60 m a remembered dial comes back as the lawful dial for the
         /// mode the slice will end in (<see cref="SixtyMeterChannels.SnapToDial"/>),
@@ -29,38 +53,26 @@ namespace Radios
         /// </remarks>
         public ulong GetFrequency(Bands.BandNames band, string mode)
         {
-            var entry = Entries.FirstOrDefault(e => e.Band == band &&
-                string.Equals(e.Mode, mode, StringComparison.OrdinalIgnoreCase));
+            var spot = Spot(band);
 
             // Channelized bands: a lawful dial, and Channel 1 instead of band center
             if (band == Bands.BandNames.m60)
             {
-                return entry != null
-                    ? SixtyMeterChannels.SnapToDial("US", entry.Frequency, mode)
+                return spot != null
+                    ? SixtyMeterChannels.SnapToDial("US", spot.Frequency, mode)
                     : SixtyMeterChannels.DefaultDialHz("US", mode);
             }
-            if (entry != null) return entry.Frequency;
-
-            // Fall back to band center
-            var bandInfo = Bands.Query(band);
-            return bandInfo != null ? (bandInfo.Low + bandInfo.High) / 2 : 0;
+            return spot?.Frequency ?? Middle(band);
         }
 
         /// <summary>
-        /// Store the current frequency for a band+mode combination.
+        /// Store the place left on a band. It replaces whatever was remembered
+        /// there, in any mode.
         /// </summary>
         public void SetFrequency(Bands.BandNames band, string mode, ulong freq)
         {
-            var entry = Entries.FirstOrDefault(e => e.Band == band &&
-                string.Equals(e.Mode, mode, StringComparison.OrdinalIgnoreCase));
-            if (entry != null)
-            {
-                entry.Frequency = freq;
-            }
-            else
-            {
-                Entries.Add(new BandModeEntry { Band = band, Mode = mode, Frequency = freq });
-            }
+            Entries.RemoveAll(e => e.Band == band);
+            Entries.Add(new BandModeEntry { Band = band, Mode = mode, Frequency = freq });
         }
 
         public static BandMemory Load(string configDirectory, string operatorName)
