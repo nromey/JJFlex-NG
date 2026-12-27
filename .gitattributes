@@ -110,3 +110,7 @@ third_party/libspecbleach/** -text
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+# Test group lists: two branches that each add a line keep both. A class that
+# ends up listed twice is caught by TestGroupListTests.
+*/test-groups.txt merge=union
