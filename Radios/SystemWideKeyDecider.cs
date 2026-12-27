@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows.Forms;
 
 namespace Radios
@@ -98,6 +99,14 @@ namespace Radios
     /// go and passes through, exactly as the in-app layer does.
     /// </para>
     /// <para>
+    /// <b>The bridge to a layer window (#749) is asked last.</b> When the
+    /// second key opens a layer over another program, the key presses that
+    /// follow are held until that window has the keyboard
+    /// (<see cref="SystemWideKeyBridge"/>). Push to talk, the transmit lock
+    /// and the JJ key are all decided before it, so they and their releases
+    /// are exactly what they are with no bridge.
+    /// </para>
+    /// <para>
     /// Not thread-safe by itself. The hook callback and the fail-safe poll
     /// both touch it, and the host holds one lock around every call; the
     /// calls are a handful of comparisons, so the lock is never contended for
@@ -120,6 +129,13 @@ namespace Radios
         private Keys _helpArmedChord;
         private Keys _helpArmedSecondChord;
         private uint _secondKeyVk;
+
+        private static readonly IReadOnlySet<Keys> NoDoors = new HashSet<Keys>();
+        private readonly SystemWideKeyBridge _bridge = new();
+        private IReadOnlySet<Keys> _layerDoors = NoDoors;
+        private long _nowMs;
+        private bool _anotherProgramInFront;
+        private ShiftSide _shiftSide;
 
         /// <summary>
         /// The chords in force. Replaceable live; held state survives the
@@ -187,6 +203,42 @@ namespace Radios
         }
 
         /// <summary>
+        /// The second keys that open a layer. Only these start the bridge, and
+        /// with none given, as until the layer window is wired, nothing does.
+        /// </summary>
+        public IReadOnlySet<Keys> LayerDoors
+        {
+            get => _layerDoors;
+            set => _layerDoors = value ?? NoDoors;
+        }
+
+        /// <summary>
+        /// What the bridge needs to know about the event about to be decided:
+        /// the hook's time, whether another program is in front (read on a
+        /// possible second key), and which Shift is down (read while the
+        /// bridge is open). Nothing but the bridge reads these.
+        /// </summary>
+        public void NoteMoment(long nowMs, bool anotherProgramInFront, ShiftSide shiftSide)
+        {
+            _nowMs = nowMs;
+            _anotherProgramInFront = anotherProgramInFront;
+            _shiftSide = shiftSide;
+        }
+
+        /// <summary>True while a new key press would be held for a layer.</summary>
+        public bool HoldingAt(long nowMs) => _bridge.IsOpenAt(nowMs);
+
+        /// <summary>
+        /// The layer window has the keyboard: the held keys, in order, and the
+        /// end of the holding, in one step. Null when it is too late, and the
+        /// keys are dropped.
+        /// </summary>
+        public IReadOnlyList<SystemWideHeldKey>? TakeHeldKeys(long nowMs) => _bridge.Take(nowMs);
+
+        /// <summary>The layer window did not get the keyboard: drop the held keys and hold no more.</summary>
+        public void DropHeldKeys() => _bridge.Drop();
+
+        /// <summary>
         /// The fail-safe decided the release was missed and unkeyed without
         /// us: forget the hold, so the next down is a fresh press and a stale
         /// up is nobody's business.
@@ -202,6 +254,7 @@ namespace Radios
             _leaderArmed = false;
             _helpArmed = false;
             _secondKeyVk = 0;
+            _bridge.Reset();
         }
 
         /// <summary>
@@ -249,6 +302,7 @@ namespace Radios
                 _secondKeyVk = 0;
                 swallow = true;
             }
+            if (_bridge.TakesUp(vk)) swallow = true;
 
             return swallow ? new SystemWideDecision(true, action) : SystemWideDecision.Pass;
         }
@@ -270,8 +324,7 @@ namespace Radios
                 _leaderArmed = false;
                 if (vk == VK_ESCAPE)
                     return new SystemWideDecision(true, SystemWideAction.LeaderCancelled);
-                _secondKeyVk = vk;
-                return new SystemWideDecision(true, SystemWideAction.LeaderKey, (Keys)vk | held.Flags);
+                return SecondKey(vk, (Keys)vk | held.Flags);
             }
 
             bool helpLetGo = false;
@@ -287,8 +340,7 @@ namespace Radios
                 {
                     _helpArmedChord = Keys.None;
                     _helpArmedSecondChord = Keys.None;
-                    _secondKeyVk = vk;
-                    return new SystemWideDecision(true, SystemWideAction.LeaderKey, chord);
+                    return SecondKey(vk, chord);
                 }
                 // The layer has let go. This key is NOT ours — but it might
                 // still be one of the chords below, so keep going.
@@ -336,9 +388,21 @@ namespace Radios
                 return new SystemWideDecision(true, SystemWideAction.LeaderArmed, helpLetGo: helpLetGo);
             }
 
+            // Nothing above wanted it. While a layer window is on its way, it
+            // is the layer's (#749).
+            if (_bridge.TakesDown(vk, (Keys)vk | held.Flags, _shiftSide, _nowMs))
+                return new SystemWideDecision(true, SystemWideAction.None, helpLetGo: helpLetGo);
+
             return helpLetGo
                 ? new SystemWideDecision(false, SystemWideAction.None, helpLetGo: true)
                 : SystemWideDecision.Pass;
+        }
+
+        private SystemWideDecision SecondKey(uint vk, Keys chord)
+        {
+            _secondKeyVk = vk;
+            if (_anotherProgramInFront && _layerDoors.Contains(chord)) _bridge.Open(_nowMs);
+            return new SystemWideDecision(true, SystemWideAction.LeaderKey, chord);
         }
     }
 }

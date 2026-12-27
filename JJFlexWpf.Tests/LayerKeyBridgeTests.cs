@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Radios;
+using Xunit;
+using Keys = System.Windows.Forms.Keys;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// The bridge to a layer window (#749) as the host wires it: which second keys
+/// start it, and the hook's own callback with it running. The rules are
+/// <c>Radios.Tests</c>' <c>SystemWideKeyBridgeTests</c>.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA thread, no hook installed, no dispatcher handed to the
+/// hook, so nothing it posts runs. The callback is called directly, as in
+/// <see cref="HookCallbackTraceTests"/>, with function keys no keyboard here
+/// has. The callback does read the real keyboard's Ctrl, Alt and Shift, so
+/// each test waits until the operator at the desk has none of them down.
+/// </remarks>
+public sealed class LayerKeyBridgeTests : IDisposable
+{
+    private const uint VkF21 = 0x84, VkF22 = 0x85, VkF23 = 0x86, VkF24 = 0x87;
+    private const int WmKeyDown = 0x0100, WmKeyUp = 0x0101;
+    private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Static;
+
+    private readonly SystemWideKeySet _keysWere = SystemWideKeys.Current;
+    private static readonly SystemWideKeyDecider Decider =
+        (SystemWideKeyDecider)typeof(SystemWideKeys).GetField("_decider", Any)!.GetValue(null)!;
+
+    public LayerKeyBridgeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.False(SystemWideKeys.Installed, "precondition: no hook is installed in the test process");
+        Assert.True(SpinWait.SpinUntil(NoModifierIsDown, TimeSpan.FromSeconds(30)),
+            "precondition: a Ctrl, Alt or Shift key was held down at the desk for thirty seconds");
+        Decider.Reset();
+        SystemWideKeys.Apply(new SystemWideKeySet(true, true, Keys.F23, Keys.F24, Keys.None));
+        Decider.LayerDoors = new HashSet<Keys> { Keys.F22 };
+    }
+
+    public void Dispose()
+    {
+        Decider.LayerDoors = new HashSet<Keys>();
+        Decider.Reset();
+        SystemWideKeys.Apply(_keysWere);
+    }
+
+    [Fact]
+    public void The_keys_that_start_the_bridge_are_exactly_the_rows_that_open_a_layer()
+    {
+        var rows = KeyInventory.All().Where(e => e.Context == KeyLayerHelp.LeaderContext).ToList();
+        SystemWideKeys.HoldKeysForLayerWindow();
+        int doors = 0;
+        foreach (var row in rows)
+            foreach (Keys chord in LeaderChordParser.ParseDisplay(row.KeyDisplay, row.ExcludedKeys))
+            {
+                if (chord == Keys.Escape) continue;   // cancels the JJ key; never a second key
+                var d = new SystemWideKeyDecider { Set = SystemWideKeySet.Defaults, LayerDoors = Decider.LayerDoors };
+                d.NoteMoment(0, anotherProgramInFront: true, ShiftSide.None);
+                d.Decide((uint)Keys.J, true, new SystemWideModifiers(true, false, true));
+                d.Decide((uint)Keys.J, false, default);
+                var held = new SystemWideModifiers((chord & Keys.Control) != 0, (chord & Keys.Alt) != 0, (chord & Keys.Shift) != 0);
+                Assert.Equal(SystemWideAction.LeaderKey, d.Decide((uint)(chord & Keys.KeyCode), true, held).Action);
+                Assert.True(d.HoldingAt(0) == row.OpensLayer.Length > 0, row.KeyDisplay);
+                if (d.HoldingAt(0)) doors++;
+            }
+        Assert.Equal(Decider.LayerDoors.Count, doors);
+        // Positive control: the doors known today are among them.
+        Assert.Superset(new HashSet<Keys> { Keys.A, Keys.B, Keys.F, Keys.N, Keys.T }, new HashSet<Keys>(Decider.LayerDoors));
+    }
+
+    [Fact]
+    public void Until_the_layer_window_is_wired_the_hook_holds_nothing()
+    {
+        // Nobody in the application calls the switch yet, so an operator's
+        // keys after a refused layer still reach the program they are in.
+        string root = Infrastructure.RepoPaths.RequireRoot();
+        var callers = System.IO.Directory.EnumerateFiles(System.IO.Path.Combine(root, "JJFlexWpf"), "*.cs", System.IO.SearchOption.AllDirectories)
+            .Where(f => !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar))
+            .Where(f => System.IO.File.ReadAllText(f).Contains("HoldKeysForLayerWindow(", StringComparison.Ordinal))
+            .Select(System.IO.Path.GetFileName).ToList();
+        Assert.Equal(new[] { "SystemWideKeys.cs" }, callers);
+    }
+
+    [Fact]
+    public void The_hook_holds_the_keys_after_a_door_and_hands_them_over_in_one_step()
+    {
+        Door();
+        Assert.True(Press(VkF21));
+        Assert.True(Lift(VkF21));
+        var keys = SystemWideKeys.TakeHeldKeys();
+        Assert.Equal(Keys.F21, Assert.Single(keys!).Key & Keys.KeyCode);
+        Assert.False(Press(VkF21));
+        Assert.False(Lift(VkF21));
+        Assert.Null(SystemWideKeys.TakeHeldKeys());
+    }
+
+    [Fact]
+    public void Dropping_the_keys_lets_the_next_press_through_and_keeps_the_one_still_down()
+    {
+        Door();
+        Assert.True(Press(VkF21));
+        SystemWideKeys.DropHeldKeys();
+        Assert.True(Press(VkF21));      // its repeat
+        Assert.True(Lift(VkF21));
+        Assert.False(Press(VkF21));
+        Assert.False(Lift(VkF21));
+    }
+
+    [Fact]
+    public void Push_to_talk_keys_and_unkeys_through_the_hook_while_keys_are_held()
+    {
+        Door();
+        Assert.True(Press(VkF21));
+        Assert.True(Press(VkF24));
+        Assert.True(Decider.PttHeld);
+        Assert.True(Lift(VkF24));
+        Assert.False(Decider.PttHeld);
+        Assert.True(Lift(VkF21));
+        Assert.Equal(Keys.F21, Assert.Single(SystemWideKeys.TakeHeldKeys()!).Key & Keys.KeyCode);
+    }
+
+    [Fact]
+    public void A_fault_in_the_hook_ends_the_holding()
+    {
+        // What Fault and the unhook both do to the decider, under the lock.
+        Door();
+        Assert.True(Press(VkF21));
+        Decider.Reset();
+        Assert.Null(SystemWideKeys.TakeHeldKeys());
+        Assert.False(Press(VkF21));
+        Assert.False(Lift(VkF21));
+    }
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private static bool NoModifierIsDown() =>
+        ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12)) & 0x8000) == 0;
+
+    private static void Door()
+    {
+        Assert.True(Press(VkF23));
+        Assert.True(Lift(VkF23));
+        Assert.True(Press(VkF22));
+        Assert.True(Lift(VkF22));
+    }
+
+    private static bool Press(uint vk) => Callback(WmKeyDown, vk);
+    private static bool Lift(uint vk) => Callback(WmKeyUp, vk);
+
+    /// <summary>True when the callback kept the key from the program in front.</summary>
+    private static bool Callback(int message, uint vk)
+    {
+        IntPtr record = Marshal.AllocHGlobal(32);
+        try
+        {
+            for (int i = 0; i < 32; i += 4) Marshal.WriteInt32(record, i, 0);
+            Marshal.WriteInt32(record, 0, (int)vk);
+            Marshal.WriteInt32(record, 12, Environment.TickCount);
+            var callback = typeof(SystemWideKeys).GetMethod("HookCallback", Any)!;
+            return (IntPtr)callback.Invoke(null, new object[] { 0, (IntPtr)message, record })! == (IntPtr)1;
+        }
+        finally { Marshal.FreeHGlobal(record); }
+    }
+}

@@ -1,0 +1,321 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+using Radios;
+using Xunit;
+
+namespace Radios.Tests
+{
+    /// <summary>
+    /// The bridge to a layer window (#749), replayed through the decider the
+    /// keyboard hook uses: JJ key, a layer's letter, then keys typed before
+    /// our window has the keyboard. "Held" always means kept from the other
+    /// program, so every such assertion sits beside one for a key that must
+    /// still reach it.
+    /// </summary>
+    public class SystemWideKeyBridgeTests
+    {
+        private const uint VK_SPACE = 0x20, VK_RIGHT = 0x27, VK_7 = 0x37, VK_A = 0x41, VK_J = 0x4A, VK_K = 0x4B, VK_T = 0x54, VK_X = 0x58;
+        private const uint VK_LSHIFT = 0xA0, VK_LCONTROL = 0xA2;
+
+        private static readonly SystemWideModifiers Nothing = SystemWideModifiers.None;
+        private static readonly SystemWideModifiers CtrlShift = new(true, false, true);
+        private static readonly SystemWideModifiers CtrlAlt = new(true, true, false);
+        private static readonly SystemWideModifiers AltShift = new(false, true, true);
+        private static readonly SystemWideModifiers ShiftOnly = new(false, false, true);
+        private static readonly SystemWideModifiers CtrlOnly = new(true, false, false);
+
+        /// <summary>The hook, reduced to a clock and a decider.</summary>
+        private sealed class Hook
+        {
+            public readonly SystemWideKeyDecider D = new() { Set = SystemWideKeySet.Defaults };
+            public long Now = 1000;
+            public bool Outside = true;
+
+            public Hook(params Keys[] doors) => D.LayerDoors = new HashSet<Keys>(doors);
+
+            public SystemWideDecision Down(uint vk, SystemWideModifiers m = default, ShiftSide side = ShiftSide.None) => Feed(vk, true, m, side);
+            public SystemWideDecision Up(uint vk, SystemWideModifiers m = default) => Feed(vk, false, m, ShiftSide.None);
+            public SystemWideDecision Feed(uint vk, bool down, SystemWideModifiers m, ShiftSide side)
+            {
+                D.NoteMoment(Now, Outside, side);
+                return D.Decide(vk, down, m);
+            }
+
+            /// <summary>JJ key, then the second key, both let go.</summary>
+            public Hook Open(uint door = VK_T)
+            {
+                Assert.Equal(SystemWideAction.LeaderArmed, Down(VK_J, CtrlShift).Action);
+                Up(VK_J, CtrlShift);
+                Assert.Equal(SystemWideAction.LeaderKey, Down(door).Action);
+                Assert.True(Up(door).Swallow);
+                return this;
+            }
+
+            public void AssertPasses(uint vk)
+            {
+                Assert.Equal(SystemWideDecision.Pass, Down(vk));
+                Assert.Equal(SystemWideDecision.Pass, Up(vk));
+            }
+        }
+
+        private static Hook Live() => new Hook(Keys.T);
+
+        [Fact]
+        public void Keys_typed_right_after_a_layers_door_are_all_held_and_handed_over_in_order_with_their_modifiers()
+        {
+            var h = Live().Open();
+
+            Assert.True(h.Down(VK_RIGHT).Swallow);
+            Assert.True(h.Up(VK_RIGHT).Swallow);
+            Assert.True(h.Down(VK_RIGHT).Swallow);        // the same key pressed again is a second press
+            Assert.True(h.Up(VK_RIGHT).Swallow);
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_LSHIFT, ShiftOnly));   // a modifier is never held
+            Assert.True(h.Down(VK_RIGHT, ShiftOnly, ShiftSide.Left).Swallow);
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_LSHIFT));
+            Assert.True(h.Up(VK_RIGHT).Swallow);
+            Assert.True(h.Down(VK_RIGHT, ShiftOnly, ShiftSide.Right).Swallow);
+            Assert.True(h.Up(VK_RIGHT).Swallow);
+            Assert.True(h.Down(VK_7, CtrlOnly).Swallow);
+            Assert.True(h.Up(VK_7).Swallow);
+
+            Assert.Equal(new[]
+            {
+                new SystemWideHeldKey(Keys.Right, ShiftSide.None),
+                new SystemWideHeldKey(Keys.Right, ShiftSide.None),
+                new SystemWideHeldKey(Keys.Right | Keys.Shift, ShiftSide.Left),
+                new SystemWideHeldKey(Keys.Right | Keys.Shift, ShiftSide.Right),
+                new SystemWideHeldKey(Keys.D7 | Keys.Control, ShiftSide.None),
+            }, h.D.TakeHeldKeys(h.Now));
+        }
+
+        [Fact]
+        public void With_no_doors_given_the_same_keys_reach_the_other_program_as_they_did_before()
+        {
+            // The hook as it ships until the layer window is wired, and the
+            // control for the test above.
+            var h = new Hook().Open();
+            h.AssertPasses(VK_RIGHT);
+            h.AssertPasses(VK_X);
+        }
+
+        [Fact]
+        public void A_second_key_that_opens_no_layer_starts_no_bridge()
+        {
+            var h = Live().Open(VK_7);
+            Assert.False(h.D.HoldingAt(h.Now));
+            h.AssertPasses(VK_X);
+
+            // Shift+T is not the door T is.
+            h.Down(VK_J, CtrlShift);
+            h.Up(VK_J);
+            Assert.Equal(SystemWideAction.LeaderKey, h.Down(VK_T, ShiftOnly).Action);
+            h.Up(VK_T);
+            h.AssertPasses(VK_X);
+        }
+
+        [Fact]
+        public void With_our_own_window_in_front_no_bridge_starts()
+        {
+            var h = Live();
+            h.Outside = false;
+            h.Open();
+            h.AssertPasses(VK_X);
+        }
+
+        [Fact]
+        public void A_door_named_by_a_near_miss_starts_the_bridge_too()
+        {
+            var h = new Hook(Keys.K | Keys.Alt);
+            h.D.SetHelpArmed(true, Keys.K | Keys.Alt);
+            Assert.Equal(SystemWideAction.LeaderKey, h.Down(VK_K, new(false, true, false)).Action);
+            h.Up(VK_K);
+            Assert.True(h.Down(VK_X).Swallow);
+        }
+
+        // ── every ending: no new key is held after it ────────────────────
+
+        [Fact]
+        public void Once_the_window_has_taken_the_keys_the_next_press_goes_through()
+        {
+            var h = Live().Open();
+            h.Down(VK_X);
+            h.Up(VK_X);
+            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            h.AssertPasses(VK_X);
+            Assert.Null(h.D.TakeHeldKeys(h.Now));   // and there is nothing to take twice
+        }
+
+        [Fact]
+        public void Once_it_has_failed_the_next_press_goes_through_and_the_held_keys_are_gone()
+        {
+            var h = Live().Open();
+            h.Down(VK_X);
+            h.Up(VK_X);
+            h.D.DropHeldKeys();
+            h.AssertPasses(VK_X);
+            Assert.Null(h.D.TakeHeldKeys(h.Now));
+        }
+
+        [Fact]
+        public void It_ends_at_half_a_second_by_the_hooks_own_clock_with_nobody_taking_the_keys()
+        {
+            var h = Live().Open();
+            h.Now += SystemWideKeyBridge.BridgeMs - 1;
+            Assert.True(h.Down(VK_X).Swallow);
+            Assert.True(h.Up(VK_X).Swallow);
+            h.Now += 1;
+            h.AssertPasses(VK_X);
+            Assert.Null(h.D.TakeHeldKeys(h.Now));   // too late is a failure, not a short list
+            Assert.Equal(500, SystemWideKeyBridge.BridgeMs);
+        }
+
+        [Fact]
+        public void A_window_that_comes_after_half_a_second_gets_nothing_even_if_no_key_came_since()
+        {
+            var h = Live().Open();
+            h.Down(VK_X);
+            h.Now += SystemWideKeyBridge.BridgeMs;
+            Assert.Null(h.D.TakeHeldKeys(h.Now));
+        }
+
+        [Fact]
+        public void A_hook_that_faults_or_is_unhooked_holds_nothing_more()
+        {
+            var h = Live().Open();
+            h.Down(VK_X);
+            h.D.Reset();
+            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            h.AssertPasses(VK_X);
+        }
+
+        [Fact]
+        public void A_second_door_starts_a_fresh_half_second()
+        {
+            var h = Live().Open();
+            h.Now += 400;
+            h.Open();
+            h.Now += 400;
+            Assert.True(h.Down(VK_X).Swallow);
+            h.Now += 100;
+            h.Up(VK_X);
+            h.AssertPasses(VK_X);
+        }
+
+        // ── a key still down when it ends ────────────────────────────────
+
+        [Fact]
+        public void A_held_arrow_goes_on_into_our_window_after_success_and_is_handed_over_once()
+        {
+            var h = Live().Open();
+            h.Down(VK_RIGHT);
+            Assert.True(h.Down(VK_RIGHT).Swallow);    // a repeat during the bridge is eaten, and not counted as a press
+            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_RIGHT));
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_RIGHT));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_held_letter_does_not_run_into_the_other_program_after_failure(bool byTheClock)
+        {
+            var h = Live().Open();
+            h.Down(VK_X);
+            if (byTheClock) h.Now += SystemWideKeyBridge.BridgeMs; else h.D.DropHeldKeys();
+            for (int i = 0; i < 5; i++) Assert.True(h.Down(VK_X).Swallow);
+            h.AssertPasses(VK_A);                     // another key is a new press, and goes through
+            Assert.True(h.Up(VK_X).Swallow);
+            h.AssertPasses(VK_X);                     // and so does the same letter, pressed afresh
+        }
+
+        [Fact]
+        public void A_door_key_still_down_is_kept_from_our_window_as_from_the_other_program()
+        {
+            var h = Live();
+            h.Down(VK_J, CtrlShift);
+            h.Up(VK_J);
+            h.Down(VK_T);
+            Assert.NotNull(h.D.TakeHeldKeys(h.Now));
+            Assert.True(h.Down(VK_T).Swallow);
+            Assert.True(h.Up(VK_T).Swallow);
+        }
+
+        [Fact]
+        public void A_held_Ctrl_Space_never_reaches_our_window_as_a_new_press_that_would_key_the_radio()
+        {
+            // Windows never saw the held press, so a repeat let through would
+            // look like a first Ctrl+Space, which is push to talk there.
+            var h = Live().Open();
+            h.Down(VK_SPACE, CtrlOnly);
+            Assert.Equal(Keys.Space | Keys.Control, Assert.Single(h.D.TakeHeldKeys(h.Now)!).Key);
+            Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
+            Assert.True(h.Up(VK_SPACE).Swallow);
+            h.AssertPasses(VK_SPACE);                 // a fresh press is the window's own business
+        }
+
+        // ── push to talk, the lock and the JJ key: as with no bridge ─────
+
+        [Fact]
+        public void Push_to_talk_the_lock_and_the_JJ_key_and_their_releases_are_what_they_are_with_no_bridge()
+        {
+            var stream = new List<(uint Vk, bool Down, SystemWideModifiers M)>
+            {
+                (VK_SPACE, true, CtrlAlt), (VK_SPACE, true, CtrlAlt), (VK_LCONTROL, false, Nothing), (VK_SPACE, false, Nothing),
+                (VK_SPACE, true, CtrlAlt), (VK_SPACE, false, CtrlAlt),
+                (VK_SPACE, true, AltShift), (VK_SPACE, true, AltShift), (VK_SPACE, false, Nothing),
+                (VK_J, true, CtrlShift), (VK_J, true, CtrlShift), (VK_J, false, Nothing),
+                (VK_7, true, Nothing), (VK_7, true, Nothing), (VK_7, false, Nothing),
+                (VK_J, true, CtrlShift), (VK_J, false, Nothing), (0x1B, true, Nothing),
+            };
+            var with = Live().Open();
+            var without = new Hook().Open();
+            var seen = new List<SystemWideAction>();
+            foreach (var (vk, down, m) in stream)
+            {
+                Assert.True(with.D.HoldingAt(with.Now), "positive control: the bridge is open throughout");
+                var expected = without.Feed(vk, down, m, ShiftSide.None);
+                Assert.Equal(expected, with.Feed(vk, down, m, ShiftSide.None));
+                Assert.Equal(without.D.PttHeld, with.D.PttHeld);
+                Assert.Equal(without.D.Waiting, with.D.Waiting);
+                if (expected.Action != SystemWideAction.None) seen.Add(expected.Action);
+            }
+            Assert.Equal(new[]
+            {
+                SystemWideAction.PttDown, SystemWideAction.PttUp, SystemWideAction.PttDown, SystemWideAction.PttUp,
+                SystemWideAction.LockToggle, SystemWideAction.LeaderArmed, SystemWideAction.LeaderKey,
+                SystemWideAction.LeaderArmed, SystemWideAction.LeaderCancelled,
+            }, seen);
+            Assert.Empty(with.D.TakeHeldKeys(with.Now)!);
+        }
+
+        [Fact]
+        public void A_push_to_talk_held_since_before_the_layer_is_released_in_every_state_of_the_bridge()
+        {
+            foreach (string ending in new[] { "still open", "taken", "dropped", "too late" })
+            {
+                var h = Live();
+                Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+                h.Open();
+                h.Down(VK_X);
+                if (ending == "taken") h.D.TakeHeldKeys(h.Now);
+                if (ending == "dropped") h.D.DropHeldKeys();
+                if (ending == "too late") h.Now += SystemWideKeyBridge.BridgeMs;
+                var up = h.Up(VK_SPACE);
+                Assert.True(up.Action == SystemWideAction.PttUp && up.Swallow && !h.D.PttHeld, ending);
+            }
+        }
+
+        [Fact]
+        public void A_held_plain_Space_does_not_stop_push_to_talk_or_its_release()
+        {
+            // The Space key is down for the layer when the operator adds Ctrl
+            // and Alt: the chord keys, as it does with no bridge, and unkeys.
+            var h = Live().Open();
+            Assert.True(h.Down(VK_SPACE).Swallow);
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+            Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_SPACE));   // and nothing of ours is left on the key
+        }
+    }
+}
