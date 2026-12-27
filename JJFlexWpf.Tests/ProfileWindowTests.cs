@@ -28,6 +28,8 @@ public sealed class ProfileWindowTests : IDisposable
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
     private readonly ReportingRadio _r = new();
+    private readonly string? _baseWas = RadioConfig.BaseDirectory;
+    private readonly string _base = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "jjflex-profilewindow-" + Guid.NewGuid().ToString("N"));
     private readonly VerbosityLevel _verbosityWas = ScreenReaderOutput.CurrentVerbosity;
 
     public ProfileWindowTests()
@@ -36,10 +38,14 @@ public sealed class ProfileWindowTests : IDisposable
         Assert.True(QuietRun.Silenced, QuietRun.Describe());
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
         _r.QueueByHand();
+        System.IO.Directory.CreateDirectory(_base);
+        RadioConfig.BaseDirectory = _base;
     }
 
     public void Dispose()
     {
+        RadioConfig.BaseDirectory = _baseWas;
+        try { System.IO.Directory.Delete(_base, true); } catch { }
         ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
         _r.Dispose();
     }
@@ -107,5 +113,108 @@ public sealed class ProfileWindowTests : IDisposable
         Assert.Null(error);
         Assert.Equal(new[] { Lexicon.Get("settings.profile.selected", ("profile", "Contest")) }, said);
         Assert.Equal(new[] { "profile global load \"Contest\"" }, Sent("profile global"));
+    }
+
+    // ── Delete (#1557): ask by name, then delete, then say so ──────────
+
+    /// <summary>Delete "Contest" with the question answered this way; what was asked comes back too.</summary>
+    private (string? Error, List<string> Said, List<string> Asked) Delete(bool answer, Radios.ProfileTypes type = Radios.ProfileTypes.global)
+    {
+        var asked = new List<string>();
+        var was = NativeMenuBar.ConfirmProfileDelete;
+        NativeMenuBar.ConfirmProfileDelete = name => { asked.Add(name); return answer; };
+        try
+        {
+            var (error, said) = Press(c => c.OnDelete(new Profile_t("Contest", type, false)));
+            return (error, said, asked);
+        }
+        finally { NativeMenuBar.ConfirmProfileDelete = was; }
+    }
+
+    /// <summary>The radio is ours, with these global profiles; it drops one when told to, unless it is one that will not.</summary>
+    private void OurRadio(bool dropsIt = true)
+    {
+        Declare(RadioOwnership.Mine);
+        RadioHas("_profileGlobalList", "Default", "Contest");
+        _r.Rig.Callouts.Profiles = new List<Profile_t>();
+        _r.Transport.AfterWrite = c =>
+        {
+            if (dropsIt && c.Contains("profile global delete", StringComparison.Ordinal)) RadioHas("_profileGlobalList", "Default");
+        };
+    }
+
+    private void Declare(RadioOwnership ownership)
+    {
+        typeof(Radio).GetField("_serial", Any)!.SetValue(_r.Radio, Serial);
+        Assert.True(RadioConfig.RecordOwnership(Serial, ownership));
+    }
+
+    private const string Serial = "1557-1557-1557-1557";
+
+    [Fact]
+    public void Deleting_a_profile_answered_no_sends_nothing_and_says_nothing()
+    {
+        OurRadio();
+        var (error, said, asked) = Delete(answer: false);
+        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Null(error);
+        Assert.Empty(said);
+        Assert.Empty(Sent("profile global"));
+    }
+
+    [Fact]
+    public void Deleting_a_profile_answered_yes_sends_one_delete_and_says_it_is_gone()
+    {
+        OurRadio();
+        var (error, said, asked) = Delete(answer: true);
+        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Null(error);
+        Assert.Equal(new[] { Lexicon.Get("settings.profile.deleted", ("profile", "Contest")) }, said);
+        Assert.Equal(new[] { "profile global delete \"Contest\"" }, Sent("profile global"));
+    }
+
+    [Fact]
+    public void A_delete_the_radio_does_not_carry_out_is_a_failure_and_never_said_as_deleted()
+    {
+        OurRadio(dropsIt: false);
+        var (error, said, asked) = Delete(answer: true);
+        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Equal(Lexicon.Get("settings.profile.delete_failed", ("profile", "Contest")), error);
+        Assert.Empty(said);
+    }
+
+    /// <summary>A radio not marked yours, and one held by change nothing: the reason, with no question before it.</summary>
+    [Theory]
+    [InlineData(RadioOwnership.Unset, false)]
+    [InlineData(RadioOwnership.SomeoneElses, false)]
+    [InlineData(RadioOwnership.Mine, true)]
+    public void A_delete_that_will_be_refused_is_refused_without_asking_first(RadioOwnership ownership, bool changeNothing)
+    {
+        OurRadio();
+        Declare(ownership);
+        _r.Rig.SetChangeNothingActive(changeNothing);
+        var (error, said, asked) = Delete(answer: true);
+        Assert.Empty(asked);
+        Assert.Null(error);
+        Assert.Contains("profile", Assert.Single(said));
+        Assert.Empty(Sent("profile global"));
+    }
+
+    /// <summary>The older window refused the profile that is loaded now, of every kind; this one had lost it.</summary>
+    [Theory]
+    [InlineData(Radios.ProfileTypes.global, "_profileGlobalSelection")]
+    [InlineData(Radios.ProfileTypes.tx, "_profileTXSelection")]
+    [InlineData(Radios.ProfileTypes.mic, "_profileMICSelection")]
+    public void The_profile_loaded_now_is_not_deleted_and_not_asked_about(Radios.ProfileTypes type, string selection)
+    {
+        OurRadio();
+        RadioHas("_profileTXList", "Contest");
+        RadioHas("_profileMICList", "Contest");
+        typeof(Radio).GetField(selection, Any)!.SetValue(_r.Radio, "Contest");
+        var (error, said, asked) = Delete(answer: true, type);
+        Assert.Empty(asked);
+        Assert.Equal(Lexicon.Get("settings.profile.cannot_delete_current"), error);
+        Assert.Empty(said);
+        Assert.Empty(Sent("profile"));
     }
 }

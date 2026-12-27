@@ -89,6 +89,7 @@ namespace Radios
         {
             bool rv = false;
             Radio r = f.theRadio;
+            if (r == null) return false;
             switch (p.ProfileType)
             {
                 case ProfileTypes.display:

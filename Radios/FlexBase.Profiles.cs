@@ -3562,6 +3562,16 @@ namespace Radios
             DeleteProfileGuarded(prof, lst) == GuardedOutcome.Done;
 
         /// <summary>
+        /// Whether a delete of this profile would be refused now, said as
+        /// <see cref="DeleteProfileGuarded"/> says it. For a window that asks
+        /// before it deletes, so it never asks and then refuses (#1557); the
+        /// delete asks both again.
+        /// </summary>
+        public bool RefusesProfileDelete(Profile_t prof) =>
+            OwnershipRefusesProfileWrite(prof.Name, ProfileWriteActionKey(prof.ProfileType, delete: true))
+            || GuardRefuses("settings.guard.action.profile_delete");
+
+        /// <summary>
         /// Delete the profile, telling a refusal apart from a failure (#486),
         /// so a caller can stay silent when the guard has already spoken
         /// instead of overwriting its explanation with a generic error.

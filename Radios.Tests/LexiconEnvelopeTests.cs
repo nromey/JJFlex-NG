@@ -1054,6 +1054,10 @@ namespace Radios.Tests
                 "settings.network.test_punched_declined",
                 "settings.radio.check.punched_declined",
                 "settings.profile.mode_automatic",
+                // The Profiles window's delete question and receipt (#1557).
+                "settings.profile.delete_title",
+                "settings.profile.delete_body",
+                "settings.profile.deleted",
                 // SmartLink connection tiers, Track C (2026-11-19): the network diagnostic's
                 // three parts, its export and its refusals. Codex's words, approved by Noel
                 // 2026-11-20.

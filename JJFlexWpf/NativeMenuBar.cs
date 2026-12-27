@@ -4599,6 +4599,20 @@ public partial class NativeMenuBar : IDisposable
         new Dialogs.ProfileDialog(ProfileCallbacks()).ShowDialog();
     }
 
+    /// <summary>The question before a profile is deleted, by its name; true is Yes. A test answers it in the window's place.</summary>
+    internal static Func<string, bool> ConfirmProfileDelete { get; set; } = AskProfileDelete;
+
+    /// <summary>
+    /// #1557, in the shape of the microphone setup's delete: Yes is never the
+    /// default, and Escape is No.
+    /// </summary>
+    private static bool AskProfileDelete(string name) =>
+        new Dialogs.ConfirmActionDialog(
+            Radios.Lexicon.Get("settings.profile.delete_title"),
+            Radios.Lexicon.Get("settings.profile.delete_body", ("profile", name)),
+            question: Radios.Lexicon.Get("audio.micprofile.delete_question"),
+            yesLabel: Radios.Lexicon.Get("audio.micprofile.delete_yes_label")).ShowDialog() == true;
+
     /// <summary>What each button of the Profiles window does. Apart from the window, so a test drives it with none.</summary>
     private Dialogs.ProfileDialogCallbacks ProfileCallbacks() =>
         new Dialogs.ProfileDialogCallbacks
@@ -4699,9 +4713,18 @@ public partial class NativeMenuBar : IDisposable
                     // overwrite that with a generic one and send the operator
                     // to a bug report instead of to Settings. Only a genuine
                     // failure returns a message.
+                    // #1557: what will be refused is refused before the
+                    // question, the profile loaded now among it; and gone is
+                    // said only on Done, when the radio's list has lost it.
+                    if (Rig.RefusesProfileDelete(profile)) return null;
+                    if (Radios.Profile_t.Current(Rig, profile))
+                        return Radios.Lexicon.Get("settings.profile.cannot_delete_current");
+                    if (!ConfirmProfileDelete(profile.Name)) return null;
                     switch (Rig.DeleteProfileGuarded(profile))
                     {
                         case Radios.GuardedOutcome.Done:
+                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.profile.deleted", ("profile", profile.Name)));
+                            return null;
                         case Radios.GuardedOutcome.Refused:
                             return null;
                         default:
