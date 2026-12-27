@@ -186,14 +186,15 @@ def hold_list_to_assembly(project, groups, counts):
     return problems
 
 
-def newer_source(dlls):
-    """One source file changed since the tests were built, or None."""
-    built = min(os.path.getmtime(d) for d in dlls)
-    code, out = output_of(["git", "ls-files", "-z", "-co", "--exclude-standard", "--",
-                           "*.cs", "*.vb", "*.xaml", "*.csproj", "*.vbproj", "*.props", "*.targets"])
+def newer_source(project, dll):
+    """One source file changed since this project's folder was last built into, or None."""
+    folder = os.path.dirname(dll)
+    built = max(os.path.getmtime(os.path.join(folder, f)) for f in os.listdir(folder) if f.lower().endswith(".dll"))
+    elsewhere = tuple(p + "/" for p in PROJECTS if p != project) + ("tools/",)
+    code, out = output_of(["git", "ls-files", "-z", "-co", "--exclude-standard", "--", "*.cs", "*.xaml", "*.csproj"])
     for name in out.split("\0") if code == 0 else ():
         try:
-            if name and os.path.getmtime(os.path.join(ROOT, name)) > built:
+            if name and not name.startswith(elsewhere) and os.path.getmtime(os.path.join(ROOT, name)) > built:
                 return name
         except OSError:
             pass
@@ -260,6 +261,9 @@ def run_group(group, dll, counts, results, minutes):
             outcome.problems.append("it was still running after %d minutes and was stopped" % minutes)
     outcome.seconds = time.monotonic() - started
 
+    with open(os.path.join(folder, "output.txt"), encoding="utf-8", errors="replace") as f:
+        if "run was aborted" in f.read():
+            outcome.problems.append("its test process died before the end")
     path = os.path.join(folder, "results.trx")
     if not os.path.exists(path):
         outcome.problems.append("its process ended with code %d and left no results" % code)
@@ -287,7 +291,7 @@ def tell(outcome):
         text += ", %d FAILED" % len(outcome.failures)
     if outcome.skipped:
         text += ", %d skipped" % outcome.skipped
-    say("%s, %d seconds." % (text, round(outcome.seconds)))
+    say("%s, %s." % (text, plural(round(outcome.seconds), "second")))
     for name, message, stack in outcome.failures:
         say("FAILED: %s\n%s" % (name, message.strip()))
         at = [line.strip() for line in stack.splitlines() if " in " in line]
@@ -339,9 +343,10 @@ def run(args):
         problems += hold_list_to_assembly(p, [g for g in groups if g.project == p], found[p][1])
     if problems:
         raise Refused("\n".join(problems))
-    newer = newer_source([found[p][0] for p in PROJECTS])
-    if newer:
-        say("Warning: %s changed after the tests were built, so this run may be of older code." % newer)
+    for p in PROJECTS:
+        newer = newer_source(p, found[p][0])
+        if newer:
+            say("Warning: %s changed after %s was built, so this run may be of older code." % (newer, p))
 
     chosen = [g for g in groups if g.kind != "never" and (not args.groups or g.name in args.groups)]
     beside = sorted((g for g in chosen if g.kind == "beside"), key=lambda g: -g.seconds)
@@ -379,7 +384,7 @@ def run(args):
     skipped = sum(o.skipped for o in outcomes)
     broken = sum(len(o.problems) for o in outcomes)
     say()
-    for g in never:
+    for g in () if args.groups else never:
         say("Not run, %s (%s), %d tests: %s." % (g.title, g.about, g.expected,
                                                ", ".join(c.rpartition(".")[2] for c in g.classes)))
     if ran != expected:
