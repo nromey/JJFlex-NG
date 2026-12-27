@@ -314,6 +314,16 @@ namespace Radios
         /// the selector; those layers step explicitly, on purpose (#516).</summary>
         public int FineStep = 1;
 
+        /// <summary>
+        /// A number typed in the layer sets this target (#778): its value is an
+        /// amount, on the scale it is spoken in. False, the default, for a
+        /// choice, a switch, or a thing with more than one number.
+        /// </summary>
+        public bool TakesTypedNumber;
+
+        /// <summary>The steps the radio itself holds this value in (VOX delay's 20 milliseconds): a typed number goes to the nearest.</summary>
+        public int TypedGrain = 1;
+
         /// <summary>Which arrow pairs adjust this target.</summary>
         public ValueLayerAxes Axes = ValueLayerAxes.UpDown;
 
@@ -733,9 +743,8 @@ namespace Radios
         /// <see cref="ValueLayerRefusal.TypedEntry"/> lets the host say
         /// something useful about a digit — that a typed number does nothing
         /// here and the arrows move the value — rather than the generic line.
-        /// When typed values arrive in value layers (#778's second half, not
-        /// ruled) this is the branch that goes away; the engine's set of
-        /// typed-entry keys is the set that will then mean "type a value".
+        /// Asked only where what is picked takes no typed number
+        /// (<see cref="ValueTarget.TakesTypedNumber"/>).
         /// </para>
         /// <para>
         /// Null, and a null answer, fall back to the refusal tone alone —
@@ -745,6 +754,13 @@ namespace Radios
         /// </para>
         /// </remarks>
         public Func<Keys, ValueLayerRefusal, string?>? DescribeUnknownKey;
+
+        /// <summary>
+        /// For a layer whose host keeps its own cursor (the noise layer): what a
+        /// typed number would set now, or null for nothing (#778). Null leaves
+        /// it to the picked target's <see cref="ValueTarget.TakesTypedNumber"/>.
+        /// </summary>
+        public Func<TypedNumberTarget?>? TypedNumber;
 
         /// <summary>
         /// The sentence that tells an operator who typed a number that Shift
@@ -944,6 +960,11 @@ namespace Radios
         private Slot? _current;
         private string? _group;
         private bool _digitRefused;
+        private TypedLayerNumber? _typed;
+        private Slot? _addressed;
+
+        /// <summary>A number is being typed: Enter, Escape and Backspace are the layer's, whatever has the focus.</summary>
+        public bool IsTypingANumber => _live && _typed != null;
         // Volatile: a write's completion reads it on the command loop (round
         // eight, Codex F3: a completion after Drop must say nothing).
         private volatile bool _live;
@@ -981,6 +1002,7 @@ namespace Radios
         internal Action<string> EmitSay;             // interrupting one-shot on the layer's status subject
         internal Action<string> EmitRefusal;         // a refusal's words, which pass the verbosity gate (#778b)
         internal Func<VerbosityLevel> VerbosityNow;
+        internal Action<string> EmitEcho;            // a key of a number being typed
 
         private ValueSubLayer(ValueSubLayerDefinition def)
         {
@@ -1049,6 +1071,10 @@ namespace Radios
                 VerbosityLevel.Critical,
                 subject: Speech.SpeechSubject.ValueLayerStatus(_def.Id));
             VerbosityNow = () => ScreenReaderOutput.CurrentVerbosity;
+            // As a value field echoes the keys of a number typed in it: queued,
+            // and past the verbosity gate, because the operator pressed them.
+            EmitEcho = text => ScreenReaderOutput.Speak(text, Speech.SpeechIntent.Queue,
+                VerbosityLevel.Critical, subject: EntrySubject, additive: true);
 
             _restore = def.Snapshot?.Invoke();
         }
@@ -1089,6 +1115,7 @@ namespace Radios
             // something a seam can show; ValueLayerRefusalDeliveryTests drives
             // the real route for that.
             layer.EmitRefusal = emitSay;
+            layer.EmitEcho = emitSay;
             layer.VerbosityNow = verbosityNow;
             layer.AnnounceEntry();
             return layer;
@@ -1205,6 +1232,10 @@ namespace Radios
             // too; this is belt and braces for non-keyboard hosts).
             if (code == Keys.None || code == Keys.Menu || code == Keys.ControlKey || code == Keys.ShiftKey)
                 return ValueLayerKeyResult.PassThrough;
+
+            // A number being typed takes its own keys first; any other key
+            // drops it and then does its own job (#778).
+            if (_typed != null && TypeOn(k)) return ValueLayerKeyResult.Handled;
 
             // A 0 straight after a refused digit is part of the same number, so
             // it is refused like the digit and does not jump to zero (#778).
@@ -1407,6 +1438,8 @@ namespace Radios
             // about here — after every key the layer itself binds, so a
             // layer's own use of a key always wins (Noel 14:36), and before
             // either refusal.
+            if (StartTyping(k)) return ValueLayerKeyResult.Handled;
+
             // First refusal ends here: every key the layer binds has been
             // tried, and what is left is the host's to act on (OfferFirst).
             if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
@@ -1455,9 +1488,9 @@ namespace Radios
                 return ValueLayerKeyResult.Handled;
             }
 
-            // A bare digit gets its own sentence, because the operator who
-            // typed one was trying to enter a value (#778's capture: VOX gain
-            // picked, then 4, 0). Forwarded, it would START TYPED ENTRY on the
+            // A bare digit where nothing takes a number gets its own sentence,
+            // because the operator who typed one was trying to enter a value
+            // (#778's capture: VOX gain picked, then 4, 0). Forwarded, it would START TYPED ENTRY on the
             // main window — "4, 0, 0, Enter" meant as a 400 millisecond VOX
             // delay is 400 kilohertz — so it is refused like everything else,
             // and says what does work instead.
@@ -1470,6 +1503,124 @@ namespace Radios
 
             RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
             return ValueLayerKeyResult.Handled;
+        }
+
+        // ── A typed number (#778, ruled by Noel 2026-12-27 13:03: "yes put it in") ──
+
+        private string EntrySubject => Speech.SpeechSubject.ValueEntry("layer " + _def.Id);
+
+        /// <summary>
+        /// Begin a number, where what is picked takes one. A lone 0 on the main
+        /// row never gets here: it is the jump to the centre. A digit the
+        /// operator has moved a command onto stays that command.
+        /// </summary>
+        private bool StartTyping(Keys k)
+        {
+            if (TypedLayerNumber.CharOf(k) is not char c) return false;
+            if (_def.PassThroughKeys?.Invoke(k) == true) return false;
+            if (TypedTargetNow() is not { } target) return false;
+            var number = new TypedLayerNumber(target);
+            if (!number.Take(c)) return false;
+            _typed = number;
+            Echo(c);
+            return true;
+        }
+
+        /// <summary>One key while a number is being typed. False, with the number dropped, for a key that is no part of it.</summary>
+        private bool TypeOn(Keys k)
+        {
+            var number = _typed!;
+            Keys code = k & Keys.KeyCode;
+            if (code == Keys.Escape)
+            {
+                StopTyping("dropped by Escape");
+                EmitSay(Lexicon.Get("audio.field.cancelled"));
+                return true;
+            }
+            if (code == Keys.Return)
+            {
+                StopTyping("entered");
+                Enter(number);
+                return true;
+            }
+            if (k == Keys.Back)
+            {
+                number.TakeBack();
+                if (number.Empty) StopTyping("taken back");
+                EmitEcho(Lexicon.Get("audio.field.delete"));
+                return true;
+            }
+            if (TypedLayerNumber.CharOf(k) is char c)
+            {
+                // A character that cannot stand here is refused and the number
+                // kept: dropping it would leave the rest of a "2.5" as a 5.
+                if (number.Take(c)) Echo(c);
+                else RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
+                return true;
+            }
+            StopTyping("dropped by " + k);
+            return false;
+        }
+
+        private void Echo(char c)
+        {
+            // The echo names the key itself, so it is not named twice (#778).
+            Speech.PressedKeyName.NotAPress();
+            EmitEcho(c switch
+            {
+                '.' => Lexicon.Get("audio.field.point"),
+                '-' => Lexicon.Get("audio.field.minus"),
+                _ => c.ToString(),
+            });
+        }
+
+        private void StopTyping(string how)
+        {
+            _typed = null;
+            ScreenReaderOutput.Supersede(EntrySubject, "the typed number was " + how);
+        }
+
+        /// <summary>A key list moved while a number was being typed: the arrow it moved on drops the number, as it does in the layer.</summary>
+        public void DropTypedNumber()
+        {
+            if (_typed != null) StopTyping("dropped by the key list");
+        }
+
+        /// <summary>Set the typed number, or say the range it is outside. Never clamped: the operator typed what they meant.</summary>
+        private void Enter(TypedLayerNumber number)
+        {
+            var target = number.Target;
+            if (number.Value is not double v || v < target.Min || v > target.Max)
+            {
+                Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): typed number refused, " + target.Min + " to " + target.Max, TraceLevel.Info);
+                _def.Cues.Invalid?.Invoke();
+                // At every verbosity: the range is the answer, not a hint.
+                EmitRefusal(Lexicon.Get("audio.value_layer.number_range",
+                    ("low", TypedLayerNumber.Text(target.Min)), ("high", TypedLayerNumber.Text(target.Max))));
+                return;
+            }
+            Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): typed " + v, TraceLevel.Info);
+            target.Set(v);
+        }
+
+        /// <summary>
+        /// What a typed number would set: the host's own cursor, or the picked
+        /// target. In a layer that picks by modifier nothing stays picked, so
+        /// it is the edge or width last moved or asked about.
+        /// </summary>
+        private TypedNumberTarget? TypedTargetNow()
+        {
+            if (_def.TypedNumber != null) return _def.TypedNumber();
+            var s = _def.Selection == ValueLayerSelection.ByModifier ? _addressed : _current;
+            if (s == null || !s.Def.TakesTypedNumber || !InGroup(s)) return null;
+            int Reach(int end) => s.Def.Constrain?.Invoke(end) ?? end;
+            int grain = s.Def.TypedGrain;
+            return new TypedNumberTarget
+            {
+                Min = Reach(s.Def.Min),
+                Max = Reach(s.Def.Max),
+                Set = v => PlaceSlot(s, (int)Math.Round(v / grain) * grain, "typed", EmitAnswer),
+            };
         }
 
         /// <summary>
@@ -1505,10 +1656,8 @@ namespace Radios
         /// is no numpad binding in a value layer, because both NVDA and JAWS own
         /// the pad in their desktop layouts. Only keypad DIGIT key events are
         /// meant: with NumLock off the pad reports arrows, Home and End, which
-        /// do their layer jobs, and keypad Enter confirms. When typed values
-        /// arrive in value layers (#778's second half, not ruled) this is the
-        /// set that will mean "type a value", which is why it is one list and
-        /// not two.
+        /// do their layer jobs, and keypad Enter confirms. Where what is picked
+        /// takes a typed number, <see cref="StartTyping"/> has these first.
         /// </para>
         /// <para>
         /// The host's in-place list (<see cref="ValueSubLayerDefinition.PassThroughKeys"/>)
@@ -1797,6 +1946,7 @@ namespace Radios
         {
             if (!_live) return;
             _group = group;
+            _addressed = null;
             Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): group " + group, TraceLevel.Info);
             if (_current != null && !InGroup(_current)) _current = null;
             if (_def.DescribeGroup != null) EmitSay(_def.DescribeGroup(group));
@@ -2075,6 +2225,7 @@ namespace Radios
 
         private void NudgeSlot(Slot s, int direction, bool fine)
         {
+            _addressed = s;
             EnsureSeeded(s);
             if (s.Def.Linked) s.Shadow = s.Def.Read!();
 
@@ -2119,17 +2270,19 @@ namespace Radios
         /// reports a refusal. Nothing sounds the rail cue for the same
         /// reason.
         /// </remarks>
-        private void JumpSlot(Slot s, ValueLayerJump where)
+        private void JumpSlot(Slot s, ValueLayerJump where) => PlaceSlot(s, where switch
         {
+            ValueLayerJump.Minimum => s.Def.Min,
+            ValueLayerJump.Maximum => s.Def.Max,
+            _ => s.Def.Anchor ?? 0,
+        }, "jumped " + where, EmitMove);
+
+        private void PlaceSlot(Slot s, int wanted, string how, Action<string, string> emit)
+        {
+            _addressed = s;
             EnsureSeeded(s);
             if (s.Def.Linked) s.Shadow = s.Def.Read!();
 
-            int wanted = where switch
-            {
-                ValueLayerJump.Minimum => s.Def.Min,
-                ValueLayerJump.Maximum => s.Def.Max,
-                _ => s.Def.Anchor ?? 0,
-            };
             int before = s.Shadow;
             int next = Math.Clamp(wanted, s.Def.Min, s.Def.Max);
             if (s.Def.Constrain != null) next = s.Def.Constrain(next);
@@ -2140,9 +2293,9 @@ namespace Radios
                 // The host says where the jump landed once the write has
                 // happened (#747 round six).
                 Touch(s);
-                Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): jumped " + where + " to " + next, TraceLevel.Info);
+                Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): " + how + " to " + next, TraceLevel.Info);
                 string subject = SubjectOf(s);
-                s.Def.ApplyThenSay(next, said => { if (_live) EmitMove(said, subject); });
+                s.Def.ApplyThenSay(next, said => { if (_live) emit(said, subject); });
                 return;
             }
             if (next != before || !s.Def.Linked)
@@ -2150,8 +2303,8 @@ namespace Radios
                 s.Def.Apply!(next);
                 Touch(s);
             }
-            Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): jumped " + where + " to " + next, TraceLevel.Info);
-            EmitMove(FormOf(s, next), SubjectOf(s));
+            Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): " + how + " to " + next, TraceLevel.Info);
+            emit(FormOf(s, next), SubjectOf(s));
         }
 
         /// <summary>
@@ -2214,6 +2367,7 @@ namespace Radios
                 Refuse(_def.NoVerbHint?.Invoke());
                 return;
             }
+            _addressed = slot;
             EnsureSeeded(slot);
             if (slot.Def.Linked) slot.Shadow = slot.Def.Read!();
             EmitAnswer(DescribeSelection(slot), SubjectOf(slot));

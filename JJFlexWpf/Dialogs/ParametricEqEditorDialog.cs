@@ -197,6 +197,16 @@ namespace JJFlexWpf
             return Write(s, Lexicon.Get("audio.eq.field_value", ("field", FieldName(Current)), ("value", FieldValue(b, Current))));
         }
 
+        /// <summary>What a typed number may be on the field the cursor is on (#778); null for the kind, a gain this kind does not use, or no band.</summary>
+        internal (double Min, double Max, bool Decimals)? TypedRange =>
+            CurrentBand(_read()) is not { } b ? null : Current switch
+            {
+                Field.Frequency => (MinFrequencyHz, MaxFrequencyHz, false),
+                Field.Gain when ParametricEqKinds.UsesGain(b.Kind) => (MinGainDb, MaxGainDb, true),
+                Field.Q => (JJPortaudio.BiquadCoefficients.MinQ, JJPortaudio.BiquadCoefficients.MaxQ, true),
+                _ => null,
+            };
+
         /// <summary>Set one field of the current band to a value (the editor's fields).</summary>
         public string Set(Field field, double value)
         {

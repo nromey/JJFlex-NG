@@ -1233,6 +1233,8 @@ namespace Radios.Tests
                 // frequency entry. RULED by Noel 14:33-14:34 ("just say
                 // selected number").
                 "audio.value_layer.typed_number",
+                "audio.value_layer.no_number_here",
+                "audio.value_layer.number_range",
                 // Junkbox #693, 2026-10-25: the JJ key layer's near miss, now
                 // Noel's ruled ladder (2026-10-06, written into #695's body)
                 // with the {pressed} placeholder it never had. Classified, not
@@ -4956,6 +4958,7 @@ namespace Radios.Tests
                 "leader.help.name.noise_favourite",
                 "leader.help.name.noise_defaults",
                 "leader.help.name.noise_level_default",
+                "leader.help.name.type_number",
                 "leader.help.name.noise_say",
                 "leader.help.name.tune_coarse",
                 "leader.help.name.tune_fine",

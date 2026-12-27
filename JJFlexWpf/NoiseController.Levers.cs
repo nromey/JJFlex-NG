@@ -548,6 +548,33 @@ namespace JJFlexWpf
                 : lever.Kind is NoiseLeverKind.RadioLevel or NoiseLeverKind.Floor ? new EngineSettingValue(shown ?? 0)
                 : new EngineSettingValue(FromShown(lever, shown ?? 0)), 0);
 
+        /// <summary>
+        /// What a number typed in the noise layer sets on a lever (#778), on the
+        /// scale the lever is said in, or null for a lever with no number. Set
+        /// through <see cref="Set"/>'s road, on to a value the lever takes.
+        /// </summary>
+        public TypedNumberTarget? TypedNumber(NoiseLever lever, string source)
+        {
+            if (_catalog.Find(lever.EngineId) is not { } e) return null;
+            switch (lever.Kind)
+            {
+                case NoiseLeverKind.RadioLevel:
+                    return new() { Min = e.Level!.Min, Max = e.Level.Max, Set = v => Set(lever, v, null, source) };
+                case NoiseLeverKind.Floor:
+                    return new() { Min = NoiseFloor.Min, Max = NoiseFloor.Max, Set = v => Set(lever, v, null, source) };
+                case NoiseLeverKind.Setting when lever.Descriptor is { Kind: not EngineSettingKind.Choice } d:
+                    double a = ToShown(lever, d.Edge(-1).Number), b = ToShown(lever, d.Edge(+1).Number);
+                    bool whole = IsPercent(d) || (d.Stops?.All(s => s == Math.Floor(s)) ?? d.Step == Math.Floor(d.Step));
+                    return new()
+                    {
+                        Min = Math.Min(a, b), Max = Math.Max(a, b), Decimals = !whole,
+                        Set = v => Move(lever, source, _ => d.Snap(new EngineSettingValue(FromShown(lever, v))), 0),
+                    };
+                default:
+                    return null;
+            }
+        }
+
         private EngineSettingValue? Next(NoiseLever lever, EngineSettingValue current, int direction)
         {
             var e = _catalog.Find(lever.EngineId)!;

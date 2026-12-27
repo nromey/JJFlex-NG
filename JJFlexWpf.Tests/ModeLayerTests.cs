@@ -34,6 +34,7 @@ public sealed class ModeLayerTests : IDisposable
         Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
         Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
         Lexicon.Load(Lexicon.Partitions);
+        SpeechStateReset.Now();        // a refusal waits behind a safety sentence, so one left by the class before would hold it
         _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
         _cycleBefore = AccessibilityConfig.Current.ModeCycleModes;

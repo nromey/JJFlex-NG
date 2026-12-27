@@ -1182,6 +1182,10 @@ public static class KeyInventory
         new(AudioLayerContext, "Audio layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — slice volume, mute and pan follow you to it",
             new[] { "slice", "jump", "letter" }, "Radio", "Audio")
             { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
+        // WORDING PLACEHOLDER (#778): awaiting Codex.
+        new(AudioLayerContext, "Audio layer", "0-9", "Type a number for the setting you are on, then Enter",
+            new[] { "type", "number", "digits", "enter", "exact", "value" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.type_number"), ListGroup = "adjust" },
         new(AudioLayerContext, "Audio layer", "Enter", "Keep every change and leave the audio layer",
             new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Audio")
             { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
@@ -1264,6 +1268,10 @@ public static class KeyInventory
         new(FilterLayerContext, "Filter layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — the receive filter follows you to it",
             new[] { "slice", "jump", "letter" }, "Radio", "Filter")
             { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
+        // WORDING PLACEHOLDER (#778): awaiting Codex.
+        new(FilterLayerContext, "Filter layer", "0-9", "Type a number for the setting you are on, then Enter",
+            new[] { "type", "number", "digits", "enter", "exact", "value" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.type_number"), ListGroup = "adjust" },
         new(FilterLayerContext, "Filter layer", "Enter", "Keep every change and leave the filter layer",
             new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Filter")
             { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
@@ -1410,6 +1418,10 @@ public static class KeyInventory
         new(NoiseLayerContext, "Noise layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer",
             new[] { "slice", "jump", "letter" }, "Radio", "DSP")
             { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
+        // WORDING PLACEHOLDER (#778): awaiting Codex.
+        new(NoiseLayerContext, "Noise layer", "0-9", "Type a number for the setting you are on, then Enter",
+            new[] { "type", "number", "digits", "enter", "exact", "value" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.type_number"), ListGroup = "adjust" },
         new(NoiseLayerContext, "Noise layer", "Enter", "Keep every change and leave the noise layer",
             new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "DSP")
             { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },

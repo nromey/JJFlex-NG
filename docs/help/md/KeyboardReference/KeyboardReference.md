@@ -187,6 +187,7 @@ And the keys that work on whatever you've picked:
 - **Home and End** — hard left and hard right. Minimum and maximum, the same as they mean on every other slider you meet in Windows, and the same on every target in the layer: `Home` on mic level is mic level off, `End` on pan is hard right.
 - **0** — center. On a target that has no center — a level that runs from nothing upward — `0` is nothing, which is where the number says it is.
 - **Shift+A through Shift+H** — jump to that slice without leaving the layer. Slice volume, mute and pan follow you to it; whatever you'd already done on the old slice stays done.
+- **0-9**, then **Enter** — type a number for the setting you are on.
 - **Enter** — keep everything and leave.
 - **Escape** — put back *everything* you moved in the layer — the switches too — out loud, and leave. Overshot three things? One key.
 - **H** — the layer's keys as a list you can arrow through, count first. `Shift slash` opens the JJ key explorer instead: the whole map as a tree, with this layer's branch already open.
@@ -217,6 +218,7 @@ Press `Ctrl+J`, then `F`, and you're on the receive filter of the slice you're o
 - **T** — work on the transmit filter instead. There's one for the whole radio, so it's the same whichever slice you're on.
 - **R** — back to the receive filter. The layer starts here, because receive is where you live and transmit is a visit.
 - **Shift+A through Shift+H** — jump to that slice without leaving the layer. The receive filter follows you to it.
+- **0-9**, then **Enter** — type a number for the setting you are on.
 - **Enter** — keep everything and leave.
 - **Escape** — put back everything you moved, on both sides, out loud, and leave.
 - **H** — list the layer's keys, count first. `Shift slash` does the same for now.
@@ -275,6 +277,7 @@ The other keys work in the current direction:
 - **Backspace** returns the level you are on to its default.
 - **Shift+Alt+[ / Shift+Alt+]** applies the previous or next noise preset. A preset applies every section it contains, even if it includes both receive and transmit settings.
 - **Shift+A through Shift+H** selects that slice without leaving the layer. A radio change already made on the slice being left is kept. Computer receive settings follow the new active slice's mode group; transmit has no per-mode memory.
+- **0-9**, then **Enter** — type a number for the setting you are on.
 - **Enter** keeps the changes and closes the layer.
 - **Escape** restores the layer's engine settings, favourites and transmit gate and closes the layer. The transmit engine and gate settings return when the radio is unkeyed if Escape is pressed during a transmission. Saved presets and transmit noise setups are kept.
 - **H** opens the noise layer's key list. **Shift+/** opens the JJ key explorer at this layer.

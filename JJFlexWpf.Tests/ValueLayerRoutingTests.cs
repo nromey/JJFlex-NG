@@ -60,6 +60,7 @@ public sealed class ValueLayerRoutingTests : IDisposable
     public ValueLayerRoutingTests()
     {
         Lexicon.Load(Lexicon.Partitions);
+        SpeechStateReset.Now();        // a refusal waits behind a safety sentence, so one left by the class before would hold it
         _rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
         _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
@@ -487,17 +488,16 @@ public sealed class ValueLayerRoutingTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_digit_is_refused_with_the_ruled_sentence_and_the_fine_step(bool fromDialog)
+    public void A_digit_on_a_value_begins_a_number_on_both_routes(bool fromDialog)
     {
-        // VOX gain moves by 5 and Shift moves it by 1, so the fine-step
-        // sentence is true here and is spoken after the ruled one.
+        // Refused with a sentence until 2026-12-27, when Noel ruled typed
+        // numbers in (#778). TypedLayerNumberTests holds the rest.
         var commands = OpenAudioLayerOnVoxGain(fromDialog);
         string said = SpokenAfter(() => Assert.True(commands.DoCommand(Keys.D4, fromDialog)));
         Assert.NotNull(commands.LiveValueLayer);
-        Assert.Equal(
-            "A typed number does nothing in the Audio layer. Use arrow keys to change the selected number. "
-            + "Shift with the arrows moves it in fine steps.",
-            said);
+        Assert.True(commands.LiveValueLayer!.IsTypingANumber);
+        Assert.Equal("4", said);
+        Assert.Equal(0, _writeFreqCalls);
     }
 
     // ── The exits are exactly what they were ──

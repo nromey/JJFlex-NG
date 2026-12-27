@@ -29,6 +29,7 @@ public sealed class FilterLayerBracketTests : IDisposable
         NoiseReductionPerChannelTests.AssertWindowless();
         Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
         Lexicon.Load(Lexicon.Partitions);
+        SpeechStateReset.Now();        // a refusal waits behind a safety sentence, so one left by the class before would hold it
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
 
         var targets = new[] { "rx", "tx" }.SelectMany(Targets).ToList();

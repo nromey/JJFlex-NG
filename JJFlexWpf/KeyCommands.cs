@@ -5640,6 +5640,7 @@ public class KeyCommands
                 Max = max,
                 Step = step,
                 FineStep = 1,
+                TakesTypedNumber = true,
                 Axes = Radios.ValueLayerAxes.UpDown,
                 Number = v => Radios.Lexicon.Get(numberKey, ("value", v)),
                 DescribeSelected = selectedKey == null
@@ -5671,6 +5672,7 @@ public class KeyCommands
             Max = FlexBase.AudioGainMaxValue,
             Step = 5,
             FineStep = 1,
+            TakesTypedNumber = true,
             Axes = Radios.ValueLayerAxes.UpDown,
             Number = v => Radios.Lexicon.Get("audio.audio_layer.slice_volume", ("value", v)),
             DescribeSelected = v => rig.ValidVFO(rig.RXVFO)
@@ -5737,6 +5739,7 @@ public class KeyCommands
         // would speak a millisecond the radio rounds away; fine means one
         // radio step here, so every number spoken is one the radio can hold.
         voxDelay.FineStep = FlexBase.VoxDelayMS;
+        voxDelay.TypedGrain = FlexBase.VoxDelayMS;
 
         // Up = stronger (Normal → DX → DX+), Down = gentler. Clamps at the
         // ends — wrapping on an arrow key is disorienting speech.
@@ -5776,6 +5779,7 @@ public class KeyCommands
             Max = FlexBase.MaxPan,
             Step = 5,
             FineStep = 1,
+            TakesTypedNumber = true,
             Axes = Radios.ValueLayerAxes.Both,
             Anchor = centre,
             Number = v => Radios.Lexicon.Get("settings.pan.level", ("level", v)),
@@ -6074,6 +6078,7 @@ public class KeyCommands
             Linked = true,
             Axes = Radios.ValueLayerAxes.LeftRight,
             Shift = Radios.ShiftSide.Left,
+            TakesTypedNumber = true,
             Min = -outer,
             Max = outer,
             StepNow = s.StepNow,
@@ -6093,6 +6098,7 @@ public class KeyCommands
             Linked = true,
             Axes = Radios.ValueLayerAxes.LeftRight,
             Shift = Radios.ShiftSide.Right,
+            TakesTypedNumber = true,
             Min = -outer,
             Max = outer,
             StepNow = s.StepNow,
@@ -6135,6 +6141,7 @@ public class KeyCommands
             Linked = true,
             Axes = Radios.ValueLayerAxes.UpDown,
             Ctrl = true,
+            TakesTypedNumber = true,
             Min = s.MinWidth,
             Max = outer,
             StepNow = () => 2 * s.StepNow(),
@@ -6497,6 +6504,7 @@ public class KeyCommands
             MeansSomethingOutside = MeansSomethingOutsideTheLayer,
             DescribeNearMiss = key => LayerNearMiss(KeyInventory.NoiseLayerContext, key),
             DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.NoiseLayerContext, key, why),
+            TypedNumber = keys.TypedNumber,
             DescribeFineStep = LayerFineStep,
             ListCommands = () => TryShowLayerCommandList(KeyInventory.NoiseLayerContext, NoiseGating),
             OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.NoiseLayerContext),
@@ -7283,6 +7291,9 @@ public class KeyCommands
 
         public string? StatedName(Keys chord, string name) => IsLive ? _layer.StatedName(chord, name) : null;
 
+        public bool IsTypingANumber => IsLive && _layer.IsTypingANumber;
+        public void DropTypedNumber() => _layer.DropTypedNumber();
+
         public void OpenExplorer() => _owner.TryOpenLayerExplorer(_context);
     }
 
@@ -7426,8 +7437,14 @@ public class KeyCommands
     /// </remarks>
     private static string LayerUnknownKey(string context, Keys pressed, Radios.ValueLayerRefusal why)
     {
+        // In a layer that takes typed numbers, what is picked is the reason;
+        // in the filter layer that is an edge or width no key has named yet,
+        // so the answer is the one an arrow that names none gets (#778).
+        if (why == Radios.ValueLayerRefusal.TypedEntry && context == KeyInventory.FilterLayerContext)
+            return Radios.Lexicon.Get("audio.filter_layer.no_verb");
         string key = why == Radios.ValueLayerRefusal.TypedEntry
-            ? "audio.value_layer.typed_number"
+            ? context is KeyInventory.AudioLayerContext or KeyInventory.NoiseLayerContext
+                ? "audio.value_layer.no_number_here" : "audio.value_layer.typed_number"
             : "audio.value_layer.unknown_key";
         return Radios.Lexicon.Get(key, ("layer", KeyLayerHelp.LayerName(context)));
     }

@@ -25,6 +25,12 @@ internal interface ILayerListHost
 
     /// <summary>The JJ key explorer, opened on this layer.</summary>
     void OpenExplorer();
+
+    /// <summary>A number is being typed in the layer (#778).</summary>
+    bool IsTypingANumber => false;
+
+    /// <summary>Drop that number: the operator moved on.</summary>
+    void DropTypedNumber() { }
 }
 
 /// <summary>One row of a layer's key list: its name first, then its state, then its key.</summary>
@@ -222,6 +228,13 @@ public sealed class LayerKeyList
             return Answer.LeaveAlone;
         // Ctrl+F1 explains the row; pressed again there, the row's group.
         if (k != (Keys.F1 | Keys.Control)) _explainedRow = false;
+        // A number being typed in the layer: Enter, Escape and Backspace are
+        // about it, and the list's own keys drop it, as an arrow does there.
+        if (_host?.IsTypingANumber == true)
+        {
+            if (k is Keys.Return or Keys.Escape or Keys.Back) return ToTheLayer(k);
+            if (KeptByList(k)) _host.DropTypedNumber();
+        }
         switch (k)
         {
             case Keys.Up: return MoveTo(_index - 1);

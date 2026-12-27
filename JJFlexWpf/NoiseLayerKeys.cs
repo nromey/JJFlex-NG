@@ -390,11 +390,7 @@ namespace JJFlexWpf
         /// </summary>
         private bool HandleDynamics(Keys k, bool compressor)
         {
-            var levers = compressor
-                ? Array.FindAll(NoiseController.CompressorLevers, l => !l.SplitBandOnly || _noise.CompressorSplitBand)
-                : NoiseController.LimiterLevers;
-            string? current = compressor ? _compressorLever : _limiterLever;
-            int i = Math.Max(0, Array.FindIndex(levers, l => l.Key == current));
+            var levers = DynamicsLevers(compressor, out int i);
             switch (k)
             {
                 case Keys.Up: _noise.AdjustDynamics(levers[i], +1, Source); break;
@@ -407,6 +403,50 @@ namespace JJFlexWpf
             }
             if (compressor) _compressorLever = levers[i].Key; else _limiterLever = levers[i].Key;
             return true;
+        }
+
+        /// <summary>
+        /// What a number typed in the layer sets (#778): the setting the arrows
+        /// are on, or null where it has no number (an on or off, a model, an
+        /// equaliser band's kind) or there is none.
+        /// </summary>
+        public Radios.TypedNumberTarget? TypedNumber()
+        {
+            bool transmit = _noise.LayerDirection == Radios.DenoiseDirection.Transmit;
+            var side = _noise.LayerDirection;
+            switch (_cursor)
+            {
+                case StageCursor.Engine:
+                    return _noise.CurrentLever is { } lever ? _noise.TypedNumber(lever, Source) : null;
+                case StageCursor.RadioEqualizer:
+                    int band = _radioBand;
+                    return new() { Min = Radios.FlexBase.EqLevelMin, Max = Radios.FlexBase.EqLevelMax,
+                        Set = v => _noise.SetRadioEqualizerBand(side, band, (int)Math.Round(v), Source) };
+                case StageCursor.Equalizer:
+                    var eq = Eq(transmit);
+                    return eq.TypedRange is not { } r ? null
+                        : new() { Min = r.Min, Max = r.Max, Decimals = r.Decimals, Set = v => _noise.SayInLayer(eq.Set(eq.Current, v), side) };
+                case StageCursor.DeEsser when transmit:
+                    var d = NoiseController.DeEsserLevers[_deEsserLever];
+                    return new() { Min = d.Min, Max = d.Max, Set = v => _noise.SetDeEsser(d, v, Source) };
+                case StageCursor.Compressor or StageCursor.Limiter when transmit:
+                    var levers = DynamicsLevers(_cursor == StageCursor.Compressor, out int i);
+                    var l = levers[i];
+                    return new() { Min = l.Min, Max = l.Max, Decimals = l.Decimals > 0, Set = v => _noise.SetDynamics(l, Math.Round(v, l.Decimals), Source) };
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>The compressor's or the limiter's settings here and now, and which one the arrows are on.</summary>
+        private DynamicsLever[] DynamicsLevers(bool compressor, out int on)
+        {
+            var levers = compressor
+                ? Array.FindAll(NoiseController.CompressorLevers, l => !l.SplitBandOnly || _noise.CompressorSplitBand)
+                : NoiseController.LimiterLevers;
+            string? current = compressor ? _compressorLever : _limiterLever;
+            on = Math.Max(0, Array.FindIndex(levers, l => l.Key == current));
+            return levers;
         }
 
         /// <summary>
