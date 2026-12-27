@@ -716,9 +716,7 @@ public partial class MainWindow : UserControl
         // the first announcement that does survive, so the notice rides
         // directly behind it — and inherits the advisory-parking policy for
         // free rather than inventing a second one.
-        string? runningNotice = null;
-        try { runningNotice = Radios.RunningCostRegister.DescribeNotableForSpeech(); }
-        catch { /* never let a diagnostics read cost somebody their arrival announcement */ }
+        string? runningNotice = ReadRunningNotice();
 
         // #1306: the no-callsign reminder is decided here, once per launch.
         // When it takes the turn now, Home's focus grab and arrival wait
@@ -766,14 +764,17 @@ public partial class MainWindow : UserControl
     /// </summary>
     private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
-        if (ArrivalWaitsForReturn(message))
-        {
-            _runningNoticeForReturn = runningNotice;
-            return false;
-        }
+        // Read again when it is said: the recording may have ended or begun by then.
+        if (ArrivalWaitsForReturn(message, () => NoteRunningInstrumentation(ReadRunningNotice()))) return false;
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
         return admitted;
+    }
+
+    private static string? ReadRunningNotice()
+    {
+        try { return Radios.RunningCostRegister.DescribeNotableForSpeech(); }
+        catch { return null; /* never let a diagnostics read cost somebody their arrival announcement */ }
     }
 
     private static void NoteRunningInstrumentation(string? runningNotice)
@@ -796,16 +797,13 @@ public partial class MainWindow : UserControl
     /// sentence joins the cancelled one for the return (#1550). False, and the
     /// caller says it, in every other case.
     /// </summary>
-    private bool ArrivalWaitsForReturn(string sentence) =>
-        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence);
+    private bool ArrivalWaitsForReturn(string sentence, Action? behind = null) =>
+        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, behind);
 
     /// <summary>A cancelled connect's sentence waits, and another program is in front.</summary>
     private bool AwayWithACancelledConnect() =>
         Radios.ConnectBriefing.Current.CarriedState != Radios.ConnectBriefing.CarriedEndingState.None
         && ForegroundForTheCarriedSentence() == Radios.CarriedLanding.Front.Elsewhere;
-
-    /// <summary>The running-instrumentation notice that waited with Home's arrival; said behind it.</summary>
-    private string? _runningNoticeForReturn;
 
     /// <summary>
     /// Sprint 22 Phase 8: Speak radio status after connect. Delayed 1.5s to let
@@ -2582,12 +2580,6 @@ public partial class MainWindow : UserControl
             by);
         if (result == Radios.CarriedLanding.Result.Waiting) _foregroundReturn?.Arm();
         else _foregroundReturn?.Disarm();
-        if (result != Radios.CarriedLanding.Result.Waiting)
-        {
-            var notice = _runningNoticeForReturn;
-            _runningNoticeForReturn = null;
-            NoteRunningInstrumentation(notice);
-        }
         return result == Radios.CarriedLanding.Result.Said;
     }
 

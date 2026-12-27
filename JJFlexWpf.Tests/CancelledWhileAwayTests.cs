@@ -179,15 +179,48 @@ public sealed class CancelledWhileAwayTests : IDisposable
         Assert.Contains(Lexicon.Get("connect.home.arrival_no_radio"), said);
     }
 
+    private const string AtLaunch = "Recording is on, as it was at launch.";
+
+    /// <summary>What is recording while <paramref name="body"/> runs, as the register answers it.</summary>
+    private static void Recording(Func<bool> on, Action body)
+    {
+        using (RunningCostRegister.Register(new RunningCost("cancelled-away-test", "Test recording")
+               { IsRunning = on, Weight = RunningCostWeight.Notable })) body();
+    }
+
     [Fact]
-    public void The_running_instrumentation_notice_waits_with_the_arrival_and_is_said_after_it()
+    public void The_running_instrumentation_notice_waits_with_the_arrival_and_is_said_after_it() => Recording(() => true, () =>
     {
         CancelAConnect();
-        Call("RequestWelcomeArrival", Lexicon.Get("connect.home.arrival_no_radio"), "Recording is on, for a test.");
+        Call("RequestWelcomeArrival", Lexicon.Get("connect.home.arrival_no_radio"), AtLaunch);
         Assert.Empty(Said());
 
         ConnectBriefing.Current.SayCarriedAtLanding("the return");
         Call("SayCarriedAtConfirmedLanding", "the landing's own last step");
-        Assert.Equal(new[] { Joined, "Recording is on, for a test." }, Said());
-    }
+        string now = RunningCostRegister.DescribeNotableForSpeech()!;
+        Assert.Contains("Test recording", now, StringComparison.Ordinal);
+        Assert.Equal(new[] { Joined, now }, Said());
+    });
+
+    /// <summary>The recording ended while the operator was away: the notice is read when it is said.</summary>
+    [Fact]
+    public void A_recording_that_ended_while_away_is_not_said_to_be_on() => Recording(() => false, () =>
+    {
+        CancelAConnect();
+        Call("RequestWelcomeArrival", Lexicon.Get("connect.home.arrival_no_radio"), AtLaunch);
+        ConnectBriefing.Current.SayCarriedAtLanding("the return");
+        Call("SayCarriedAtConfirmedLanding", "the landing's own last step");
+        Assert.Equal(new[] { Joined }, Said());
+    });
+
+    /// <summary>A new connect before the return drops the ending, and the notice waiting with it.</summary>
+    [Fact]
+    public void A_new_connect_takes_the_waiting_notice_with_the_sentence_it_waited_for() => Recording(() => true, () =>
+    {
+        CancelAConnect();
+        Call("RequestWelcomeArrival", Lexicon.Get("connect.home.arrival_no_radio"), AtLaunch);
+        ConnectBriefing.Current.DropCarried("a new connect door");
+        Call("SayCarriedAtConfirmedLanding", "a later landing");
+        Assert.Empty(Said());
+    });
 }

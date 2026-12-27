@@ -209,6 +209,9 @@ namespace Radios
             public object Attempt { get; }
             public bool WindowGone { get; set; }
 
+            /// <summary>Run once the ending has been said; goes with it when it is dropped or replaced (#1550).</summary>
+            public Action? Behind;
+
             /// <summary>Home's arrival, said in the same hearing (<see cref="HoldArrivalForReturn"/>). Null when none waits.</summary>
             public string? Arrival { get; set; }
         }
@@ -634,14 +637,17 @@ namespace Radios
         /// kept. It is said at the ending's own level, speech set to Off
         /// included: on its own the cancelled connect would not say where they are.
         /// </summary>
+        /// <param name="behind">Run when the two have been said, for what belongs
+        /// behind Home's arrival; never, when this ending is dropped instead.</param>
         /// <returns>False, with nothing kept, when no ending is waiting: the
         /// caller then says the arrival itself.</returns>
-        public bool HoldArrivalForReturn(string arrival)
+        public bool HoldArrivalForReturn(string arrival, Action? behind = null)
         {
             lock (_gate)
             {
                 if (_carried == null) return false;
                 _carried.Arrival = arrival;
+                _carried.Behind = behind ?? _carried.Behind;
                 _arrivalWaited = true;
             }
             Tracing.TraceLine("ConnectBriefing: another program is in front - Home's arrival waits, joined to the cancelled connect's sentence",
@@ -686,6 +692,7 @@ namespace Radios
             Tracing.TraceLine($"ConnectBriefing: saying the carried '{said.Text}' {by}",
                 System.Diagnostics.TraceLevel.Info);
             EmitAsserting(said);
+            carried.Behind?.Invoke();
             return true;
         }
 
