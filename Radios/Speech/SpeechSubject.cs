@@ -281,8 +281,10 @@ namespace Radios.Speech
         /// <summary>
         /// What a split key answered (#1468 repair 1): the split state read
         /// back after the request, or why the request changed nothing (only
-        /// one slice, no transmit slice, transmit unavailable here). The newest
-        /// answer covers an unheard older one.
+        /// one slice, no transmit slice, transmit unavailable here); and which
+        /// slice is active or transmits after any key or menu row that changes
+        /// one, split said with it (#1547). The newest answer covers an
+        /// unheard older one.
         /// </summary>
         public const string Split = "split";
 

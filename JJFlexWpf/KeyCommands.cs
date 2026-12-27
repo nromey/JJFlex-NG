@@ -5380,8 +5380,8 @@ public class KeyCommands
             EarconPlayer.ConfirmTone();
             // Announce the TRUE letter read back from the slice itself.
             Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get("settings.slice.active", ("letter", rig.VFOToLetter(vfo))),
-                Radios.VerbosityLevel.Terse, true);
+                SliceSentence.Active(rig), Radios.VerbosityLevel.Terse, true,
+                subject: Radios.Speech.SpeechSubject.Split);
             return;
         }
 

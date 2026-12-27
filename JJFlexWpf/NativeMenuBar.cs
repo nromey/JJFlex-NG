@@ -2611,7 +2611,7 @@ public partial class NativeMenuBar : IDisposable
                         // sentence once the menu has closed, as the mode rows do (#1117).
                         var noiseAnswer = _window.Noise.HoldModeAnswer();
                         rig.RXVFO = sliceNum;
-                        string sentence = Radios.Lexicon.Get("settings.slice.active", ("letter", rig.VFOToLetter(sliceNum)));
+                        string sentence = SliceSentence.Active(rig);
                         _window.Dispatcher.BeginInvoke(() => MenuModeSentence.SayWhenTheMenuHasClosed(
                             sentence,
                             stillCurrent: () => ReferenceEquals(Rig, rig) && rig.RXVFO == sliceNum,
@@ -2701,14 +2701,14 @@ public partial class NativeMenuBar : IDisposable
                         () =>
                         {
                             if (Rig == null || !Rig.ValidVFO(sliceNum)) { SpeakNoRadio(); return; }
+                            bool wasSplit = Rig.IsSplit;
                             if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = sliceNum))
                             {
                                 // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
                                 SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
                                 return;
                             }
-                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.transmit",
-                                ("letter", Rig.VFOToLetter(sliceNum))));
+                            SpeakAfterMenuClose(SliceSentence.Transmit(Rig, wasSplit), subject: Radios.Speech.SpeechSubject.Split);
                         },
                         () => Rig?.TXVFO == sliceNum);
                 }

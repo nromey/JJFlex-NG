@@ -2774,7 +2774,6 @@ settings.silenced.restored_one	6cff44d9bfc7758c
 settings.silenced.smartlink_setup	fba38265e34c232d
 settings.silenced.still_running	9830ae20eb3bf7ed
 settings.silenced.unrecognised	dd38de7280d5fb56
-settings.slice.active	d93fd7285051b01e
 settings.slice.all_muted	c958b6717de84666
 settings.slice.all_unmuted	b2f0ab1c18cc6876
 settings.slice.at_first	4192b4a4465fc9f1
@@ -2814,9 +2813,6 @@ settings.slice.release_failed	b53ff5aa4bb8198a
 settings.slice.released	7fea998c6ae621cb
 settings.slice.released_extras_many	35d060ef9a2fef5c
 settings.slice.released_extras_one	d6d6cfb73d65ec03
-settings.slice.split_rx_tx	b2a1553fba0ea6f4
-settings.slice.transceive	974a982274491c74
-settings.slice.transmit	1831a1dd45224e0a
 settings.slice.transmit_cleared	c22d8bf19fab824c
 settings.slice.unmuted	b7f28a15a2c14bf7
 settings.slice.unmuted_named	23f9323c4c851abb
@@ -2839,7 +2835,6 @@ settings.speech.verbosity_chatty	a6b8f5890482d978
 settings.speech.verbosity_off	44f0032b919648cd
 settings.speech.verbosity_terse	bbdf329c2b601f9a
 settings.split.off	b420f2289c2862c6
-settings.split.on	6dee905dbe072fc4
 settings.split.showing_tx_freq	361bab3ca7828056
 settings.squelch.level	ad645cea3a2d352e
 settings.squelch.off	d93b9cbc253db2da
