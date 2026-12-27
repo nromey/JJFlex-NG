@@ -257,6 +257,7 @@ namespace Radios.Tests
         {
             var rig = Rig();
             HoldTheQueue(rig);
+            rig.Vendor.Status("profile global list=hold-load^");   // a global load asks for the name there (#578)
             int sent = rig.Vendor.Transport.Commands.Count;
 
             Assert.Equal(GuardedOutcome.Done, rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));
@@ -274,6 +275,7 @@ namespace Radios.Tests
         {
             var rig = Rig();
             HoldTheQueue(rig);
+            rig.Vendor.Status("profile global list=hold-load^");   // a global load asks for the name there (#578)
             int sent = rig.Vendor.Transport.Commands.Count;
 
             Assert.Equal(GuardedOutcome.Done, rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));

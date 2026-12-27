@@ -194,7 +194,8 @@ namespace Radios
         /// report instead of to Settings. This returns
         /// <see cref="GuardedOutcome.Refused"/> when the guard already spoke —
         /// so the caller stays silent — and <see cref="GuardedOutcome.Failed"/>
-        /// only when something genuinely broke.
+        /// only when something genuinely broke. <see cref="GuardedOutcome.Skipped"/>
+        /// is a global profile the radio does not have (#578).
         /// </summary>
         public GuardedOutcome SelectProfileGuarded(Profile_t prof)
         {
@@ -215,6 +216,14 @@ namespace Radios
             if (prof.ProfileType is ProfileTypes.global or ProfileTypes.tx or ProfileTypes.mic
                 && RefusedWhileCheckHolds("profile", ProfileLoadChange(prof.ProfileType)))
                 return GuardedOutcome.Refused;
+            // A global profile the radio does not have loads nothing, and the radio
+            // does not say so (#578): send nothing, and let the caller say why. A
+            // list not sent yet counts as not there, as in WouldCreateOnSelect.
+            if (prof.ProfileType == ProfileTypes.global && theRadio?.ProfileGlobalList?.Contains(prof.Name) != true)
+            {
+                Tracing.TraceLine("SelectProfile: the radio has no global profile " + prof.Name + ", nothing sent", TraceLevel.Warning);
+                return GuardedOutcome.Skipped;
+            }
             bool rv = true;
             // Set by the transmit and microphone delegates when they run (#777 round four).
             bool dispatched = false;

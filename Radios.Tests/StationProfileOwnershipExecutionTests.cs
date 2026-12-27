@@ -411,6 +411,49 @@ namespace Radios.Tests
         }
 
         // ------------------------------------------------------------------
+        // A global profile the radio does not have (#578, the Select half):
+        // the load went out, the radio ignored it, and the window said
+        // "selected".
+        // ------------------------------------------------------------------
+
+        [Theory]
+        [InlineData(null)]                                    // the radio has not sent its list
+        [InlineData("profile global list=Default^")]          // it has, without the name
+        public void SelectingAGlobalNameTheRadioDoesNotHaveSendsNothingAndIsNotDone(string list)
+        {
+            Declare(RadioOwnership.Mine);
+            using var fixture = new RigOnVendorRadio(Serial);
+            if (list != null) fixture.Vendor.Status(list);
+
+            var outcome = fixture.Rig.SelectProfileGuarded(new Profile_t("K5TEST-global", ProfileTypes.global, false));
+
+            Assert.Equal(GuardedOutcome.Skipped, outcome);
+            Assert.Empty(fixture.Vendor.Transport.Commands);      // no load, and never a save that would create it
+        }
+
+        [Fact]
+        public void SelectingAGlobalProfileTheRadioHasStillLoadsIt()
+        {
+            using var fixture = new RigOnVendorRadio(Serial);
+            fixture.Vendor.Status("profile global list=Default^K5TEST-global^");
+
+            Assert.Equal(GuardedOutcome.Done,
+                fixture.Rig.SelectProfileGuarded(new Profile_t("K5TEST-global", ProfileTypes.global, false)));
+            Assert.Contains("profile global load \"K5TEST-global\"", fixture.Vendor.Transport.Commands);
+        }
+
+        [Fact]
+        public void TheChangeNothingHoldSpeaksBeforeAMissingGlobalNameIsLookedFor()
+        {
+            using var fixture = new RigOnVendorRadio(Serial);
+            fixture.Rig.SetChangeNothingActive(true);
+
+            Assert.Equal(GuardedOutcome.Refused,
+                fixture.Rig.SelectProfileGuarded(new Profile_t("K5TEST-global", ProfileTypes.global, false)));
+            Assert.Empty(fixture.Vendor.Transport.Commands);
+        }
+
+        // ------------------------------------------------------------------
         // Plumbing
         // ------------------------------------------------------------------
 

@@ -4596,8 +4596,12 @@ public partial class NativeMenuBar : IDisposable
     private void ShowManageProfilesDialog()
     {
         if (Rig == null) { SpeakNoRadio(); return; }
+        new Dialogs.ProfileDialog(ProfileCallbacks()).ShowDialog();
+    }
 
-        var callbacks = new Dialogs.ProfileDialogCallbacks
+    /// <summary>What each button of the Profiles window does. Apart from the window, so a test drives it with none.</summary>
+    private Dialogs.ProfileDialogCallbacks ProfileCallbacks() =>
+        new Dialogs.ProfileDialogCallbacks
         {
             GetDisplayItems = () =>
             {
@@ -4724,6 +4728,9 @@ public partial class NativeMenuBar : IDisposable
                         case Radios.GuardedOutcome.Refused:
                             // The guard already spoke; say nothing more.
                             return null;
+                        case Radios.GuardedOutcome.Skipped:
+                            // The radio does not have it (#578); nothing was sent.
+                            return Radios.Lexicon.Get("settings.profile.must_select_global_on_radio");
                         default:
                             return Radios.Lexicon.Get("settings.profile.select_failed",
                                 ("profile", profile.Name));
@@ -4777,10 +4784,6 @@ public partial class NativeMenuBar : IDisposable
                 return ("", 0, false);
             }
         };
-
-        var dialog = new Dialogs.ProfileDialog(callbacks);
-        dialog.ShowDialog();
-    }
 
     /// <summary>
     /// Radio ▸ Save Station Setup to Radio — the one-step answer to "how do I
