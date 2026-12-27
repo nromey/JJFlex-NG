@@ -94,6 +94,7 @@ public partial class NativeMenuBar : IDisposable
     private readonly Dictionary<int, string> _itemNames = new();
     // Items with dynamic checkmarks: menu item ID → (parent HMENU, state getter)
     private readonly List<(IntPtr popup, int id, Func<bool> stateGetter, string baseText, bool enabled)> _checkItems = new();
+    private readonly List<(IntPtr Popup, int Id, string Label, CommandValues Command)> _modeShortcuts = new();
     private readonly Dictionary<int, Func<string>> _recorderMenuLabels = new();
     /// <summary>
     /// Ids of check items that belong to a MUTUALLY EXCLUSIVE group — one of
@@ -221,6 +222,7 @@ public partial class NativeMenuBar : IDisposable
         _itemNames.Clear();
         _checkItems.Clear();
         _recorderMenuLabels.Clear();
+        _modeShortcuts.Clear();
         _radioGroupItems.Clear();
         _noiseToggleItems.Clear();
         _popupNames.Clear();
@@ -445,6 +447,17 @@ public partial class NativeMenuBar : IDisposable
     public void HandleInitMenuPopup(IntPtr wParam)
     {
         IntPtr popup = wParam;
+
+        // The editor can change a binding without rebuilding the menu. Refresh
+        // before checkmarks because ModifyMenuW replaces the item's flags.
+        foreach (var row in _modeShortcuts)
+        {
+            if (row.Popup != popup) continue;
+            string text = row.Label + ModeShortcut(_window.KeyCommandsRef, row.Command);
+            if (_itemNames[row.Id] == text) continue;
+            if (ModifyMenuW(popup, (uint)row.Id, MF_BYCOMMAND | MF_STRING, (UIntPtr)row.Id, text))
+                _itemNames[row.Id] = text;
+        }
 
         // Only update checkmarks that belong to this specific popup —
         // updating ALL checkmarks on every popup caused NVDA to stutter.
@@ -2746,16 +2759,8 @@ public partial class NativeMenuBar : IDisposable
             foreach (string modeName in Radios.ModeCycle.KnownModes(Rig?.RadioModeList))
             {
                 string m = modeName;
-                // Add accelerator hints for modes with hotkeys
-                string accel = m switch
-                {
-                    "USB" => "\tAlt+Shift+U",
-                    "LSB" => "\tAlt+Shift+L",
-                    "CW" => "\tAlt+Shift+C",
-                    "AM" => "\tAlt+Shift+A",
-                    "FM" => "\tAlt+Shift+F",
-                    _ => ""
-                };
+                var command = ModeCommand(m);
+                string accel = command.HasValue ? ModeShortcut(_window.KeyCommandsRef, command.Value) : "";
                 // Marked, so the menu can answer "what mode am I in?" (#311).
                 // It went in through AddWired for eighteen sprints, which takes
                 // no state getter — so no mode row could ever carry MF_CHECKED
@@ -2784,11 +2789,15 @@ public partial class NativeMenuBar : IDisposable
                     SayModeAfterMenuClose(Radios.Lexicon.Get("settings.mode.selected", ("m", Radios.ModeWords.Spoken(m))), rig, slice, choice, noiseAnswer);
                 },
                 () => string.Equals(Rig?.Mode, m, StringComparison.OrdinalIgnoreCase));
+                if (command.HasValue)
+                    _modeShortcuts.Add((modeSub, _checkItems[^1].id, Radios.ModeWords.Spoken(m), command.Value));
             }
             AddSep(modeSub);
             // Asked for at the click; said once the menu has closed (#1117, repair round 1).
-            AddWired(modeSub, "Next Mode\tAlt+M", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));
-            AddWired(modeSub, "Previous Mode\tAlt+Shift+M", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));
+            AddWired(modeSub, "Next Mode", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));
+            _modeShortcuts.Add((modeSub, _nextId - 1, "Next Mode", CommandValues.ModeNext));
+            AddWired(modeSub, "Previous Mode", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));
+            _modeShortcuts.Add((modeSub, _nextId - 1, "Previous Mode", CommandValues.ModePrev));
 
             // Audio
             var audioSub = AddSubmenu(slice, "Audio");
@@ -3624,6 +3633,25 @@ public partial class NativeMenuBar : IDisposable
         AppendMenuW(popup, MF_STRING | (enabled ? 0 : MF_GRAYED), (UIntPtr)id, text);
         _handlers[id] = handler;
         _itemNames[id] = text;
+    }
+
+    internal static CommandValues? ModeCommand(string mode) => mode.ToUpperInvariant() switch
+    {
+        "USB" => CommandValues.ModeUSB,
+        "LSB" => CommandValues.ModeLSB,
+        "CW" => CommandValues.ModeCW,
+        "AM" => CommandValues.ModeAM,
+        "FM" => CommandValues.ModeFM,
+        "DIGU" => CommandValues.ModeDIGU,
+        "DIGL" => CommandValues.ModeDIGL,
+        _ => null,
+    };
+
+    internal static string ModeShortcut(KeyCommands? commands, CommandValues command)
+    {
+        var key = commands?.Lookup(command)?.KeyDef.Key ?? System.Windows.Forms.Keys.None;
+        return key != System.Windows.Forms.Keys.None && commands?.Lookup(key)?.KeyDef.Id == command
+            ? "\t" + KeyManifest.FormatKey(key) : "";
     }
 
     /// <summary>Add a checkable menu item — checkmark updated dynamically via WM_INITMENUPOPUP.</summary>

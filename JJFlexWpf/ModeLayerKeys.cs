@@ -59,6 +59,7 @@ internal sealed class ModeLayerKeys
 
     internal bool Handle(Keys k)
     {
+        if (_window.RegistryKeyIsRepeat && (k is Keys.Oem4 or Keys.Oem6 || Modes.ContainsKey(k))) return true;
         if (Modes.TryGetValue(k, out string? mode))
         {
             Ask(() => { _window.SetMode(mode); return mode; });
@@ -106,9 +107,11 @@ internal sealed class ModeLayerKeys
         if (!ours || Same(_asked, _opened) || _opened.Length == 0
             || !ReferenceEquals(_slice, _rig.RXSliceIdentity) || _rig.Transmit)
             return false;
-        _window.AskRadioForMode(() => _rig.Mode = _opened);
-        return true;
+        RestoreRefusal = _window.AskRadioForMode(_rig, _opened);
+        return RestoreRefusal == null;
     }
+
+    internal string? RestoreRefusal { get; private set; }
 
     /// <summary>True when the layer asked for a mode and the slice is left in another than it opened in.</summary>
     internal bool Changed => _asked != null && !Same(_asked, _opened);

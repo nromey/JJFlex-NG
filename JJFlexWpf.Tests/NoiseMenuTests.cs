@@ -352,6 +352,7 @@ public sealed class NoiseMenuTests
             void Put(string name, object value) => typeof(NativeMenuBar).GetField(name,
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(menu, value);
             Put("_checkItems", new System.Collections.Generic.List<(IntPtr, int, Func<bool>, string, bool)> { (popup, id, () => on, label, true) });
+            Put("_modeShortcuts", new System.Collections.Generic.List<(IntPtr, int, string, CommandValues)>());
             Put("_radioGroupItems", new System.Collections.Generic.HashSet<int>());
             Put("_noiseToggleItems", new System.Collections.Generic.HashSet<int> { id });
             Put("_itemNames", new System.Collections.Generic.Dictionary<int, string>());

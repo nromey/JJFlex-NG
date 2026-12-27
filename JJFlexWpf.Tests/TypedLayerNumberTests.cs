@@ -340,4 +340,17 @@ public sealed class TypedLayerNumberTests : IDisposable
         Assert.False(commands.LiveValueLayer!.IsTypingANumber);
         Assert.Equal(65, commands.LiveValueLayer!.CurrentValue);
     }
+
+    [Fact]
+    public void A_zero_after_a_refused_digit_never_switches_engines()
+    {
+        var commands = Noise(Keys.D2 | Keys.Control, NoiseLayerKeys.AddBandKey);
+        Assert.True(_noise.Noise.IsOn("nr2"));
+        Type(commands, Keys.D7);
+        Assert.StartsWith(NoNumber, Said);
+        Type(commands, Keys.D0, Keys.D0);
+        Assert.True(_noise.Noise.IsOn("nr2"));
+        Type(commands, Keys.Space, Keys.D0);
+        Assert.False(_noise.Noise.IsOn("nr2"));
+    }
 }

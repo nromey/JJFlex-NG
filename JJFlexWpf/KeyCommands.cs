@@ -992,10 +992,15 @@ public class KeyCommands
     /// has no SetFreq of its own, so the main window's table, the operator's
     /// own map, answers for it.
     /// </summary>
-    private bool IsFrequencyBoxChord(Keys k) =>
-        BindsCommand(this, k, CommandValues.SetFreq) ||
-        (_globalRoutingOwner is { } main && !ReferenceEquals(main, this) &&
-         BindsCommand(main, k, CommandValues.SetFreq));
+    private bool IsFrequencyBoxChord(Keys k) => LayerBinding(k, CommandValues.SetFreq);
+
+    private bool LayerBinding(Keys k, CommandValues id) =>
+        BindsCommand(this, k, id) ||
+        (_globalRoutingOwner is { } main && !ReferenceEquals(main, this) && BindsCommand(main, k, id));
+
+    // Never invoke the toggle from a layer. This door can only stop our own Tune.
+    public bool StopLayerTune(Keys k) => _valueLayer != null && LayerBinding(k, CommandValues.TuneToggle)
+        && _context.GetMainWindow()?.TurnTuneCarrierOff() == true;
 
     private static bool BindsCommand(KeyCommands table, Keys k, CommandValues id) =>
         table.KeyDictionary != null &&
@@ -2911,7 +2916,7 @@ public class KeyCommands
             SetValues(kData.Items!, KeyTypes.AllKeys, false);
             if (kData.Version < 6) RecordOldDefaults(kData.Items!);
             SmartMergeDefaults(kData.Items!);
-            MergeNewDefaults();
+            MergeNewDefaults(kData.Items!);
 
             // Persist a CLEAN repair, so the file on disk is healed rather
             // than re-repaired on every launch (#209, Sprint 35 Track E).
@@ -3117,8 +3122,8 @@ public class KeyCommands
                 var effectiveKey = def.Key;
                 var builtIn = GetDefaultKey(def.Id);
 
-                // BUG-014 contamination guard: if the file has Keys.None but the
-                // built-in default has a real binding, preserve the default.
+                // BUG-014: repair an empty row unless a moved default
+                // was explicitly unbound before or after migration.
                 // Not when another row live beside it already holds that key
                 // (#1430, repair round 2): putting the default back there makes
                 // the table advertise and save two commands on one key while
@@ -3126,7 +3131,7 @@ public class KeyCommands
                 // A key the operator gave to another command, a row a settled
                 // old key map left with no key, a key taken in the Keys editor:
                 // the holder keeps it and this command stays unbound.
-                if (effectiveKey == Keys.None && builtIn != null && builtIn.Key != Keys.None)
+                if (effectiveKey == Keys.None && !ExplicitlyUnbound(def) && builtIn != null && builtIn.Key != Keys.None)
                 {
                     var holder = HolderBeside(builtIn.Key, effectiveScope, def.Id, defs);
                     if (holder != null)
@@ -3303,11 +3308,14 @@ public class KeyCommands
         return null;
     }
 
+    private static bool ExplicitlyUnbound(KeyDefType def) =>
+        def.Key == Keys.None && def.SavedDefaultKey != Keys.None && _movedDefaults.ContainsKey(def.Id);
+
     /// <summary>
     /// Merge new defaults: find any command from _keydefDictionary that
     /// isn't yet in KeyDictionary and add it (with its default key).
     /// </summary>
-    private void MergeNewDefaults()
+    private void MergeNewDefaults(KeyDefType[]? saved = null)
     {
         // Build checkDict from KeyDictionary.
         var checkDict = new Dictionary<CommandValues, KeyTableEntry>();
@@ -3332,6 +3340,7 @@ public class KeyCommands
             // free, so the key is never left running nothing.
             if (item.KeyDef.Key == Keys.None)
             {
+                if (saved?.Any(row => row.Id == item.KeyDef.Id && ExplicitlyUnbound(row)) == true) continue;
                 var builtIn = GetDefaultKey(item.KeyDef.Id);
                 if (builtIn != null && builtIn.Key != Keys.None
                     && HolderBeside(builtIn.Key, item.Scope, item.KeyDef.Id, Array.Empty<KeyDefType>()) == null)
@@ -3691,6 +3700,10 @@ public class KeyCommands
     /// <returns>true if we handled the command</returns>
     public bool DoCommand(Keys k) => DoCommand(k, fromDialog: false);
 
+    /// <summary>Carry the event's repeat bit through the chord-only registry, including the log form's table.</summary>
+    public bool WithKeyRepeat(bool isRepeat, Func<bool> dispatch) =>
+        _context.GetMainWindow()?.WithKeyRepeat(isRepeat, dispatch) ?? dispatch();
+
     /// <summary>
     /// The dispatch core. <paramref name="fromDialog"/> is true when the call
     /// arrived through the WPF dialog routing (preview/bubble class handlers)
@@ -3744,6 +3757,7 @@ public class KeyCommands
             switch (DoValueLayerKey(k))
             {
                 case Radios.ValueLayerKeyResult.PassThrough:
+                    if (LayerBinding(k, CommandValues.TuneToggle)) return false;
                     // Alt+F4, and a key that acts in place and that THIS table
                     // can run (InPlaceVerdictFor): the verbosity cycle. They
                     // fall through to the rest of this dispatch with the
@@ -4208,6 +4222,11 @@ public class KeyCommands
         // window that got the keyboard without one. Ahead of everything, so
         // no key below sees a layer that is not this window's.
         kc.LetGoOfLayerOutsideItsWindow(sender, IsHelpSurfaceWindow(sender), "a key in " + sender);
+        if (kc._valueLayer != null && kc.StopLayerTune(WpfKeyConverter.ToWinFormsKeys(e)))
+        {
+            e.Handled = true;
+            return;
+        }
         if (DialogTransmitKeys.OnPreviewKeyDown(sender, e))
         {
             // Escape that unkeyed (repair round one, B1) also drops an armed
@@ -4285,7 +4304,7 @@ public class KeyCommands
         _dispatchOriginalSource = e.OriginalSource as System.Windows.DependencyObject;
         try
         {
-            if (kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true))
+            if (kc.WithKeyRepeat(e.IsRepeat, () => kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true)))
                 e.Handled = true;
         }
         finally
@@ -4309,7 +4328,7 @@ public class KeyCommands
         _dispatchOriginalSource = e.OriginalSource as System.Windows.DependencyObject;
         try
         {
-            if (kc.DispatchFromDialogWindow(k))
+            if (kc.WithKeyRepeat(e.IsRepeat, () => kc.DispatchFromDialogWindow(k)))
                 e.Handled = true;
         }
         finally
@@ -6905,7 +6924,7 @@ public class KeyCommands
             }
             if (BandLayerFunctionKey(k) is HamBands.Bands.BandNames named)
             {
-                tuning.BandJump(named, onSlice);
+                if (!win.RegistryKeyIsRepeat) tuning.BandJump(named, onSlice);
                 return true;
             }
             if (k == Keys.S)
@@ -7032,7 +7051,7 @@ public class KeyCommands
             DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.ModeLayerContext),
             DescribeClosed = () => Radios.Lexicon.Get("settings.mode_layer.closed"),
             Snapshot = () => () => putBack = keys.PutBack(),
-            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
+            DescribeLayerRestored = (layer, restored) => keys.RestoreRefusal ?? Radios.Lexicon.Get(
                 putBack ? "settings.mode_layer.restored"
                 : keys.Changed ? "settings.mode_layer.closed"
                 : "settings.mode_layer.restored_nothing"),
@@ -7283,8 +7302,10 @@ public class KeyCommands
         // An Alt chord is the layer's only where the layer binds it (the noise
         // layer's Shift+Alt keys); the rest are the window's, whose buttons
         // are Alt+C and Alt+X.
-        public bool Press(Keys chord) => IsLive
-            && ((chord & Keys.Alt) != 0
+        public bool StopTune(Keys chord) => IsLive && _owner.StopLayerTune(chord);
+
+        public bool Press(Keys chord, bool isRepeat) => IsLive
+            && _owner.WithKeyRepeat(isRepeat, () => (chord & Keys.Alt) != 0
                 ? _owner.NamingThePress(chord, () =>
                     _owner.DoValueLayerKey(chord, firstRefusalOnly: true) != Radios.ValueLayerKeyResult.PassThrough)
                 : _owner.DoCommand(chord, fromDialog: true));
@@ -7674,6 +7695,7 @@ public class KeyCommands
             return Radios.ValueLayerKeyResult.Handled;
         }
 
+        if (StopLayerTune(k)) return Radios.ValueLayerKeyResult.Handled;
         var result = firstRefusalOnly ? layer.OfferFirst(k) : layer.HandleKey(k);
         switch (result)
         {

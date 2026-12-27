@@ -3595,7 +3595,7 @@ namespace Radios.Tests
             Assert.Equal(3, Regex.Matches(commands, @"fromDialog: true\)").Count);
             Assert.Contains(": _owner.DoCommand(chord, fromDialog: true));", commands);
             Assert.Contains("public bool DoCommand(Keys k) => DoCommand(k, fromDialog: false);", commands);
-            Assert.Contains("if (kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true))", commands);
+            Assert.Contains("if (kc.WithKeyRepeat(e.IsRepeat, () => kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true)))", commands);
             Assert.Contains("return DoCommand(k, fromDialog: true);", commands);
 
             foreach (string file in new[] { "BridgeForm.vb", "ApplicationEvents.vb", "LogEntry.vb", "JJFlexWpf/MainWindow.xaml.cs" })

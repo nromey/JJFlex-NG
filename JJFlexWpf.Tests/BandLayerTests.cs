@@ -142,19 +142,14 @@ public sealed class BandLayerTests : IDisposable
     public void A_held_key_steps_one_band_and_a_second_press_steps_another()
     {
         var commands = Open();
-        var repeat = typeof(MainWindow).GetField("_registryKeyIsRepeat", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        void Held(Keys k)
-        {
-            repeat.SetValue(_station.Main, true);   // as step 4 of the window's key handler sets it for a repeat
-            try { Press(commands, k); } finally { repeat.SetValue(_station.Main, false); }
-        }
+        void Held(Keys k) => Assert.True(commands.WithKeyRepeat(true, () => commands.DispatchFromDialogWindow(k)));
         Press(commands, Keys.Down);
         Assert.Equal(Bands.BandNames.m30, BandNow);
         for (int i = 0; i < 5; i++) Held(Keys.Down);
         Assert.Equal(Bands.BandNames.m30, BandNow);
         Press(commands, Keys.Down);
         Assert.Equal(Bands.BandNames.m40, BandNow);
-        Assert.Null(SpokenAfter(() => { Held(Keys.Home); Held(Keys.End); Held(Keys.Up); }));   // nothing said again either
+        Assert.Null(SpokenAfter(() => { Held(Keys.Home); Held(Keys.End); Held(Keys.Up); Held(Keys.F3); }));   // nothing said again either
         Assert.Equal(Bands.BandNames.m40, BandNow);
     }
 

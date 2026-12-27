@@ -129,4 +129,38 @@ public sealed class ModeKeyMapTests : IDisposable
             Assert.Equal(Keys.L | Keys.Control | Keys.Shift, KeyOf(keys, CommandValues.ToggleLoggingMode));
         }
     }
+
+    [Fact]
+    public void An_explicitly_unbound_mode_stays_unbound_across_the_move_and_reload()
+    {
+        SaveOldFile(true, rows => rows[CommandValues.ModeFM].Key = Keys.None);
+        for (int launch = 0; launch < 2; launch++)
+        {
+            var keys = Load();
+            Assert.Equal(Keys.None, KeyOf(keys, CommandValues.ModeFM));
+            Assert.Null(keys.Lookup(Moved[CommandValues.ModeFM].New));
+            Assert.Equal(Moved[CommandValues.ModeUSB].New, KeyOf(keys, CommandValues.ModeUSB));
+        }
+    }
+
+    [Fact]
+    public void Mode_hints_follow_the_current_map_including_unbound_and_reassigned_keys()
+    {
+        SaveOldFile(true, rows => rows[CommandValues.SpeakRXFilter].Key = Moved[CommandValues.ModeFM].New);
+        var keys = Load();
+        foreach (string mode in new[] { "USB", "LSB", "CW", "AM", "FM", "DIGU", "DIGL" })
+        {
+            var id = Enum.Parse<CommandValues>("Mode" + mode);
+            Assert.Equal(id, NativeMenuBar.ModeCommand(mode));
+            string expected = mode is "FM" or "DIGU" or "DIGL" ? "" : "\tAlt+Shift+" + mode[0];
+            Assert.Equal(expected, NativeMenuBar.ModeShortcut(keys, id));
+        }
+        Assert.Null(NativeMenuBar.ModeCommand("DSB"));
+        Assert.Equal("\tAlt+M", NativeMenuBar.ModeShortcut(keys, CommandValues.ModeNext));
+        Assert.Equal("\tAlt+Shift+M", NativeMenuBar.ModeShortcut(keys, CommandValues.ModePrev));
+        Assert.True(keys.ApplyBinding(CommandValues.ModeFM, Keys.F22 | Keys.Alt, false));
+        Assert.Equal("\tAlt+F22", NativeMenuBar.ModeShortcut(keys, CommandValues.ModeFM));
+        Assert.True(keys.ApplyBinding(CommandValues.ModeNext, Keys.None, false));
+        Assert.Equal("", NativeMenuBar.ModeShortcut(keys, CommandValues.ModeNext));
+    }
 }

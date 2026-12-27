@@ -1239,7 +1239,12 @@ namespace Radios
 
             // A 0 straight after a refused digit is part of the same number, so
             // it is refused like the digit and does not jump to zero (#778).
-            bool afterRefusedDigit = _digitRefused;
+            if (_digitRefused && k == Keys.D0)
+            {
+                // Before HostKeys too: the noise layer's 0 switches engines.
+                RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
+                return ValueLayerKeyResult.Handled;
+            }
             if (!firstRefusalOnly) _digitRefused = false;
 
             // Alt chords and F1: the layer's own, then a command the operator
@@ -1340,12 +1345,6 @@ namespace Radios
                 }
                 if (mods == Keys.None)
                 {
-                    if (code == Keys.D0 && afterRefusedDigit)
-                    {
-                        _digitRefused = true;
-                        RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
-                        return ValueLayerKeyResult.Handled;
-                    }
                     if (_current != null) JumpSlot(_current, where);
                     else Refuse(_def.PickTargetHint?.Invoke());
                     return ValueLayerKeyResult.Handled;

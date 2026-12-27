@@ -107,7 +107,9 @@ namespace Radios.Tests
         // floor is the real count now, so a lost row goes red.
         // 45 since 4.3 (#362): digital USB and digital LSB have no direct key,
         // so their two Mode rows show none. Counted consciously.
-        private const int ShortcutFloor = 45;
+        // The five direct modes and the two cycle hints now follow the live
+        // bindings on popup. ModeKeyMapTests checks them on the actual map.
+        private const int ShortcutFloor = 38;
 
         /// <summary>
         /// Real disagreements whose right meaning is NOT ruled in the register,
@@ -191,12 +193,11 @@ namespace Radios.Tests
             // now (see ShortcutFloor), so they are held there instead.
             Assert.Contains("NoiseChordText(", Source(MenuFile));
             Assert.Contains(menu, m => m.Command != null);
-            Assert.Contains(menu, m => m.Bound.Count > 0);   // the Mode submenu's switch shape
+            Assert.Contains("ModeShortcut(_window.KeyCommandsRef, row.Command)", Source(MenuFile));
 
             var keys = KeyBindings.Load();
             foreach (string id in new[]
                      {
-                         "Next Mode\tAlt+M", "Previous Mode\tAlt+Shift+M", "USB\tAlt+Shift+U",
                          "Antenna\tCtrl+Shift+A", "Speak Status\tCtrl+Shift+S", "Status Dialog\tCtrl+Alt+S",
                          "Log Statistics\tCtrl+J, Alt+L",
                          "Speak Current Step\tShift+S",
@@ -225,7 +226,7 @@ namespace Radios.Tests
                 {
                     string m = modeName;
                     string accel = m switch { ""USB"" => ""\tAlt+Shift+L"", _ => """" };
-                    AddRadioChecked(modeSub, m + accel, () => { Rig.Mode = m; }, () => true);
+                    AddRadioChecked(modeSub, m + accel, () => { _window.SetMode(m); }, () => true);
                 }
             } }");
             // 12 since Sprint 49 Track E (was 13): the Noise Blanker plant
@@ -250,7 +251,7 @@ namespace Radios.Tests
                 {
                     string m = modeName;
                     string accel = m switch { ""LSB"" => ""\tAlt+Shift+L"", _ => """" };
-                    AddRadioChecked(modeSub, m + accel, () => { Rig.Mode = m; }, () => true);
+                    AddRadioChecked(modeSub, m + accel, () => { _window.SetMode(m); }, () => true);
                 }
             } }");
             Assert.Equal(5, right.Count); // 6 until the Noise Blanker plant went (see above)

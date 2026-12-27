@@ -3286,6 +3286,11 @@ public partial class MainWindow : UserControl
         var rawKey = e.Key == Key.System ? e.SystemKey : e.Key;
         // Any key outlives a pending late reply (#1117, repair round 3).
         NoteOperatorKey();
+        if (KeyCommands.AValueLayerIsLive && KeyCommandsRef?.StopLayerTune(WpfKeyConverter.ToWinFormsKeys(e)) == true)
+        {
+            e.Handled = true;
+            return;
+        }
         if (rawKey == Key.Tab && (Keyboard.Modifiers == ModifierKeys.Control ||
             Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin))
@@ -3412,7 +3417,7 @@ public partial class MainWindow : UserControl
                 // to refuse (#778; Noel, 2026-10-21 06:37). With none live
                 // nothing is asked, and the filter keys work as ever.
                 if (KeyCommands.AValueLayerIsLive &&
-                    KeyCommands.LiveLayerTakesKeyFirst(WpfKeyConverter.ToWinFormsKeys(e)))
+                    WithKeyRepeat(e.IsRepeat, () => KeyCommands.LiveLayerTakesKeyFirst(WpfKeyConverter.ToWinFormsKeys(e))))
                 {
                     e.Handled = true;
                     return;
@@ -3490,10 +3495,8 @@ public partial class MainWindow : UserControl
             // The registry takes the chord only, so the key event's repeat flag
             // is held here for the tune key's press gate while the command runs
             // (batch 14 repair 12): a genuine key repeat then does nothing.
-            bool handled;
-            _registryKeyIsRepeat = e.IsRepeat;
-            try { handled = winFormsKey != System.Windows.Forms.Keys.None && DoCommandHandler(winFormsKey); }
-            finally { _registryKeyIsRepeat = false; }
+            bool handled = winFormsKey != System.Windows.Forms.Keys.None
+                && WithKeyRepeat(e.IsRepeat, () => DoCommandHandler(winFormsKey));
             if (handled)
             {
                 e.Handled = true;
@@ -9019,7 +9022,16 @@ public partial class MainWindow : UserControl
     /// refused, so a pair still stops it.
     /// </summary>
     private bool _registryKeyIsRepeat;
-    internal bool RegistryKeyIsRepeat => _registryKeyIsRepeat;   // the band layer asks it too (#1542)
+    internal bool RegistryKeyIsRepeat => _registryKeyIsRepeat;
+
+    /// <summary>A modal command can dispatch another press before returning. Restore the outer event's flag.</summary>
+    public bool WithKeyRepeat(bool isRepeat, Func<bool> dispatch)
+    {
+        bool outer = _registryKeyIsRepeat;
+        _registryKeyIsRepeat = isRepeat;
+        try { return dispatch(); }
+        finally { _registryKeyIsRepeat = outer; }
+    }
 
     /// <summary>The clock the tune key's press gate reads; a test stands in for it.</summary>
     internal static Func<long> TuneKeyClock = () => Environment.TickCount64;
@@ -9623,8 +9635,35 @@ public partial class MainWindow : UserControl
             return null;
         }
 
-        AskRadioForMode(() => RigControl.Mode = newMode);
-        return newMode;
+        return TryChooseMode(newMode) ? newMode : null;
+    }
+
+    private bool TryChooseMode(string mode)
+    {
+        string? refusal = AskRadioForMode(RigControl!, mode);
+        if (refusal == null) return true;
+        Radios.ScreenReaderOutput.Speak(refusal, VerbosityLevel.Terse, true);
+        return false;
+    }
+
+    /// <summary>
+    /// A mode request with an outcome. Count only a queued choice. Return the
+    /// refusal so Escape can include it in the layer's one closing sentence.
+    /// </summary>
+    internal string? AskRadioForMode(FlexBase rig, string mode)
+    {
+        var result = rig.RequestMode(mode);
+        if (result == ModeRequestOutcome.Sent)
+        {
+            NoteModeChoice();
+            return null;
+        }
+        return Radios.Lexicon.Get(result switch
+        {
+            ModeRequestOutcome.RefusedTransmitting => "settings.mode_layer.transmitting",
+            ModeRequestOutcome.RefusedNoSlice => "settings.mode_layer.no_slice",
+            _ => "settings.mode_layer.stopped",
+        });
     }
 
     // Created on first use, so a window built without its constructor (the
@@ -9660,8 +9699,8 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// THE road every mode request takes (#1117, repair round 3): count the
-    /// choice, then ask. Counting at each road separately let one road forget
+    /// For actions without a queue outcome, count the choice before asking.
+    /// The overload for direct mode requests counts only accepted requests. Counting at each road separately let one road forget
     /// (Codex, round 2: the band jump's 60 m correction), and a text search for
     /// roads could be evaded. A structural test (Radios.Tests'
     /// ModeRequestFunnelTests) finds every mode write, 60 m correction and
@@ -9710,15 +9749,16 @@ public partial class MainWindow : UserControl
         }
 
         string currentMode = RigControl.Mode ?? "";
-        if (string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
+        if (!RigControl.Transmit && RigControl.RXSliceIdentity != null
+            && string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
         {
             Radios.ScreenReaderOutput.Speak(
                 Radios.Lexicon.Get("connect.home.already_in_mode", ("mode", Radios.ModeWords.Spoken(mode))),
                 VerbosityLevel.Terse, true);
             return;
         }
-        AskRadioForMode(() => RigControl.Mode = mode);
-        Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(mode), VerbosityLevel.Terse, true);
+        if (TryChooseMode(mode))
+            Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(mode), VerbosityLevel.Terse, true);
     }
 
     #endregion

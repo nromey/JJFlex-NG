@@ -53,11 +53,13 @@ public sealed class ModeLayerTests : IDisposable
         try { _station.Dispose(); } catch { }
     }
 
+    private bool _presenting;
+
     private KeyCommands Commands() => new(new KeyCommandContext
     {
         GetRigControl = () => _station.Rig,
         GetPower = () => true,
-        GetMainWindow = () => _station.Main,
+        GetMainWindow = () => _presenting ? null : _station.Main,
     }, setDefault: true) { LayerWindowProbe = () => null };
 
     private KeyCommands Open()
@@ -242,5 +244,76 @@ public sealed class ModeLayerTests : IDisposable
         // explanation is left out rather than read as a key.
         Assert.Contains(Lexicon.Get("settings.mode_help.dsb"), ModeHelp.ForField("Mode", null));
         Assert.Null(ModeHelp.For("NEWMODE"));
+    }
+
+    [Theory]
+    [InlineData(Keys.Oem4)]
+    [InlineData(Keys.Oem6)]
+    public void Held_brackets_step_once_until_a_fresh_press(Keys chord)
+    {
+        var commands = Open();
+        Assert.True(commands.OfferKeyToLiveLayerFirst(chord));
+        Assert.Single(Asked());
+        typeof(MainWindow).GetField("_registryKeyIsRepeat", Any)!.SetValue(_station.Main, true);
+        Assert.True(commands.OfferKeyToLiveLayerFirst(chord));
+        Assert.Single(Asked());
+        typeof(MainWindow).GetField("_registryKeyIsRepeat", Any)!.SetValue(_station.Main, false);
+        Assert.True(commands.OfferKeyToLiveLayerFirst(chord));
+        Assert.Equal(2, Asked().Count);
+    }
+
+    [Theory]
+    [InlineData(Keys.L, "transmitting")]
+    [InlineData(Keys.Oem6, "transmitting")]
+    [InlineData(Keys.C, "no_slice")]
+    [InlineData(Keys.Oem4, "no_slice")]
+    [InlineData(Keys.L, "stopped")]
+    [InlineData(Keys.Oem6, "stopped")]
+    public void A_refused_layer_mode_is_explained_and_never_counted(Keys chord, string reason)
+    {
+        var commands = Open();
+        var rig = _station.Rig;
+        if (reason == "transmitting")
+            typeof(FlexBase).GetField("_Transmit", Any)!.SetValue(rig, true);
+        else if (reason == "no_slice")
+            ((System.Collections.IList)typeof(FlexBase).GetField("mySlices", Any)!.GetValue(rig)!).Clear();
+        else
+        {
+            object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(rig)!;
+            queue.GetType().GetProperty("MainLoop")!.SetValue(queue, false);
+        }
+        int before = _station.Main.ModeChoices;
+        string? said = SpokenAfter(() => Press(commands, chord));
+        Assert.Equal(before, _station.Main.ModeChoices);
+        string expected = reason switch
+        {
+            "transmitting" => Lexicon.Get("settings.mode_layer.transmitting"),
+            "no_slice" => Lexicon.Get("settings.mode_layer.no_slice"),
+            _ => Lexicon.Get("settings.mode_layer.stopped"),
+        };
+        Assert.Equal(expected, said);
+        Assert.Empty(Asked());
+        Assert.True(commands.LiveValueLayer!.IsLive);
+    }
+
+    [Fact]
+    public void The_list_forwards_the_repeat_of_Enter_and_of_the_key_itself()
+    {
+        var commands = Open();
+        LayerKeyList? list = null;
+        KeyLayerHelp.PresentationSink = model => list = model.List;
+        _presenting = true;
+        try { Press(commands, Keys.H); }
+        finally { _presenting = false; KeyLayerHelp.PresentationSink = null; }
+        Assert.NotNull(list);
+        list.Index = list.Rows.Select((row, index) => (row, index)).Single(x => x.row.Chord == Keys.L).index;
+        list.Press(Keys.Return, isRepeat: true);
+        Assert.Empty(Asked());
+        list.Press(Keys.Return);
+        Assert.Equal("LSB", Assert.Single(Asked()));
+        list.Press(Keys.Oem6, isRepeat: true);
+        Assert.Single(Asked());
+        list.Press(Keys.Oem6);
+        Assert.Equal(2, Asked().Count);
     }
 }

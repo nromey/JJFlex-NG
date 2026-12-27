@@ -1408,8 +1408,10 @@ public sealed class NoiseControllerTests
 
         // Next and Previous Mode: the same, through CycleModeQuietly.
         // The write at the click, in the row itself; the word and the hold after it.
-        Assert.Contains("AddWired(modeSub, \"Next Mode\\tAlt+M\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));", menu);
-        Assert.Contains("AddWired(modeSub, \"Previous Mode\\tAlt+Shift+M\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));", menu);
+        Assert.Contains("AddWired(modeSub, \"Next Mode\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));", menu);
+        Assert.Contains("AddWired(modeSub, \"Previous Mode\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));", menu);
+        Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Next Mode\", CommandValues.ModeNext));", menu);
+        Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Previous Mode\", CommandValues.ModePrev));", menu);
         string cycle = Body("private void SayCycledModeAfterMenuClose(string? mode)", "\n    }\n");
         Assert.Contains("SayModeAfterMenuClose(Radios.ModeWords.Spoken(mode), rig, rig.RXVFO, _window.ModeChoices, _window.Noise.HoldModeAnswer());", cycle);   // main's mode words   // since the trial merge of Sprint 49 into main (2026-12-12)
         Assert.DoesNotContain("Mode =", cycle);

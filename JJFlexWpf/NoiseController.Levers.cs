@@ -236,6 +236,7 @@ namespace JJFlexWpf
             }
             double? n = NumberOf(lever);
             if (n == null) return "";
+            if (lever.Kind == NoiseLeverKind.RadioLevel) return RadioLevelText(lever.EngineId, (int)n.Value);
             if (lever.EngineId == "deepfilternet3" && lever.Key == "attenuation_limit_db" && n.Value >= 100)
                 return Lexicon.Get("audio.noise_surface.unlimited");
             string number = n.Value.ToString(lever.Descriptor is { Step: < 0.1 } x && !IsPercent(x) ? "0.###" : "0.#", CultureInfo.InvariantCulture);
@@ -687,57 +688,76 @@ namespace JJFlexWpf
             else SpeakLever(lever, e, before.Choice);
         }
 
-        /// <summary>The pending look at a radio level just asked for; a newer level replaces it.</summary>
-        private IDisposable? _levelAnswer;
+        // Only another write of this same engine can supersede its answer.
+        private readonly Dictionary<string, IDisposable> _levelAnswers = new();
 
-        /// <summary>The second look, for a link slower than the first allows.</summary>
-        private const int LateLevelAnswerMs = 1000;
+        private void ClearLevelAnswers()
+        {
+            foreach (var timer in _levelAnswers.Values) timer.Dispose();
+            _levelAnswers.Clear();
+            _levelShadow.Clear();
+        }
 
-        /// <summary>
-        /// Say a radio level once the radio has had time to refuse it (#1553): a
-        /// refused level comes back as the old one, an accepted one brings no
-        /// answer. The wait is <see cref="INoiseRadio.LevelAnswerMs"/>; a write
-        /// still in the rig's queue then is given that long again, a few times
-        /// at most. A key pressed meanwhile has its own answer, so this one is
-        /// not said over it.
-        /// </summary>
         private void SayLevelOnceAnswered(NoiseLever lever, DenoiseEngineEntry e, INoiseRadio r)
         {
-            _levelAnswer?.Dispose();
             if (r.LevelAnswerMs <= 0) { SpeakLever(lever, e, null); return; }
-            if (!_levelShadow.TryGetValue(e.Id, out var asked)) { SpeakLever(lever, e, null); return; }
+            if (!_levelShadow.TryGetValue(e.Id, out var asked)) return;
+            var drain = r.LevelWriteDrain;
             long actions = _operatorActions;
-            Look(tries: 4);
+            Look(4);
 
-            void Look(int tries) => _levelAnswer = _scheduler.After(TimeSpan.FromMilliseconds(r.LevelAnswerMs), () =>
+            void Look(int tries)
             {
-                if (!StillThere()) return;
-                if (tries > 0 && !r.LevelWriteSent) { Look(tries - 1); return; }
-                bool taken = r.ReadLevel(e) == asked.Level || !r.LevelWriteSent;
-                if (!taken) { SentBack(); return; }
-                if (_operatorActions == actions) SpeakLever(lever, e, null);
-                long after = _operatorActions;
-                _levelAnswer = _scheduler.After(TimeSpan.FromMilliseconds(LateLevelAnswerMs), () =>
+                int delay = tries < 0 ? 1000 : r.LevelAnswerMs;
+                _levelAnswers[e.Id] = _scheduler.After(TimeSpan.FromMilliseconds(delay), () =>
                 {
-                    if (!StillThere() || r.ReadLevel(e) == asked.Level) return;
-                    actions = after;
-                    SentBack();
+                    _levelAnswers.Remove(e.Id);
+                    if (_radio() != r || !ReferenceEquals(asked.Slice, r.SliceIdentity)) return;
+                    // A drained queue only permits a comparison. It cannot
+                    // tell us whether the radio received or accepted anything.
+                    if (!drain.IsCompletedSuccessfully || !drain.Result)
+                    {
+                        if (tries > 0) { Look(tries - 1); return; }
+                        // Stop stepping from the request, but keep its identity
+                        // in case the local copy catches up after this timeout.
+                        _levelShadow[e.Id] = (asked.Level, long.MinValue, asked.Slice);
+                        if (_operatorActions == actions)
+                            Say(L("audio.noise_surface.level_unknown", ("engine", NameOf(e.Id))), SpeechSubject.NoiseLevel);
+                        return;
+                    }
+
+                    if (e.Level!.ReportedBack && r.ReadLevel(e) != asked.Level)
+                    {
+                        _levelShadow.Remove(e.Id);
+                        // A correction still matters after a different action.
+                        // Queue it behind that action rather than interrupting.
+                        string correction = L("audio.noise_surface.lever_refused", ("lever", LeverName(lever)))
+                            + " " + L(IsOn(e.Id) ? "audio.noise_surface.level" : "audio.noise_surface.level_off",
+                                ("engine", NameOf(e.Id)), ("value", ValueText(lever)));
+                        if (_operatorActions == actions) Say(correction, SpeechSubject.NoiseLevel);
+                        else SayAfter(correction, SpeechSubject.NoiseLevel);
+                        return;
+                    }
+
+                    if (tries < 0) return;
+                    if (_operatorActions == actions)
+                    {
+                        if (r.LevelReadConfirmsWrite) SpeakLever(lever, e, null);
+                        else Say(L("audio.noise_surface.level_requested", ("engine", NameOf(e.Id)),
+                            ("value", asked.Level)), SpeechSubject.NoiseLevel);
+                    }
+                    if (e.Level.ReportedBack) Look(-1);
                 });
-            });
-
-            bool StillThere() => _radio() == r && ReferenceEquals(asked.Slice, r.SliceIdentity);
-
-            // The level the radio holds is the one to read, and to say.
-            void SentBack()
-            {
-                _levelShadow.Remove(e.Id);
-                System.Diagnostics.Trace.WriteLine($"NoiseController: {e.Id} level {asked.Level} was not kept; the radio holds {r.ReadLevel(e)}");
-                if (_operatorActions != actions) return;
-                using var oneUtterance = OneUtterance();
-                Say(L("audio.noise_surface.lever_refused", ("lever", LeverName(lever))), SpeechSubject.NoiseLevel);
-                SpeakLever(lever, e, null);
             }
         }
+
+        // Even after the step shadow expires the library can still be
+        // returning our own write. Qualify it in readouts as well as replies.
+        private string RadioLevelText(string id, int level) =>
+            _radio() is { LevelReadConfirmsWrite: false } r && _levelShadow.TryGetValue(id, out var asked)
+                && ReferenceEquals(asked.Slice, r.SliceIdentity) && asked.Level == level
+                ? L("audio.noise_surface.level_unconfirmed", ("value", level))
+                : level.ToString(CultureInfo.InvariantCulture);
 
         private bool Write(NoiseLever lever, DenoiseEngineEntry e, EngineSettingValue value, string source)
         {
@@ -749,6 +769,7 @@ namespace JJFlexWpf
                     FollowActiveSlice();
                     int v = Math.Clamp((int)Math.Round(value.Number), e.Level!.Min, e.Level.Max);
                     int? was = ReadRadioLevel(e);
+                    if (_levelAnswers.Remove(e.Id, out var previous)) previous.Dispose();
                     r.WriteLevel(e, v);
                     _levelShadow[e.Id] = (v, _clock() + ShadowMs, r.SliceIdentity);
                     NoteRadioTouched(e.Id, level: true);
@@ -1028,7 +1049,7 @@ namespace JJFlexWpf
                 {
                     string name = Lexicon.Get(e.LabelKey);
                     radioItems.Add(e.Level != null && ReadRadioLevel(e) is int level
-                        ? L("audio.noise_surface.active.radio_item", ("engine", name), ("level", level)) : name);
+                        ? L("audio.noise_surface.active.radio_item", ("engine", name), ("level", RadioLevelText(e.Id, level))) : name);
                 }
             var pcItems = new List<string>();
             foreach (var family in new[] { DenoiseFamily.Spectral, DenoiseFamily.Neural })

@@ -216,7 +216,9 @@ Public Class ShellForm
 
         ' Let DoCommandHandler try first (scope-aware key routing)
         If WpfContent?.DoCommandHandler IsNot Nothing Then
-            If WpfContent.DoCommandHandler(keyData) Then
+            ' Bit 30 is the previous key state in WM_KEYDOWN and WM_SYSKEYDOWN.
+            Dim repeated = (msg.LParam.ToInt64() And &H40000000L) <> 0
+            If WpfContent.WithKeyRepeat(repeated, Function() WpfContent.DoCommandHandler(keyData)) Then
                 JJTrace.Tracing.TraceLine("KEYROUTE shell.ProcessCmdKey key=" & keyData.ToString() & " CLAIMED by DoCommandHandler")
                 Return True
             End If

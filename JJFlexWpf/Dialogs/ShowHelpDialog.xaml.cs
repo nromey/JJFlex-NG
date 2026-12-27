@@ -67,6 +67,14 @@ namespace JJFlexWpf.Dialogs
             InitializeComponent();
             ResizeMode = ResizeMode.CanResizeWithGrip;
             KeyHelpSurfaces.Attach(this);
+            // Tab can leave the list on one of its buttons. Ctrl+J still
+            // hands off there, and the window class handles Tune first.
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Handled || KeyList is not { RunsKeys: true } list || HelpListBox.IsKeyboardFocusWithin) return;
+                var chord = WpfKeyConverter.ToWinFormsKeys(e);
+                if (chord == (System.Windows.Forms.Keys.J | System.Windows.Forms.Keys.Control)) KeyListKey(list, e);
+            };
             Loaded += OnLoaded;
         }
 
@@ -160,7 +168,7 @@ namespace JJFlexWpf.Dialogs
 
         private void KeyListKey(LayerKeyList list, KeyEventArgs e)
         {
-            switch (list.Press(WpfKeyConverter.ToWinFormsKeys(e)))
+            switch (list.Press(WpfKeyConverter.ToWinFormsKeys(e), e.IsRepeat))
             {
                 case LayerKeyList.Answer.LeaveAlone:
                     return;

@@ -307,7 +307,7 @@ namespace Radios.Tests
             Assert.Contains("ModeCycle.Next(cycle, allModes, currentMode, direction)", body);
             // The mode written and the mode spoken are the one Next returned
             // from the radio's own list, and nothing else.
-            Assert.Contains("AskRadioForMode(() => RigControl.Mode = newMode);", body);   // through Sprint 49's one mode funnel (#1117), since the trial merge
+            Assert.Contains("return TryChooseMode(newMode) ? newMode : null;", body);   // through Sprint 49's one mode funnel (#1117), since the trial merge
             // Spoken through the one source of mode words (#942).
             Assert.Contains("Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(newMode), VerbosityLevel.Terse, true);", body);
             Assert.Contains("Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle)", body);

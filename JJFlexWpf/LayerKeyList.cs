@@ -18,7 +18,10 @@ internal interface ILayerListHost
     bool IsLive { get; }
 
     /// <summary>Send one key to the layer. False when the layer let it go.</summary>
-    bool Press(Keys chord);
+    bool Press(Keys chord, bool isRepeat);
+
+    /// <summary>Even a navigation key can be the operator's Tune stop.</summary>
+    bool StopTune(Keys chord) => false;
 
     /// <summary>The row's name with its switch's state after it ("NR2, selected"), or null when the key is not a switch.</summary>
     string? StatedName(Keys chord, string name);
@@ -221,18 +224,19 @@ public sealed class LayerKeyList
     };
 
     /// <summary>One key, while the operator is on the list.</summary>
-    public Answer Press(Keys k)
+    public Answer Press(Keys k, bool isRepeat = false)
     {
         // A modifier on its own is not a key here, nor to the layer.
         if (Rows.Count == 0 || (k & Keys.KeyCode) is Keys.None or Keys.Menu or Keys.ControlKey or Keys.ShiftKey)
             return Answer.LeaveAlone;
+        if (_host?.StopTune(k) == true) return Answer.Handled;
         // Ctrl+F1 explains the row; pressed again there, the row's group.
         if (k != (Keys.F1 | Keys.Control)) _explainedRow = false;
         // A number being typed in the layer: Enter, Escape and Backspace are
         // about it, and the list's own keys drop it, as an arrow does there.
         if (_host?.IsTypingANumber == true)
         {
-            if (k is Keys.Return or Keys.Escape or Keys.Back) return ToTheLayer(k);
+            if (k is Keys.Return or Keys.Escape or Keys.Back) return ToTheLayer(k, isRepeat);
             if (KeptByList(k)) _host.DropTypedNumber();
         }
         switch (k)
@@ -250,9 +254,9 @@ public sealed class LayerKeyList
                 Say(group ?? Rows[_index].Explanation);
                 _explainedRow = group == null;
                 return Answer.Handled;
-            case Keys.Return: return RunRow(Rows[_index]);
+            case Keys.Return: return RunRow(Rows[_index], isRepeat);
         }
-        return KeptByList(k) ? Answer.LeaveAlone : ToTheLayer(k);
+        return KeptByList(k) ? Answer.LeaveAlone : ToTheLayer(k, isRepeat);
     }
 
     private Answer MoveTo(int index)
@@ -275,7 +279,7 @@ public sealed class LayerKeyList
         return MoveTo(i);
     }
 
-    private Answer RunRow(LayerKeyRow row)
+    private Answer RunRow(LayerKeyRow row, bool isRepeat)
     {
         if (row.KeyText.Length == 0) { Say(row.Text); return Answer.Handled; }
         if (!RunsKeys)
@@ -289,19 +293,20 @@ public sealed class LayerKeyList
             Say(Radios.Lexicon.Get("leader.help.list.use_in_layer", ("key", row.KeyText), ("layer", LayerName)));
             return Answer.Handled;
         }
-        return ToTheLayer(row.Chord);
+        return ToTheLayer(row.Chord, isRepeat);
     }
 
-    private Answer ToTheLayer(Keys k)
+    private Answer ToTheLayer(Keys k, bool isRepeat)
     {
-        // Ctrl+J arms the JJ key from any window; the window routing owns it.
-        if (_host == null || k == (Keys.J | Keys.Control)) return Answer.LeaveAlone;
+        // Ctrl+J goes through the same handoff as in the layer. The old host
+        // then ceases to be live, so the list closes before the next key.
+        if (_host == null) return Answer.LeaveAlone;
         // The two help keys never open a second list over this one: H says how
         // the list works, and ? goes to the explorer as the button does.
         if (k == Keys.H) { Say(HowItWorks); return Answer.Handled; }
         if ((k & Keys.KeyCode) == Keys.Oem2 && (k & (Keys.Control | Keys.Alt)) == 0) return Answer.CloseToExplorer;
 
-        bool took = _host.Press(k);
+        bool took = _host.Press(k, isRepeat);
         if (!_host.IsLive) return Answer.Close;
         RefreshStates(focused: _index);
         return took ? Answer.Handled : Answer.LeaveAlone;

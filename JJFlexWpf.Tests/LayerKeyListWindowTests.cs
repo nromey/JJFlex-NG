@@ -33,7 +33,7 @@ public sealed class LayerKeyListWindowTests
         public List<Keys> Pressed { get; } = new();
         public bool On { get; private set; }
         public bool IsLive { get; set; } = true;
-        public bool Press(Keys chord) { Pressed.Add(chord); if (chord == Keys.N) On = !On; return true; }
+        public bool Press(Keys chord, bool isRepeat) { Pressed.Add(chord); if (chord == Keys.N) On = !On; return true; }
         public string? StatedName(Keys chord, string name) => chord == Keys.N ? ValueSubLayer.OnOffName(name, On) : null;
         public void OpenExplorer() { }
     }

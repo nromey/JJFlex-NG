@@ -144,7 +144,7 @@ public sealed class LayerKeyListTests : IDisposable
         Assert.True(_noise.Noise.IsOn("radio_anfl"));
         Assert.Equal(Answer.LeaveAlone, list.Press(Keys.C | Keys.Alt));   // Close
         Assert.Equal(Answer.LeaveAlone, list.Press(Keys.X | Keys.Alt));   // Explore
-        Assert.Equal(Answer.LeaveAlone, list.Press(Keys.J | Keys.Control));
+        Assert.Equal(Answer.Close, list.Press(Keys.J | Keys.Control));
     }
 
     [Fact]
@@ -401,5 +401,15 @@ public sealed class LayerKeyListTests : IDisposable
         commands.LiveValueLayer!.Drop();
         Assert.Equal(Answer.Close, list.Press(Keys.L));
         Assert.False(_noise.Noise.IsOn("radio_nrl"));
+    }
+
+    [Fact]
+    public void The_JJ_key_closes_the_list_and_arms_the_next_layer()
+    {
+        var (commands, list) = NoiseList();
+        Assert.Equal(Answer.Close, list.Press(Keys.J | Keys.Control));
+        Assert.Null(commands.LiveValueLayer);
+        Assert.True(commands.DoCommand(Keys.A));
+        Assert.Contains(commands.LiveValueLayer!.Targets, t => t.Id == "mic");
     }
 }

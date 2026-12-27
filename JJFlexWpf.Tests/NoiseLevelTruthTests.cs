@@ -232,4 +232,56 @@ public sealed class NoiseLevelTruthTests
         Assert.Equal(before, f.Spoken.Last);
         Assert.Equal(level, f.Noise.NumberOf(lever));
     }
+
+    [Fact]
+    public void An_unsent_level_is_not_said_as_set()
+    {
+        var (f, keys) = On(StandardNr, 50);
+        using (f)
+        {
+            f.Radio.LevelWriteSent = false;
+            f.Radio.RefusesLevel = _ => true;
+            keys.Handle(Keys.Up);
+            for (int i = 0; i < 5; i++) f.Clock.RunAll();
+            Assert.DoesNotContain("55", Assert.Single(f.Spoken.Said).Text);
+            Assert.Equal(50, f.Noise.NumberOf(f.Noise.CurrentLever!));
+        }
+    }
+
+    [Fact]
+    public void A_second_engine_cannot_cancel_the_first_engines_correction()
+    {
+        var (f, keys) = On(StandardNr, 50);
+        using (f)
+        {
+            var first = f.Noise.CurrentLever!;
+            keys.Handle(Keys.Up);
+            f.Clock.RunAll();
+            f.Radio.Levels[StandardNr] = 50;
+            keys.Handle(NoiseLayerKeys.EngineKeys.Single(k => k.Value == "radio_nb").Key);
+            keys.Handle(Keys.Up);
+            f.Clock.RunAll();
+            Assert.Equal(50, f.Noise.NumberOf(first));
+            Assert.Contains(f.Spoken.Said, s => s.Text.Contains(Level(StandardNr, 50)));
+        }
+    }
+
+    [Fact]
+    public void An_optimistic_copy_only_allows_an_unconfirmed_answer()
+    {
+        var (f, keys) = On(StandardNr, 50);
+        using (f)
+        {
+            f.Radio.LevelReadConfirmsWrite = false;
+            keys.Handle(Keys.Up);
+            f.Clock.RunAll();
+            Assert.Equal(55, f.Radio.Levels[StandardNr]);
+            Assert.Contains("unconfirmed", Assert.Single(f.Spoken.Said).Text);
+            Assert.Contains("55", f.Spoken.Last);
+            Assert.Contains("unconfirmed", f.Noise.ValueText(f.Noise.CurrentLever!));
+            f.Radio.Levels[StandardNr] = 50;
+            f.Clock.RunAll();
+            Assert.Contains(Level(StandardNr, 50), f.Spoken.Last);
+        }
+    }
 }
