@@ -5,6 +5,29 @@
         Title="Keys Listing"
         Width="400" Height="400"
         ResizeMode="CanResizeWithGrip">
+    <Window.Resources>
+        <!-- A layer's key list (LayerKeyList): the row is read by SpokenText,
+             drawn from Text, and sits in a UI Automation group that carries
+             the group's name, so the reader says it on entering the group. -->
+        <DataTemplate x:Key="KeyRowTemplate">
+            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+        </DataTemplate>
+        <Style x:Key="KeyRowContainer" TargetType="ListBoxItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding SpokenText}" />
+        </Style>
+        <GroupStyle x:Key="KeyGroupStyle">
+            <GroupStyle.HeaderTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding Name}" FontWeight="Bold" Margin="0,6,0,2" />
+                </DataTemplate>
+            </GroupStyle.HeaderTemplate>
+            <GroupStyle.ContainerStyle>
+                <Style TargetType="GroupItem">
+                    <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+                </Style>
+            </GroupStyle.ContainerStyle>
+        </GroupStyle>
+    </Window.Resources>
     <DockPanel Margin="12">
         <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal"
                     HorizontalAlignment="Right" Margin="0,8,0,0">

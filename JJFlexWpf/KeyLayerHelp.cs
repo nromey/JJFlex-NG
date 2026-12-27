@@ -71,7 +71,15 @@ public static class KeyLayerHelp
         string Spoken,
         string Title,
         IReadOnlyList<(string key, string description)> Rows,
-        string? ClosingLine);
+        string? ClosingLine)
+    {
+        /// <summary>
+        /// The list the window draws and every key of it works through: the
+        /// same keys as <see cref="Rows"/>, by name and in groups. Null when
+        /// the surface is not the list.
+        /// </summary>
+        public LayerKeyList? List { get; init; }
+    }
 
     /// <summary>
     /// The seam where <see cref="Present(string, LayerGating?)"/> hands its
@@ -95,9 +103,16 @@ public static class KeyLayerHelp
     /// "Noise layer, 15 keys" with every refused switch listed as ordinary
     /// and no sentence, on a radio where three were shut.
     /// </summary>
-    public static void Present(string layerContext, LayerGating? gating)
+    public static void Present(string layerContext, LayerGating? gating) => Present(layerContext, gating, host: null);
+
+    /// <summary>
+    /// The same, with the live layer the list was opened from: its keys then
+    /// work from the list (#158, ruled by Noel 2026-12-27). Null for the JJ
+    /// key's own list, which has no layer behind it.
+    /// </summary>
+    internal static void Present(string layerContext, LayerGating? gating, ILayerListHost? host)
     {
-        var model = Prepare(layerContext, gating);
+        var model = Prepare(layerContext, gating, host);
         var sink = PresentationSink;
         if (sink != null)
         {
@@ -118,10 +133,9 @@ public static class KeyLayerHelp
             // The count rides in the title, which is the first thing a screen
             // reader says about a new window — count first, by construction.
             Title = model.Title,
-            HelpItems = model.Rows.ToList(),
-            ClosingLine = model.ClosingLine,
+            KeyList = model.List,
             SecondaryActionLabel = Radios.Lexicon.Get("leader.help.explore_button"),
-            SecondaryAction = () => Dialogs.KeyExplorerDialog.Open(layerContext),
+            SecondaryAction = host != null ? host.OpenExplorer : () => Dialogs.KeyExplorerDialog.Open(layerContext),
         };
         dialog.ShowModalDialog();
     }
@@ -140,6 +154,9 @@ public static class KeyLayerHelp
     /// form says it too.</para>
     /// </remarks>
     public static HelpPresentation Prepare(string layerContext, LayerGating? gating = null)
+        => Prepare(layerContext, gating, host: null);
+
+    internal static HelpPresentation Prepare(string layerContext, LayerGating? gating, ILayerListHost? host)
     {
         var all = Rows(layerContext);
         if (all.Count == 0)
@@ -164,8 +181,151 @@ public static class KeyLayerHelp
         }
 
         return new HelpPresentation(HelpSurface.List, "",
-            ListTitle(layerContext, shown.Count), shown, closing);
+            ListTitle(layerContext, shown.Count), shown, closing)
+        {
+            List = new LayerKeyList(LayerName(layerContext), ListRows(layerContext, unavailable, closing), host),
+        };
     }
+
+    // ────────────────────────────────────────────────────────────────
+    //  The list's rows: named, grouped, alphabetical inside each group
+    //  (#158, ruled by Noel 2026-12-27 10:53 to 10:55 and 13:04)
+    // ────────────────────────────────────────────────────────────────
+
+    private const string HelpGroup = "help";
+
+    /// <summary>The groups in the order a list shows them. The help rows and the way out come last.</summary>
+    private static readonly string[] GroupOrder =
+    {
+        "radio", "spectral", "neural", "mode", "adjust", "switch", "move", "action",
+    };
+
+    private static readonly Lazy<DenoiseEngineCatalog> Engines = new(() => new DenoiseEngineCatalog());
+
+    private static IReadOnlyList<LayerKeyRow> ListRows(
+        string layerContext, IReadOnlyCollection<string>? unavailable, string? closing)
+    {
+        var opener = KeyTree.OpenerOf(layerContext);
+        var rows = new List<(int Order, LayerKeyRow Row)>();
+        foreach (var entry in KeyTree.LayerRows(layerContext))
+        {
+            string key = KeyTree.KeyWithin(entry, opener);
+            if (unavailable != null && unavailable.Contains(key)) continue;
+            string group = GroupOf(entry);
+            rows.Add((OrderOf(group), new LayerKeyRow(group, GroupName(group), NameOf(entry), key,
+                ChordOf(entry), IsKeptByTheList(entry), () => Explain(entry), NoiseEngineHelp.ForGroup(group))));
+        }
+        var sorted = rows.OrderBy(r => r.Order)
+            .ThenBy(r => r.Row.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(r => r.Row).ToList();
+        if (closing != null)
+        {
+            // The keys this radio cannot use, named once, last of all (#741).
+            // A row, and not a key, so it is in no count.
+            sorted.Add(new LayerKeyRow(HelpGroup, GroupName(HelpGroup), closing, "",
+                System.Windows.Forms.Keys.None, useInLayer: false, () => closing));
+        }
+        return sorted;
+    }
+
+    /// <summary>
+    /// A row's name: its own (<see cref="KeyInventory.FixedKeyEntry.ListName"/>),
+    /// the layer a door opens, or the head of its description, less the "on or
+    /// off" a switch's state now answers.
+    /// </summary>
+    internal static string NameOf(KeyInventory.FixedKeyEntry entry)
+    {
+        if (entry.ListName.Length > 0) return entry.ListName;
+        if (EngineOf(entry) is string id) return Radios.Lexicon.Get(Engines.Value.Find(id)!.LabelKey);
+        if (entry.OpensLayer.Length > 0) return LayerTitle(entry.OpensLayer);
+        string name = entry.Description;
+        foreach (string mark in new[] { " — ", ": ", "; ", " (" })
+        {
+            int i = name.IndexOf(mark, StringComparison.Ordinal);
+            if (i > 0) name = name.Substring(0, i);
+        }
+        name = name.TrimEnd('.', ' ');
+        foreach (string tail in new[] { ", on or off", " on or off" })
+        {
+            if (name.EndsWith(tail, StringComparison.Ordinal)) name = name.Substring(0, name.Length - tail.Length);
+        }
+        return name;
+    }
+
+    /// <summary>What Ctrl+F1 says on a row: the noise engine's own explanation, otherwise the row's description.</summary>
+    internal static string Explain(KeyInventory.FixedKeyEntry entry)
+        => EngineOf(entry) is string id ? NoiseEngineHelp.For(id) : entry.Description;
+
+    private static string? EngineOf(KeyInventory.FixedKeyEntry entry)
+        => entry.Context == KeyInventory.NoiseLayerContext
+           && NoiseLayerKeys.EngineKeys.TryGetValue(ChordOf(entry), out string? id) ? id : null;
+
+    /// <summary>The one key a row stands for, or None for a range or a pair.</summary>
+    private static System.Windows.Forms.Keys ChordOf(KeyInventory.FixedKeyEntry entry)
+    {
+        var chords = Radios.LeaderChordParser.ParseDisplay(entry.KeyDisplay, entry.ExcludedKeys);
+        if (chords.Count == 0) return System.Windows.Forms.Keys.None;
+        // The slash key reads as two chords, with Shift and without, and is one key.
+        bool oneKey = chords.All(c => (c & System.Windows.Forms.Keys.KeyCode) == (chords[0] & System.Windows.Forms.Keys.KeyCode));
+        return oneKey ? chords[0] : System.Windows.Forms.Keys.None;
+    }
+
+    /// <summary>Is any key of this row one the list spends on itself?</summary>
+    private static bool IsKeptByTheList(KeyInventory.FixedKeyEntry entry)
+        => entry.KeyDisplay.Split(new[] { " / " }, StringSplitOptions.None)
+            .Any(part => Radios.LeaderChordParser.TryParseChord(part, out var chord) && LayerKeyList.KeptByList(chord));
+
+    internal static string GroupOf(KeyInventory.FixedKeyEntry entry)
+    {
+        if (entry.Context == LeaderContext) return "tier." + KeyTree.TierOf(entry);
+        var chord = ChordOf(entry);
+        if (string.Equals(entry.Group, HelpGroup, StringComparison.OrdinalIgnoreCase)
+            || chord == System.Windows.Forms.Keys.Return || chord == System.Windows.Forms.Keys.Escape)
+            return HelpGroup;
+        if (entry.ListGroup.Length > 0) return entry.ListGroup;
+        if (EngineOf(entry) is string id)
+        {
+            var engine = Engines.Value.Find(id);
+            return engine?.Family == DenoiseFamily.Spectral ? "spectral"
+                : engine?.Family == DenoiseFamily.Neural ? "neural" : "radio";
+        }
+        var code = chord & System.Windows.Forms.Keys.KeyCode;
+        if (code >= System.Windows.Forms.Keys.A && code <= System.Windows.Forms.Keys.Z)
+        {
+            var mods = chord & System.Windows.Forms.Keys.Modifiers;
+            if (mods == System.Windows.Forms.Keys.None) return "adjust";
+            if ((mods & System.Windows.Forms.Keys.Control) != 0) return "switch";
+            return "action";
+        }
+        foreach (string word in new[] { "Up", "Down", "Left /", "Home", "End", "Tab" })
+        {
+            if (entry.KeyDisplay.Contains(word, StringComparison.Ordinal)) return "move";
+        }
+        return "action";
+    }
+
+    private static int OrderOf(string group)
+    {
+        if (group == HelpGroup) return int.MaxValue;
+        if (group.StartsWith("tier.", StringComparison.Ordinal))
+            return Array.FindIndex(KeyTree.TierOrder, t => "tier." + t == group);
+        int i = Array.IndexOf(GroupOrder, group);
+        return i < 0 ? GroupOrder.Length : i;
+    }
+
+    private static string GroupName(string group) => group switch
+    {
+        HelpGroup => KeyTree.TierLabel(KeyTier.Help),
+        "radio" => Radios.Lexicon.Get("audio.noise_help.group.radio"),
+        "spectral" => Radios.Lexicon.Get("audio.noise_help.group.spectral"),
+        "neural" => Radios.Lexicon.Get("audio.noise_help.group.neural"),
+        "adjust" => Radios.Lexicon.Get("leader.help.group.adjust"),
+        "switch" => Radios.Lexicon.Get("leader.help.group.switch"),
+        "move" => Radios.Lexicon.Get("leader.help.group.move"),
+        _ when group.StartsWith("tier.", StringComparison.Ordinal)
+            && Enum.TryParse(group.Substring("tier.".Length), out KeyTier tier) => KeyTree.TierLabel(tier),
+        _ => Radios.Lexicon.Get("leader.help.group.action"),
+    };
 
     /// <summary>
     /// The layer's rows as the list shows them: the key as spoken inside this

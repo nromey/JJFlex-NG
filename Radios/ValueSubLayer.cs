@@ -594,6 +594,14 @@ namespace Radios
         public Func<Keys, bool>? ShiftAltKeys;
 
         /// <summary>
+        /// For a layer whose switches are the host's (<see cref="HostKeys"/>):
+        /// the row's name with the switch's state after it, or null for a chord
+        /// that is no switch. Null hook: the engine answers from the layer's
+        /// own toggle targets.
+        /// </summary>
+        public Func<Keys, string, string?>? StatedNameNow;
+
+        /// <summary>
         /// The keys that ACT IN PLACE: the host's list of keys that do their
         /// normal job while the layer stays live. Returning true lets the key
         /// travel on unconsumed (<see cref="ValueLayerKeyResult.PassThrough"/>)
@@ -2125,6 +2133,24 @@ namespace Radios
         /// maximum; the new state is spoken as an answer rather than a
         /// sweep, so two presses are two states and both are heard.
         /// </summary>
+        /// <summary>
+        /// A switch's name with its state after it ("Slice mute, on"), or null
+        /// when the chord is no switch in here. For the key list's rows (#158);
+        /// asks and changes nothing, the seed included.
+        /// </summary>
+        public string? StatedName(Keys k, string name)
+        {
+            if (!_live) return null;
+            if (_def.StatedNameNow != null) return _def.StatedNameNow(k, name);
+            var s = _slots.FirstOrDefault(x => InGroup(x) && x.Def.IsToggle && x.Def.ToggleKey == k);
+            if (s == null) return null;
+            return OnOffName(name, (s.Seeded && !s.Def.Linked ? s.Shadow : s.Def.Read!()) != s.Def.Min);
+        }
+
+        /// <summary>"RNNoise, on": a switch's name and its state, as a key list's row says them.</summary>
+        public static string OnOffName(string name, bool on) => Lexicon.Get("leader.help.list.name_state",
+            ("name", name), ("state", Lexicon.Get(on ? "audio.state.on" : "audio.state.off")));
+
         private void ToggleSlot(Slot s)
         {
             EnsureSeeded(s);

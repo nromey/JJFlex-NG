@@ -1220,6 +1220,21 @@ namespace Radios.Speech
         public const string HomeJumpRefusal = "home-jump-refusal";
 
         /// <summary>
+        /// What a layer's key list says for itself (#158): the explanation of
+        /// a row, the key to use in the layer instead, how the list works. Each
+        /// answers the key just pressed, so a newer one covers an unheard older
+        /// one. What a layer's key DID is the layer's own sentence, on the
+        /// layer's own subject.
+        /// </summary>
+        public const string LayerKeyList = "layer-key-list";
+
+        /// <summary>
+        /// The layer still open after its key list, or the explorer, closed
+        /// (#1544). True until the layer closes; a newer one covers it.
+        /// </summary>
+        public const string LayerActive = "layer-active";
+
+        /// <summary>
         /// A tuning step at the end of its list (#1429 steps 7 and 8): the
         /// tuning layer's Home and End on a picked step say the smallest or the
         /// largest. True until the step next changes; a newer one covers it.

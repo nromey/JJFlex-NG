@@ -132,6 +132,24 @@ public static class KeyInventory
         /// </remarks>
         public string OpensLayer { get; init; } = "";
 
+        /// <summary>
+        /// The row's NAME, where a key list starts it (#158; Noel, 2026-12-27
+        /// 13:04: "of course I wouldn't want to put the verbs first"). Empty
+        /// means the name is the head of the Description, which is so wherever
+        /// a row is written "name, dash, explanation" or "name on or off". Set
+        /// it on a row whose Description starts with a verb. See
+        /// <see cref="KeyLayerHelp.NameOf"/>.
+        /// </summary>
+        public string ListName { get; init; } = "";
+
+        /// <summary>
+        /// The key list's group for this row, by id. Empty means the group its
+        /// key's shape gives it (<see cref="KeyLayerHelp.GroupOf"/>): a plain
+        /// letter picks, Ctrl and a letter switches, the arrows and Home and
+        /// End move. Set it on a row where that is not so.
+        /// </summary>
+        public string ListGroup { get; init; } = "";
+
         public FixedKeyEntry() { }
         public FixedKeyEntry(string context, string contextLabel, string key,
             string description, string[] keywords, string scope = "Radio", string group = "FieldKeys")
@@ -540,7 +558,7 @@ public static class KeyInventory
             new[] { "pan", "stereo", "balance", "left", "right", "center", "centre", "place",
                     "placement", "position", "field", "audio", "slice", "separate", "separation",
                     "apart", "ear", "mode", "layer", "leader" }, "Radio", "Audio")
-            { OpensLayer = AudioLayerContext },
+            { OpensLayer = AudioLayerContext, ListName = Radios.Lexicon.Get("leader.help.name.jj_pan") },
         // Plain F and Shift+F spoke the TX and RX filter widths until Sprint
         // 44. Plain F is the filter layer's door now (#512) and both readouts
         // live inside it; Shift+F is slice F, per the Shift tier (#504). The
@@ -579,7 +597,8 @@ public static class KeyInventory
         // The Shift tier (#515): Shift+letter is that slice, from anywhere,
         // inside any layer, and nothing else — all eight, F included (#504).
         new("Leader", "JJ key", "Ctrl+J, Shift+A through Shift+H", "Jump to that slice from anywhere — the letter is the slice",
-            new[] { "slice", "jump", "leader", "letter", "go", "switch", "select" }, "Radio", "General"),
+            new[] { "slice", "jump", "leader", "letter", "go", "switch", "select" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
 
         // ── Ctrl+letter TOGGLES the thing whose initial it is ──────────
         // Sprint 48 Track C moved the DSP toggles whose initial was free on
@@ -600,22 +619,26 @@ public static class KeyInventory
         // Audio Arc Keys Track (2026-08-11) — the tone generator; a toggle on
         // its own initial since Sprint 48 Track C (it was plain G).
         new("Leader", "JJ key", "Ctrl+J, Ctrl+X", Radios.Lexicon.Get("audio.full_duplex.command"),
-            new[] { "full", "duplex", "fdx", "toggle", "switch", "enable", "disable", "on", "off", "receive", "transmit" }, "Radio", "Audio"),
+            new[] { "full", "duplex", "fdx", "toggle", "switch", "enable", "disable", "on", "off", "receive", "transmit" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_duplex") },
         new("Leader", "JJ key", "Ctrl+J, Ctrl+G", "Arm or disarm the TX test tone (replaces your microphone while transmitting)",
             new[] { "tone", "test", "generator", "arm", "disarm", "440", "transmit", "tx",
-                    "audio", "check", "calibrate", "leader", "toggle" }, "Radio", "Audio"),
+                    "audio", "check", "calibrate", "leader", "toggle" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_test_tone") },
         // #787, Tape Deck track 2: the radio's per-slice recorder, on the
         // ACTIVE slice. Record and play are switches on their own initials.
         // Group "Slice": Noel ruled slice record and play live under Slice
         // (2026-10-21 11:01), which is where the Command Finder files them.
         new("Leader", "JJ key", "Ctrl+J, Ctrl+R", "Record the active slice, or stop recording it — the radio's own recorder keeps one recording per slice, up to the last two minutes",
             new[] { "record", "recording", "recorder", "slice", "active", "capture", "tape", "save",
-                    "buddy", "listen", "back", "radio", "leader", "toggle" }, "Radio", "Slice"),
+                    "buddy", "listen", "back", "radio", "leader", "toggle" }, "Radio", "Slice")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_slice_record") },
         // Check your audio Track B (#835): with VOX on and the VOX send box ticked,
         // Play keys the radio itself. DRAFT PROSE (#835): awaiting Noel
         new("Leader", "JJ key", "Ctrl+J, Ctrl+P", "Play the active slice's recording, or stop it — locally while receiving, on the air when already keyed, or keying the radio itself when VOX is on and sends key the radio",
             new[] { "play", "playback", "replay", "recording", "recorder", "slice", "active", "hear",
-                    "listen", "back", "radio", "leader", "toggle" }, "Radio", "Slice"),
+                    "listen", "back", "radio", "leader", "toggle" }, "Radio", "Slice")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_slice_play") },
         // Check your audio Track B (#835): the VOX send box, on its JJ key chord
         // (Noel, 2026-10-27 20:49: "ctrl+k is fine"). K for key. Group
         // "Audio", where the command is filed; Global, because the box is an
@@ -625,11 +648,13 @@ public static class KeyInventory
             new[] { "vox", "send", "sends", "key", "keys", "keying", "box", "play", "recording", "message",
                     "voice", "air", "transmit", "dropout", "leader", "toggle" }, "Global", "Audio"),
         new("Leader", "JJ key", "Ctrl+J, Ctrl+T", "Toggle meter tones",
-            new[] { "meter", "tones", "leader", "toggle" }, "Global", "Audio"),
+            new[] { "meter", "tones", "leader", "toggle" }, "Global", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_meter_tones") },
         // E for Earcons, the feature's own name; A for alert is Auto Notch.
         // It was Shift+T, the pre-grammar "other one of the pair".
         new("Leader", "JJ key", "Ctrl+J, Ctrl+E", "Toggle alert sounds (earcons)",
-            new[] { "earcon", "earcons", "alert", "sounds", "leader", "toggle", "mute", "quiet" }, "Global", "Audio"),
+            new[] { "earcon", "earcons", "alert", "sounds", "leader", "toggle", "mute", "quiet" }, "Global", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_alert_sounds") },
         // Sprint 36 Track C (#271) — the QSO signal analyzer. A start-or-stop
         // toggle on the letter "QSO" reaches for; the noise capture is Alt+Q,
         // one modifier away, and the modifier says which is the switch.
@@ -638,7 +663,8 @@ public static class KeyInventory
             new[] { "qso", "signal", "analyzer", "analyse", "analyze", "capture", "watch",
                     "qsb", "fade", "fading", "fades", "flutter", "swing", "strength",
                     "smeter", "meter", "report", "peak", "trough", "average", "trend",
-                    "rising", "falling", "coming", "up", "down", "leader" }, "Radio", "General"),
+                    "rising", "falling", "coming", "up", "down", "leader" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_analyzer") },
         // Sprint 38 Track C (#337) — switch the S-meter's unit and keep it.
         // Ctrl+S because the chord echoes the flat key it CHANGES: Ctrl+S
         // reads the meter, this decides what it reads in. The description
@@ -653,14 +679,16 @@ public static class KeyInventory
                     "units", "unit", "toggle", "switch", "change", "s", "reading",
                     "precise", "precision", "fine", "exact",
                     "antenna", "compare", "comparison", "weak", "strong", "leader" },
-            "Radio", "General"),
+            "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_smeter_units") },
         // Sprint 30 Track D. A start-or-stop toggle on D for Diagnostics —
         // and the one of the two D toggles (tuning debounce is the other)
         // that has to work from inside a misbehaving dialog.
         new("Leader", "JJ key", "Ctrl+J, Ctrl+D",
             "Start or stop a detailed capture — everything the app is doing",
             new[] { "capture", "detailed", "diagnostic", "diagnostics", "trace", "tracing", "log",
-                    "record", "bug", "problem", "report", "verbose", "leader" }, "Global", "General"),
+                    "record", "bug", "problem", "report", "verbose", "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_capture") },
 
         // ── Ctrl+Shift+letter is the VARIANT of its Ctrl chord ──────────
         // #515, ruled 2026-10-05: Ctrl is the feature, Ctrl+Shift its
@@ -689,19 +717,23 @@ public static class KeyInventory
         // #515 names this chord as the Alt tier's own example.
         new("Leader", "JJ key", "Ctrl+J, Alt+Q", "Capture a noise profile for Captured noise (press Alt+Q again to cancel)",
             new[] { "noise", "profile", "capture", "quiet", "qrn", "sample", "spectral", "sub",
-                    "subtraction", "baseline", "leader", "captured", "pc spectral nr" }, "Radio", "DSP"),
+                    "subtraction", "baseline", "leader", "captured", "pc spectral nr" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_noise_capture") },
         // Sprint 33 Track F (#153). E for echo, and E is a single dit — the
         // smallest character in Morse, for the one chord that only ever answers
         // in Morse. Shift+E is slice E and Ctrl+E the earcons: three verbs on
         // one letter.
         new("Leader", "JJ key", "Ctrl+J, Alt+E", "Re-send recent CW notifications — press again for earlier ones",
             new[] { "repeat", "cw", "morse", "echo", "again", "history", "recent", "earlier",
-                    "back", "previous", "missed", "resend", "code", "leader" }, "Global", "Audio"),
+                    "back", "previous", "missed", "resend", "code", "leader" }, "Global", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_cw_again") },
         new("Leader", "JJ key", "Ctrl+J, Alt+L", "Speak log statistics",
-            new[] { "log", "statistics", "stats", "leader" }, "Global", "Logging"),
+            new[] { "log", "statistics", "stats", "leader" }, "Global", "Logging")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_log_statistics") },
         // Alt+M since Sprint 48 Track C: plain M is ruled for the mode layer.
         new("Leader", "JJ key", "Ctrl+J, Alt+M", "Open the memories dialog",
-            new[] { "memory", "memories", "leader" }, "Radio", "Dialog"),
+            new[] { "memory", "memories", "leader" }, "Radio", "Dialog")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_memories") },
         // Sprint 35 Track D (#253). O for "what is On". The diagnostics family
         // is Ctrl+D (record), Alt+R (read what went wrong) and this one (read
         // what is running and costing something right now).
@@ -710,7 +742,8 @@ public static class KeyInventory
             new[] { "running", "on", "still", "what", "recording", "record", "instrumentation",
                     "capture", "meter", "stream", "transcript", "tones", "cost", "costing",
                     "size", "megabytes", "disk", "left", "forgot", "diagnostic", "diagnostics",
-                    "leader" }, "Global", "General"),
+                    "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_still_running") },
         // Sprint 31 Track Q (#100). R for "Recorded problems". It was Ctrl+R,
         // chosen when that was the only free R; reading a list is an action,
         // so Sprint 48 Track C moved it here and gave Ctrl+R to Neural NR.
@@ -718,7 +751,8 @@ public static class KeyInventory
             "Read the problems recorded this session",
             new[] { "problem", "problems", "recorded", "failure", "failed", "error", "errors",
                     "wrong", "issue", "issues", "went", "missed", "notification", "diagnostic",
-                    "diagnostics", "history", "leader" }, "Global", "General"),
+                    "diagnostics", "history", "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_problems") },
         // Sprint 36 Track F (#269). V for Version; Alt because bare V opens the
         // audio layer. The first Alt chord in the layer — WpfKeyConverter
         // resolves Key.System before the switch sees it, so the trap that
@@ -727,7 +761,8 @@ public static class KeyInventory
             "Speak the version and build date of this copy",
             new[] { "version", "build", "which", "number", "release", "debug", "nightly",
                     "date", "built", "tester", "report", "identify", "about", "copy",
-                    "running", "installed", "update", "updated", "leader" }, "Global", "General"),
+                    "running", "installed", "update", "updated", "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_version") },
         // Sprint 44 Track Q (#154): the window census, in the operator's
         // hands. W for Windows, on the Alt tier because it is an action
         // (#515); Ctrl+W is the Wideband NB toggle. Global: it answers "what
@@ -738,7 +773,8 @@ public static class KeyInventory
             new[] { "windows", "window", "screen", "foreground", "focus", "keyboard", "stuck", "frozen",
                     "hung", "dialog", "which", "what", "where", "program", "process", "alive", "dead",
                     "responding", "lost", "invisible", "orphan", "census", "on", "my", "leader" },
-            "Global", "General"),
+            "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.windows.list_name") },
         // Sprint 46 Track D (#482): N for Notch on the Alt tier, because
         // opening a manager is an action rather than a layer or a toggle
         // (#515). Keywords carry "birdie" and "carrier" on purpose — an
@@ -761,7 +797,8 @@ public static class KeyInventory
         new("Leader", "JJ key", "Ctrl+J, Alt+C", "The Check Your Audio tool — test your microphone, hear yourself, or record and play back. Opening it never keys the radio",
             new[] { "check", "audio", "hear", "myself", "yourself", "sound", "microphone", "mic", "test",
                     "monitor", "record", "playback", "loopback", "off-air", "verdict", "level", "leader" },
-            "Global", "Audio"),
+            "Global", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_check") },
         // Unified takes (#864): T for takes, ruled by Noel 2026-11-07 (C17),
         // with Alt+Shift+T as the flat key. Opens Play takes; never starts a check or keys.
         new("Leader", "JJ key", "Ctrl+J, Alt+T", "Play takes: every take of your audio, to play, compare, read, note, rename its test, save a copy or delete. Opening it never keys the radio",
@@ -784,15 +821,18 @@ public static class KeyInventory
         // 15:50), so there is nowhere on the Alt tier for it to go.
         new("Leader", "JJ key", "Ctrl+J, Ctrl+C", "Copy the message the history walk is sitting on",
             new[] { "copy", "clipboard", "paste", "spoken", "speech", "message", "report",
-                    "text", "share", "leader" }, "Global", "General"),
+                    "text", "share", "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_copy") },
         new("Leader", "JJ key", "Ctrl+J, Ctrl+F", "Enter a frequency",
-            new[] { "frequency", "enter", "leader" }, "Radio", "General"),
+            new[] { "frequency", "enter", "leader" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_frequency") },
         // The JJ key route to F2's "Go to Home" (#1429 step 7, design 6; Q5,
         // ruled 2026-12-16 17:32): the Home key itself. Not a letter, so it
         // sits on no tier; JjKeyGrammarTests.NonLetterArms declares it.
         // DRAFT description (#1429): Codex writes the words.
         new("Leader", "JJ key", "Ctrl+J, Home", "Go to Home's Frequency field, as F2 does",
-            new[] { "home", "go", "jump", "frequency", "field", "f2", "back", "return", "leader" }, "Radio", "General"),
+            new[] { "home", "go", "jump", "frequency", "field", "f2", "back", "return", "leader" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_home") },
 
         // ── Help, and the way out ───────────────────────────────────────
         // The two help doors every layer has (#514, #519). H lists this
@@ -803,13 +843,15 @@ public static class KeyInventory
         // arrives. KeyDisplay keeps the glyph because LeaderChordParser reads
         // it; the spoken form names the keystroke (#303).
         new("Leader", "JJ key", "Ctrl+J, H", "Open the list of JJ key commands — one per row, to arrow through at your own pace",
-            new[] { "leader", "jj", "help", "list", "commands", "keys", "what" }, "Global", "help"),
+            new[] { "leader", "jj", "help", "list", "commands", "keys", "what" }, "Global", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new("Leader", "JJ key", "Ctrl+J, /", "Open the JJ key explorer — every layer and its keys, at your own pace",
             new[] { "leader", "jj", "help", "explorer", "explore", "browse", "tree", "map",
                     "layer", "layers", "keys", "slash", "question", "shift slash" }, "Global", "help")
-            { KeySpoken = "Ctrl+J, slash" },
+            { KeySpoken = "Ctrl+J, slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
         new("Leader", "JJ key", "Ctrl+J, Escape", "Close the JJ key layer",
-            new[] { "leader", "cancel", "escape" }, "Global", "help"),
+            new[] { "leader", "cancel", "escape" }, "Global", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_leave") },
     };
 
     // ────────────────────────────────────────────────────────────────
@@ -1108,15 +1150,18 @@ public static class KeyInventory
             new[] { "pan", "stereo", "balance", "left", "right", "center", "centre", "place",
                     "placement", "position", "field", "slice", "separate", "separation", "apart", "ear" }, "Radio", "Audio"),
         new(AudioLayerContext, "Audio layer", "Up / Down", "Adjust the picked target; Shift moves by one",
-            new[] { "adjust", "up", "down", "fine", "shift" }, "Radio", "Audio"),
+            new[] { "adjust", "up", "down", "fine", "shift" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.level") },
         new(AudioLayerContext, "Audio layer", "Home / End / 0", "Place the picked target without hunting for it: Home is minimum, End is maximum, 0 is center — zero on a target with no center",
             new[] { "home", "end", "zero", "minimum", "maximum", "min", "max", "hard", "left", "right",
                     "center", "centre", "full", "off", "jump", "slam", "place" }, "Radio", "Audio")
-            { KeySpoken = "Home, End or 0" },
+            { KeySpoken = "Home, End or 0", ListName = Radios.Lexicon.Get("leader.help.name.place") },
         new(AudioLayerContext, "Audio layer", "Ctrl+M", "Mute or unmute the slice you're on — one press, the same mute as M on Home",
-            new[] { "mute", "unmute", "silence", "quiet", "slice", "toggle", "switch" }, "Radio", "Audio"),
+            new[] { "mute", "unmute", "silence", "quiet", "slice", "toggle", "switch" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_mute") },
         new(AudioLayerContext, "Audio layer", "Ctrl+P", "Turn PC audio on or off — whether radio audio plays through this computer at all; O sets how loud",
-            new[] { "pc", "audio", "on", "off", "toggle", "switch", "computer", "playback", "hear", "remote", "sound" }, "Radio", "Audio"),
+            new[] { "pc", "audio", "on", "off", "toggle", "switch", "computer", "playback", "hear", "remote", "sound" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.pc_audio") },
         new(AudioLayerContext, "Audio layer", "Ctrl+B", "Binaural receive on or off — the radio's own stereo widening of what you hear",
             new[] { "binaural", "stereo", "wide", "widening", "receive", "toggle", "switch", "ears", "headphones" }, "Radio", "Audio"),
         // Sprint 48 Track F (#518): the switch beside the level. Plain C in
@@ -1129,16 +1174,20 @@ public static class KeyInventory
         new(AudioLayerContext, "Audio layer", "Ctrl+S", "Speech processor on or off — S sets its mode",
             new[] { "speech", "processor", "proc", "tx", "transmit", "voice", "toggle", "switch" }, "Radio", "Transmit"),
         new(AudioLayerContext, "Audio layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — slice volume, mute and pan follow you to it",
-            new[] { "slice", "jump", "letter" }, "Radio", "Audio"),
+            new[] { "slice", "jump", "letter" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
         new(AudioLayerContext, "Audio layer", "Enter", "Keep every change and leave the audio layer",
-            new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Audio"),
+            new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
         new(AudioLayerContext, "Audio layer", "Escape", "Put back everything you moved and leave the audio layer",
-            new[] { "cancel", "restore", "undo", "back", "escape", "exit" }, "Radio", "Audio"),
+            new[] { "cancel", "restore", "undo", "back", "escape", "exit" }, "Radio", "Audio")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
         new(AudioLayerContext, "Audio layer", "H", "List the audio layer's keys",
-            new[] { "help", "list", "keys" }, "Radio", "help"),
+            new[] { "help", "list", "keys" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new(AudioLayerContext, "Audio layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
             new[] { "help", "explore", "explorer", "tree", "question", "shift slash" }, "Radio", "help")
-            { KeySpoken = "Shift slash" },
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
     // ────────────────────────────────────────────────────────────────
@@ -1152,40 +1201,54 @@ public static class KeyInventory
     private static readonly FixedKeyEntry[] FilterLayerCommands =
     {
         new(FilterLayerContext, "Filter layer", "Left Shift + Left / Right", "Walk the low edge of the filter",
-            new[] { "filter", "low", "edge", "lower", "walk", "left shift" }, "Radio", "Filter"),
+            new[] { "filter", "low", "edge", "lower", "walk", "left shift" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_low_edge") },
         new(FilterLayerContext, "Filter layer", "Right Shift + Left / Right", "Walk the high edge of the filter",
-            new[] { "filter", "high", "edge", "upper", "walk", "right shift" }, "Radio", "Filter"),
+            new[] { "filter", "high", "edge", "upper", "walk", "right shift" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_high_edge") },
         new(FilterLayerContext, "Filter layer", "Left / Right", "Slide the whole filter down or up, width intact",
-            new[] { "filter", "slide", "passband", "shift", "move", "whole" }, "Radio", "Filter"),
+            new[] { "filter", "slide", "passband", "shift", "move", "whole" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_whole") },
         new(FilterLayerContext, "Filter layer", "Up / Down", "Slide the whole filter up or down, width intact",
-            new[] { "filter", "slide", "passband", "shift", "move", "whole" }, "Radio", "Filter"),
+            new[] { "filter", "slide", "passband", "shift", "move", "whole" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_whole") },
         new(FilterLayerContext, "Filter layer", "Ctrl+Up / Ctrl+Down", "Widen or narrow the filter about its center",
-            new[] { "filter", "width", "widen", "narrow", "wider", "narrower", "bandwidth", "center" }, "Radio", "Filter"),
+            new[] { "filter", "width", "widen", "narrow", "wider", "narrower", "bandwidth", "center" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_width") },
         new(FilterLayerContext, "Filter layer", "Home / End / 0", "Send whatever you're holding straight to a place: Home its lowest, End its highest, 0 zero hertz. The same Shift that walks an edge sends it, no Shift sends the whole filter, Ctrl sends the width",
             new[] { "home", "end", "zero", "limit", "rail", "minimum", "maximum", "min", "max", "hard",
                     "narrowest", "widest", "slam", "jump", "place", "carrier", "edge", "width" }, "Radio", "Filter")
-            { KeySpoken = "Home, End or 0" },
+            { KeySpoken = "Home, End or 0", ListName = Radios.Lexicon.Get("leader.help.name.filter_place") },
         new(FilterLayerContext, "Filter layer", "S", "Speak the whole filter",
-            new[] { "filter", "speak", "read", "width", "edges" }, "Radio", "Filter"),
+            new[] { "filter", "speak", "read", "width", "edges" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_say"), ListGroup = "action" },
         new(FilterLayerContext, "Filter layer", "Left Shift + S", "Speak the low edge",
-            new[] { "filter", "speak", "read", "low", "edge" }, "Radio", "Filter"),
+            new[] { "filter", "speak", "read", "low", "edge" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_say_low") },
         new(FilterLayerContext, "Filter layer", "Right Shift + S", "Speak the high edge",
-            new[] { "filter", "speak", "read", "high", "edge" }, "Radio", "Filter"),
+            new[] { "filter", "speak", "read", "high", "edge" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_say_high") },
         new(FilterLayerContext, "Filter layer", "T", "Work on the transmit filter — one for the whole radio",
-            new[] { "filter", "transmit", "tx" }, "Radio", "Filter"),
+            new[] { "filter", "transmit", "tx" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_transmit"), ListGroup = "action" },
         new(FilterLayerContext, "Filter layer", "R", "Work on the receive filter of the slice you're on — where the layer starts",
-            new[] { "filter", "receive", "rx" }, "Radio", "Filter"),
+            new[] { "filter", "receive", "rx" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_receive"), ListGroup = "action" },
         new(FilterLayerContext, "Filter layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — the receive filter follows you to it",
-            new[] { "slice", "jump", "letter" }, "Radio", "Filter"),
+            new[] { "slice", "jump", "letter" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
         new(FilterLayerContext, "Filter layer", "Enter", "Keep every change and leave the filter layer",
-            new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Filter"),
+            new[] { "keep", "confirm", "enter", "exit" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
         new(FilterLayerContext, "Filter layer", "Escape", "Put back everything you moved and leave the filter layer",
-            new[] { "cancel", "restore", "undo", "back", "escape", "exit" }, "Radio", "Filter"),
+            new[] { "cancel", "restore", "undo", "back", "escape", "exit" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
         new(FilterLayerContext, "Filter layer", "H", "List the filter layer's keys",
-            new[] { "help", "list", "keys" }, "Radio", "help"),
+            new[] { "help", "list", "keys" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new(FilterLayerContext, "Filter layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
             new[] { "help", "explore", "explorer", "tree", "question", "shift slash" }, "Radio", "help")
-            { KeySpoken = "Shift slash" },
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
     // ────────────────────────────────────────────────────────────────
@@ -1204,48 +1267,52 @@ public static class KeyInventory
     //  "computer", and any name it used to go by, so the Command Finder
     //  finds it by the old name too.
     // ────────────────────────────────────────────────────────────────
+    private static string EngineRow(string row, string label)
+        => Radios.Lexicon.Get(row, ("engine", Radios.Lexicon.Get(label)));
+
     private static readonly FixedKeyEntry[] NoiseLayerCommands =
     {
-        new(NoiseLayerContext, "Noise layer", "N", "Standard NR on or off",
+        new(NoiseLayerContext, "Noise layer", "N", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_nr"),
             new[] { "standard", "nr", "noise", "reduction", "radio", "reducer", "hiss", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "L", "Legacy NR on or off",
+        new(NoiseLayerContext, "Noise layer", "L", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_nrl"),
             new[] { "legacy", "nr", "lms", "noise", "reduction", "radio", "reducer", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "R", "Neural NR on or off",
+        new(NoiseLayerContext, "Noise layer", "R", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_rnn"),
             new[] { "neural", "nr", "rnn", "noise", "reduction", "radio", "reducer", "on-radio", "on-radio neural nr", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "S", "Spectral NR on or off",
+        new(NoiseLayerContext, "Noise layer", "S", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_nrs"),
             new[] { "spectral", "nr", "nrs", "noise", "reduction", "radio", "reducer", "on-radio", "on-radio spectral nr", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "F", "NR Filter on or off",
+        new(NoiseLayerContext, "Noise layer", "F", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_nrf"),
             new[] { "nr", "filter", "nrf", "noise", "reduction", "radio", "reducer", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "B", "Noise Blanker on or off",
+        new(NoiseLayerContext, "Noise layer", "B", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_nb"),
             new[] { "noise", "blanker", "nb", "radio", "blankers", "notches", "pulse", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "W", "Wideband NB on or off",
+        new(NoiseLayerContext, "Noise layer", "W", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_wnb"),
             new[] { "wideband", "noise", "blanker", "wnb", "radio", "blankers", "notches", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "A", "FFT Auto-Notch on or off",
+        new(NoiseLayerContext, "Noise layer", "A", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_anft"),
             new[] { "fft", "auto", "notch", "anft", "radio", "blankers", "notches", "auto notch", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Shift+Alt+A", "Legacy Auto-Notch on or off",
+        new(NoiseLayerContext, "Noise layer", "Shift+Alt+A", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_anfl"),
             new[] { "legacy", "auto", "notch", "anfl", "lms", "radio", "blankers", "notches", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "O", "Standard Auto-Notch on or off",
+        new(NoiseLayerContext, "Noise layer", "O", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_anf"),
             new[] { "standard", "auto", "notch", "anf", "basic", "radio", "blankers", "notches", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "P", "Audio Peak Filter on or off",
+        new(NoiseLayerContext, "Noise layer", "P", EngineRow("audio.noise_help.row.switch", "audio.denoise.radio_apf"),
             new[] { "audio", "peak", "filter", "apf", "cw", "radio", "blankers", "notches", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+R", "RNNoise on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+R", EngineRow("audio.noise_help.row.group_member", "audio.denoise.rnnoise"),
             new[] { "rnnoise", "neural", "computer", "pc", "noise", "reduction", "pc neural nr", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+D", "DeepFilterNet3 on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+D", EngineRow("audio.noise_help.row.group_member", "audio.denoise.deepfilternet3"),
             new[] { "deepfilternet3", "deepfilter", "dfn", "neural", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+N", "NNR on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+N", EngineRow("audio.noise_help.row.group_member", "audio.denoise.nnr"),
             new[] { "nnr", "neural", "wdsp", "computer", "pc", "noise", "reduction", "cw", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+2", "NR2 on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+2", EngineRow("audio.noise_help.row.group_member", "audio.denoise.nr2"),
             new[] { "nr2", "spectral", "wdsp", "emnr", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+4", "NR4 on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+4", EngineRow("audio.noise_help.row.group_member", "audio.denoise.nr4"),
             new[] { "nr4", "spectral", "specbleach", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+S", "Captured noise on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+S", EngineRow("audio.noise_help.row.group_member", "audio.denoise.spectral_capture"),
             new[] { "captured", "noise", "spectral", "capture", "profile", "subtraction", "computer", "pc", "pc spectral nr", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+G", "NVIDIA NR on or off",
+        new(NoiseLayerContext, "Noise layer", "Ctrl+G", EngineRow("audio.noise_help.row.unavailable", "audio.denoise.nvidia_afx"),
             new[] { "nvidia", "nr", "gpu", "graphics", "neural", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
         // Sprint 49 Track H2 (ruled 2026-11-07, question 6). The description
         // is a draft for Codex, like the rest of the noise layer's wording.
         new(NoiseLayerContext, "Noise layer", "T", "Switches the noise layer between receive and transmit.",
-            new[] { "transmit", "receive", "direction", "tx", "rx", "microphone", "mic", "cleanup", "gate", "switch" }, "Radio", "DSP"),
+            new[] { "transmit", "receive", "direction", "tx", "rx", "microphone", "mic", "cleanup", "gate", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_direction"), ListGroup = "action" },
         // Sprint 49 Track I: the parametric equaliser and the de-esser on the
         // layer. PROPOSED chords, descriptions drafts for Codex. Not "on or
         // off" at the end: that suffix marks the engine rows (NoiseLayerKeysTests).
@@ -1254,58 +1321,76 @@ public static class KeyInventory
         // each in the layer's direction. Track I's proposal had the parametric on
         // Ctrl+E; its row moves to Ctrl+Shift+E with its words unchanged.
         new(NoiseLayerContext, "Noise layer", "Ctrl+E", Radios.Lexicon.Get("audio.noise_layer.row.radio_eq"),
-            new[] { "equaliser", "equalizer", "eq", "graphic", "radio", "nine", "bands", "tone", "receive", "transmit", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "equaliser", "equalizer", "eq", "graphic", "radio", "nine", "bands", "tone", "receive", "transmit", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_radio_eq") },
         // Worded by Codex (noise keys words, 2026-12-07, item 21), applied in Sprint 49 words.
         new(NoiseLayerContext, "Noise layer", "Ctrl+Shift+E", "Switch the computer's parametric equaliser on or off for the selected receive or transmit direction. Use the arrows to select bands and adjust their fields.",
-            new[] { "equaliser", "equalizer", "eq", "parametric", "bands", "tone", "shape", "computer", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "equaliser", "equalizer", "eq", "parametric", "bands", "tone", "shape", "computer", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("audio.noise_menu.eq") },
         new(NoiseLayerContext, "Noise layer", "Ctrl+Y", "Switch the de-esser, transmit only, and put the arrows on its levers",
-            new[] { "de-esser", "deesser", "sibilance", "ess", "s sounds", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "de-esser", "deesser", "sibilance", "ess", "s sounds", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("audio.noise_menu.tx.deesser") },
         // Sprint 49 noise keys: RULED by Noel 2026-11-26 (#1278, question 13),
         // the transmit direction; and Learn the room (#1252, question 12), the
         // sixth Shift+Alt command. Words are drafts for Codex (lexicon).
         new(NoiseLayerContext, "Noise layer", "Ctrl+K", Radios.Lexicon.Get("audio.noise_layer.row.compressor"),
-            new[] { "compressor", "compression", "dynamics", "squash", "level", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "compressor", "compression", "dynamics", "squash", "level", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("audio.dynamics_menu.compressor") },
         new(NoiseLayerContext, "Noise layer", "Ctrl+L", Radios.Lexicon.Get("audio.noise_layer.row.limiter"),
-            new[] { "limiter", "limit", "ceiling", "peaks", "dynamics", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "limiter", "limit", "ceiling", "peaks", "dynamics", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("audio.dynamics_menu.limiter") },
         new(NoiseLayerContext, "Noise layer", "Ctrl+P", Radios.Lexicon.Get("audio.noise_layer.row.handoff"),
-            new[] { "speech", "processor", "proc", "handoff", "radio", "compressor", "off", "transmit", "setting", "toggle", "switch" }, "Radio", "DSP"),
+            new[] { "speech", "processor", "proc", "handoff", "radio", "compressor", "off", "transmit", "setting", "toggle", "switch" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_handoff") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+L", Radios.Lexicon.Get("audio.noise_layer.row.learn_room"),
-            new[] { "learn", "room", "measure", "noise", "floor", "expander", "gate", "threshold", "quiet", "transmit" }, "Radio", "DSP"),
+            new[] { "learn", "room", "measure", "noise", "floor", "expander", "gate", "threshold", "quiet", "transmit" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_learn_room") },
         new(NoiseLayerContext, "Noise layer", "Left / Right", "Previous or next equaliser band",
             new[] { "equaliser", "equalizer", "eq", "band", "next", "previous", "left", "right" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Insert", "Add an equaliser band",
-            new[] { "equaliser", "equalizer", "eq", "band", "add", "insert", "new" }, "Radio", "DSP"),
+            new[] { "equaliser", "equalizer", "eq", "band", "add", "insert", "new" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_band_add") },
         new(NoiseLayerContext, "Noise layer", "Delete", "Remove the equaliser band you are on",
-            new[] { "equaliser", "equalizer", "eq", "band", "remove", "delete" }, "Radio", "DSP"),
+            new[] { "equaliser", "equalizer", "eq", "band", "remove", "delete" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_band_remove") },
         new(NoiseLayerContext, "Noise layer", "Up / Down", "Adjust the lever you are on",
-            new[] { "up", "down", "level", "strength", "lever", "adjust", "more", "less" }, "Radio", "DSP"),
+            new[] { "up", "down", "level", "strength", "lever", "adjust", "more", "less" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.level") },
         new(NoiseLayerContext, "Noise layer", "Tab / Shift+Tab", "Next or previous lever of the engine you are on",
             new[] { "tab", "lever", "next", "previous", "setting", "depth", "model", "limit" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Home / End", "The lever you are on to its least or most",
-            new[] { "home", "end", "minimum", "maximum", "least", "most", "lever" }, "Radio", "DSP"),
+            new[] { "home", "end", "minimum", "maximum", "least", "most", "lever" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_ends") },
         new(NoiseLayerContext, "Noise layer", "] / [", "Next or previous favourite on",
             new[] { "bracket", "favourite", "favorite", "step", "next", "previous", "compare" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+F", "Add or remove the engine you are on from favourites",
-            new[] { "favourite", "favorite", "add", "remove", "mark", "star" }, "Radio", "DSP"),
+            new[] { "favourite", "favorite", "add", "remove", "mark", "star" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_favourite") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+R", "Return the engine you are on to its defaults",
-            new[] { "defaults", "default", "reset", "return", "factory" }, "Radio", "DSP"),
+            new[] { "defaults", "default", "reset", "return", "factory" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_defaults") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+] / Shift+Alt+[", "Next or previous noise preset",
             new[] { "preset", "presets", "next", "previous", "step", "apply" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "0", "Every computer engine off, and back",
             new[] { "zero", "computer", "off", "back", "bypass", "compare", "helping" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Space", "Say what noise reduction is active",
-            new[] { "space", "active", "say", "what", "status", "which" }, "Radio", "DSP"),
+            new[] { "space", "active", "say", "what", "status", "which" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_say") },
         new(NoiseLayerContext, "Noise layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer",
-            new[] { "slice", "jump", "letter" }, "Radio", "DSP"),
+            new[] { "slice", "jump", "letter" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
         new(NoiseLayerContext, "Noise layer", "Enter", "Keep every change and leave the noise layer",
-            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "DSP"),
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
         new(NoiseLayerContext, "Noise layer", "Escape", "Put back every change and leave the noise layer",
-            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "DSP"),
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
         new(NoiseLayerContext, "Noise layer", "H", "List the noise layer's keys",
-            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+            new[] { "help", "keys", "list", "what" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new(NoiseLayerContext, "Noise layer", "?", "Open the JJ key explorer on this layer",
             new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
-            { KeySpoken = "Shift slash" },
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
     // ────────────────────────────────────────────────────────────────
@@ -1317,30 +1402,38 @@ public static class KeyInventory
     private static readonly FixedKeyEntry[] TuningLayerCommands =
     {
         new(TuningLayerContext, "Tuning layer", "Ctrl+Up / Ctrl+Down", "Tune by the coarse step — the same chord as everywhere",
-            new[] { "tune", "coarse", "step", "up", "down" }, "Radio", "General"),
+            new[] { "tune", "coarse", "step", "up", "down" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.tune_coarse") },
         new(TuningLayerContext, "Tuning layer", "Shift+Up / Shift+Down", "Tune by the fine step — the same chord as everywhere",
-            new[] { "tune", "fine", "step", "up", "down" }, "Radio", "General"),
+            new[] { "tune", "fine", "step", "up", "down" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.tune_fine") },
         new(TuningLayerContext, "Tuning layer", "C", "Coarse step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
             new[] { "coarse", "step", "size", "pick" }, "Radio", "General"),
         new(TuningLayerContext, "Tuning layer", "F", "Fine step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
             new[] { "fine", "step", "size", "pick" }, "Radio", "General"),
         new(TuningLayerContext, "Tuning layer", "S", "Speak the frequency and both step sizes — changes nothing",
-            new[] { "speak", "say", "frequency", "steps", "status" }, "Radio", "General"),
+            new[] { "speak", "say", "frequency", "steps", "status" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.tune_say"), ListGroup = "action" },
         new(TuningLayerContext, "Tuning layer", "K", "Round to the nearest kilohertz — the Frequency field's own K",
-            new[] { "round", "kilohertz", "khz", "even" }, "Radio", "General"),
+            new[] { "round", "kilohertz", "khz", "even" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.tune_round"), ListGroup = "action" },
         new(TuningLayerContext, "Tuning layer", "Ctrl+D", "Tuning speech debounce on or off — it moved here from the JJ key's D",
             new[] { "debounce", "tuning", "speech", "toggle", "switch" }, "Radio", "General"),
         new(TuningLayerContext, "Tuning layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — tuning follows you to it",
-            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+            new[] { "slice", "jump", "letter" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
         new(TuningLayerContext, "Tuning layer", "Enter", "Keep every change and leave the tuning layer",
-            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
         new(TuningLayerContext, "Tuning layer", "Escape", "Put back the frequency, both steps and the debounce switch, and leave the tuning layer",
-            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
         new(TuningLayerContext, "Tuning layer", "H", "List the tuning layer's keys",
-            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+            new[] { "help", "keys", "list", "what" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new(TuningLayerContext, "Tuning layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
             new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
-            { KeySpoken = "Shift slash" },
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
     // ────────────────────────────────────────────────────────────────
@@ -1355,28 +1448,36 @@ public static class KeyInventory
         new(BandLayerContext, "Band layer", "Up / Down", "Next higher or lower band — or, with C picked, the next 60 meter channel",
             new[] { "band", "up", "down", "next", "previous", "channel" }, "Radio", "General"),
         new(BandLayerContext, "Band layer", "Home / End", "The lowest or the highest band, 160 or 6 meters",
-            new[] { "band", "lowest", "highest", "160", "6", "first", "last" }, "Radio", "General"),
+            new[] { "band", "lowest", "highest", "160", "6", "first", "last" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.band_ends") },
         new(BandLayerContext, "Band layer", "F3 through F9", "Jump to 160, 80, 40, 20, 15, 10 or 6 meters — the window's own band keys",
-            new[] { "band", "jump", "160", "80", "40", "20", "15", "10", "6", "function" }, "Radio", "General"),
+            new[] { "band", "jump", "160", "80", "40", "20", "15", "10", "6", "function" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.band_keys") },
         new(BandLayerContext, "Band layer", "Shift+F3 through Shift+F6", "Jump to 60, 30, 17 or 12 meters — the window's own band keys",
-            new[] { "band", "jump", "60", "30", "17", "12", "function" }, "Radio", "General"),
+            new[] { "band", "jump", "60", "30", "17", "12", "function" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.band_keys_shift") },
         new(BandLayerContext, "Band layer", "C", "60 meter channels — Up and Down then step the channels",
             new[] { "60", "sixty", "channel", "channels", "pick" }, "Radio", "General"),
         new(BandLayerContext, "Band layer", "B", "Bands — Up and Down step the bands again; picked when the layer opens",
             new[] { "band", "bands", "pick" }, "Radio", "General"),
         new(BandLayerContext, "Band layer", "S", "Speak the band and the frequency — changes nothing",
-            new[] { "speak", "say", "band", "frequency", "status" }, "Radio", "General"),
+            new[] { "speak", "say", "band", "frequency", "status" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.band_say"), ListGroup = "action" },
         new(BandLayerContext, "Band layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer",
-            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+            new[] { "slice", "jump", "letter" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump") },
         new(BandLayerContext, "Band layer", "Enter", "Keep the band you are on and leave the band layer",
-            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
         new(BandLayerContext, "Band layer", "Escape", "Go back to the frequency you started on and leave the band layer",
-            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
         new(BandLayerContext, "Band layer", "H", "List the band layer's keys",
-            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+            new[] { "help", "keys", "list", "what" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
         new(BandLayerContext, "Band layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
             new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
-            { KeySpoken = "Shift slash" },
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
     /// <summary>

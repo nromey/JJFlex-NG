@@ -470,7 +470,7 @@ public sealed class NoiseControllerTests
         using var f = new NoiseFixture();
         string before = f.Pipeline.NeuralSlot.ChosenEngineId;
         f.Noise.Toggle("nvidia_afx", "test");
-        Assert.Equal("NVIDIA NR is not available in this version of JJ Flexible.", f.Spoken.Last);
+        Assert.Equal("NVIDIA noise reduction is not available in this version of JJ Flexible.", f.Spoken.Last);
         Assert.Equal(before, f.Pipeline.NeuralSlot.ChosenEngineId);
         Assert.False(f.Pipeline.NeuralSlot.Enabled);
         Assert.Equal("not in this version", f.Noise.Marker("nvidia_afx"));

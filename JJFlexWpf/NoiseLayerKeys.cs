@@ -177,6 +177,31 @@ namespace JJFlexWpf
             return Handle(k);
         }
 
+        /// <summary>
+        /// A switch's name with its state, for the key list's rows (#158): an
+        /// engine as <see cref="NoiseController.EngineRowText"/> says it, every
+        /// other switch on or off. Null when the chord is no switch, when the
+        /// radio has not said, and for a transmit stage while the layer is on
+        /// receive, where the key changes nothing.
+        /// </summary>
+        public string? StatedName(Keys k, string name)
+        {
+            var side = _noise.LayerDirection;
+            bool transmit = side == Radios.DenoiseDirection.Transmit;
+            if (EngineKeys.TryGetValue(k, out string? id)) return _noise.EngineRowText(id, side);
+            bool? on = k switch
+            {
+                EqualizerKey => _noise.EqualizerOn(side),
+                RadioEqualizerKey => _noise.RadioEqualizerOn(side),
+                DeEsserKey => transmit ? _noise.DeEsserOn : null,
+                CompressorKey => transmit ? _noise.CompressorOn : null,
+                LimiterKey => transmit ? _noise.LimiterOn : null,
+                ProcessorHandoffKey => transmit ? _noise.ProcessorHandoffSetting : null,
+                _ => null,
+            };
+            return on is bool state ? Radios.ValueSubLayer.OnOffName(name, state) : null;
+        }
+
         /// <summary>One key. True when the layer acted on it.</summary>
         public bool Handle(Keys k)
         {

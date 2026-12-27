@@ -327,7 +327,7 @@ public static class KeyTree
 
     // ────────────────────────────────────────────────────────────────
 
-    private static readonly KeyTier[] TierOrder =
+    internal static readonly KeyTier[] TierOrder =
     {
         KeyTier.Plain, KeyTier.Shift, KeyTier.Ctrl, KeyTier.Alt, KeyTier.Digit, KeyTier.Help, KeyTier.Other,
     };

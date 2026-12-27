@@ -259,7 +259,7 @@ The computer's engine keys use Control:
 - **Ctrl+2** switches NR2 on or off.
 - **Ctrl+4** switches NR4 on or off.
 - **Ctrl+S** switches Captured noise on or off on receive. Capture and manage its noise profiles through the Noise Profiles window.
-- **Ctrl+G** requests NVIDIA NR. This version lists the engine but cannot run it, and says so.
+- **Ctrl+G** requests NVIDIA noise reduction. This version lists the engine but cannot run it, and says so.
 
 After `T`, the same computer keys work on transmit except `Ctrl+S`: Captured noise is receive only. The radio keys are also receive only; pressing one in the transmit direction leaves its setting unchanged and says so. `Ctrl+B` and `Ctrl+W` have no binding in either direction.
 

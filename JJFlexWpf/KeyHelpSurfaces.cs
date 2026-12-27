@@ -10,20 +10,26 @@ namespace JJFlexWpf;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The requirement this serves: a help surface must not steal the layer's
-/// own keys while it is open — and the layer must not steal the surface's.</b>
-/// The second half is the live one. While volume mode or a value sub-layer is
-/// armed, <c>KeyCommands.AnyWindowPreviewKeyDown</c> tunnels EVERY key in
-/// EVERY window through the mode before the window sees it — which is what
-/// lets the mic check work from inside the Audio Workshop, and is exactly
-/// right there. It is exactly wrong here: a list of volume mode's keys opened
-/// from inside volume mode would have its arrows adjust the volume and its
-/// letters pick targets, and the surface built to let an operator read at
-/// leisure would be the one place the keys did not read.
+/// <b>The surface is asked first, and gives the layer everything it does not
+/// need itself.</b> While a value sub-layer is live,
+/// <c>KeyCommands.AnyWindowPreviewKeyDown</c> tunnels EVERY key in EVERY
+/// window through the layer before the window sees it — which is what lets the
+/// mic check work from inside the Audio Workshop. Here that would leave the
+/// operator no way to read: a list's arrows would adjust the volume. So the
+/// dispatcher stands down while a surface is open.
 /// </para>
 /// <para>
-/// So while a surface is open the dispatcher stands down for the persistent
-/// modes and the surface owns the keyboard. The one-shot leader is left alone:
+/// <b>A layer's key list then sends the layer's own keys on to the layer</b>
+/// (<see cref="LayerKeyList"/>). Ruled by Noel 2026-12-27 10:54: "pressing l
+/// to find legacy nr if it jumps to the list should jsut freaking toggle it".
+/// The list keeps only the plain arrows, Home, End, the page keys, Tab, Enter,
+/// Escape and Ctrl+F1. Until then this said the layer must not take any of
+/// the surface's keys, and a letter jumped to a row instead of acting. The
+/// explorer still keeps every key: running from it is ruled (2026-10-28) and
+/// not built.
+/// </para>
+/// <para>
+/// The one-shot leader is left alone:
 /// Ctrl+J inside a help surface still arms, and its follow-on chord still
 /// fires, because "the JJ key works inside dialogs" is a promise the help
 /// dialogs should keep too. Escape closes the surface, not the layer — one

@@ -656,7 +656,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.lever_refused", ("lever", LeverName(lever))), SpeechSubject.NoiseLevel);
                 return;
             }
-            SpeakLever(lever, e);
+            SpeakLever(lever, e, before.Choice);
         }
 
         private bool Write(NoiseLever lever, DenoiseEngineEntry e, EngineSettingValue value, string source)
@@ -710,7 +710,19 @@ namespace JJFlexWpf
         private static string FloorText(float strength) => NoiseFloor.FromStrength(strength).ToString(CultureInfo.InvariantCulture);
         private static string Describe(EngineSettingValue v) => v.Choice ?? v.Number.ToString(CultureInfo.InvariantCulture);
 
-        private void SpeakLever(NoiseLever lever, DenoiseEngineEntry e)
+        /// <summary>
+        /// The lever's name as it reads after the engine's: "RNNoise model" is
+        /// "model" there, so the engine is not named twice.
+        /// </summary>
+        private static string LeverAfterEngine(string engine, string lever) =>
+            (lever.StartsWith(engine + " ", StringComparison.CurrentCultureIgnoreCase) ? lever.Substring(engine.Length + 1) : lever).ToLowerInvariant();
+
+        /// <summary>Do two of an engine's models have different delays, as far as is known before either runs?</summary>
+        private static bool ModelDelayDiffers(string id, string? from, string? to) =>
+            (DenoiseEngineCatalog.ExpectedHelperDelayMs(id, from) ?? DenoiseEngineCatalog.ExpectedEngineDelayMs(id, from))
+            != (DenoiseEngineCatalog.ExpectedHelperDelayMs(id, to) ?? DenoiseEngineCatalog.ExpectedEngineDelayMs(id, to));
+
+        private void SpeakLever(NoiseLever lever, DenoiseEngineEntry e, string? choiceBefore)
         {
             string name = Lexicon.Get(e.LabelKey), leverName = LeverName(lever), value = ValueText(lever);
             bool on = IsOn(e.Id);
@@ -729,10 +741,14 @@ namespace JJFlexWpf
             }
             string key;
             if (lever.Kind == NoiseLeverKind.RadioLevel) key = on ? "audio.noise_surface.level" : "audio.noise_surface.level_off";
-            else if (lever.Key == "model") key = on ? "audio.noise_surface.lever_model" : "audio.noise_surface.lever_choice_off";
+            else if (lever.Key == "model")
+                // The delay is only said to have changed between two models that
+                // have different ones; the same sentence without it is transmit's.
+                key = !on ? "audio.noise_surface.lever_choice_off"
+                    : ModelDelayDiffers(e.Id, choiceBefore, ChoiceOf(lever)) ? "audio.noise_surface.lever_model" : "audio.noise_surface.tx.lever_model";
             else if (lever.Descriptor is { Kind: EngineSettingKind.Choice }) key = on ? "audio.noise_surface.lever_choice" : "audio.noise_surface.lever_choice_off";
             else key = on ? "audio.noise_surface.lever" : "audio.noise_surface.lever_off";
-            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", leverName.ToLowerInvariant()), ("value", value)), SpeechSubject.NoiseLevel);
+            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", LeverAfterEngine(name, leverName)), ("value", value)), SpeechSubject.NoiseLevel);
         }
 
         /// <summary>Say a lever's name and value, changing nothing (the layer's Tab, a Home field gaining focus).</summary>
@@ -942,6 +958,35 @@ namespace JJFlexWpf
         }
 
         public void SpeakActive() => Say(ActiveSummary(), SpeechSubject.NoiseActiveSummary);
+
+        /// <summary>
+        /// An engine's name with its state, as a list's row says it (#158,
+        /// #1552): a radio engine is on or off; a computer engine is one of a
+        /// group, so it is selected or unselected, or the summary's own words
+        /// when it is chosen and not running yet. A choice kept in a group that
+        /// is off is not selected. Null for a radio engine on transmit, which
+        /// has none.
+        /// </summary>
+        public string? EngineRowText(string id, DenoiseDirection direction)
+        {
+            var e = _catalog.Find(id);
+            if (e == null) return null;
+            string name = Lexicon.Get(e.LabelKey);
+            if (e.Factory == null && e.Side != DenoiseSide.Radio) return L("audio.noise_help.row.unavailable", ("engine", name)).TrimEnd('.');
+            if (!e.Serves(direction)) return null;
+            bool transmit = direction == DenoiseDirection.Transmit;
+            if (e.Side == DenoiseSide.Radio) return ValueSubLayer.OnOffName(name, IsOn(id));
+            bool selected = transmit ? TransmitIsOn(id) : IsOn(id);
+            if (selected)
+            {
+                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
+                var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);
+                if (!transmit && _radio() is { PcAudioOn: false }) return L("audio.noise_surface.active.waiting_pc_audio", ("engine", name)).TrimEnd('.');
+                if (running != null && running.ProcessingEngineId != id) return L("audio.noise_surface.active.waiting", ("engine", name));
+            }
+            return L("leader.help.list.name_state", ("name", name),
+                ("state", L(selected ? "audio.noise_help.row.selected" : "audio.noise_help.row.unselected")));
+        }
 
         /// <summary>
         /// The two facts the summary's main levers leave out (Track E follow-up

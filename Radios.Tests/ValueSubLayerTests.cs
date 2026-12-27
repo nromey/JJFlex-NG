@@ -2911,7 +2911,8 @@ namespace Radios.Tests
             // duplicate builder Track I wrote is gone (#524).
             // Present takes the layer's gating since #741, so the list window
             // lifts the keys this radio cannot use as the spoken form does.
-            Assert.Contains("KeyLayerHelp.Present(context, lifted)", source);
+            // Since #158 it also takes the live layer, so the list can work its keys.
+            Assert.Contains("KeyLayerHelp.Present(context, lifted, layer == null ? null : new LayerListHost(this, layer, context))", source);
             Assert.Contains("Dialogs.KeyExplorerDialog.Open(context)", source);
             Assert.Contains("KeyLayerHelp.SpokenList(KeyInventory.AudioLayerContext)", source);
             Assert.Contains("KeyLayerHelp.SpokenList(KeyInventory.FilterLayerContext)", source);
@@ -3516,10 +3517,12 @@ namespace Radios.Tests
         public void Only_the_dialog_window_handlers_pass_the_dialog_route_and_the_verdict_does_not_ask_it()
         {
             // #778b, Codex F1 (round two) and B2 (round three). Which route a
-            // press comes by is the fromDialog argument: exactly two call sites
-            // pass true, both reached only from the Window class handlers
+            // press comes by is the fromDialog argument. Three call sites pass
+            // true: two reached only from the Window class handlers
             // (AnyWindowPreviewKeyDown and DispatchFromDialogWindow), which never
-            // run for the main window, a UserControl in the shell's ElementHost.
+            // run for the main window, a UserControl in the shell's ElementHost;
+            // and the layer's key list, itself a window, for a key pressed in it
+            // (LayerListHost, #158).
             // The shell, the main window and the WinForms log form all call the
             // public one-argument DoCommand, which is fromDialog: false. Round
             // two decided "acts in place" from that flag, and the log form made
@@ -3527,7 +3530,8 @@ namespace Radios.Tests
             // three the verdict does not ask the route at all; this pin records
             // who is on which route so nobody is tempted to bring it back.
             string commands = ReadSource("JJFlexWpf/KeyCommands.cs");
-            Assert.Equal(2, Regex.Matches(commands, @"fromDialog: true\)").Count);
+            Assert.Equal(3, Regex.Matches(commands, @"fromDialog: true\)").Count);
+            Assert.Contains(": _owner.DoCommand(chord, fromDialog: true));", commands);
             Assert.Contains("public bool DoCommand(Keys k) => DoCommand(k, fromDialog: false);", commands);
             Assert.Contains("if (kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true))", commands);
             Assert.Contains("return DoCommand(k, fromDialog: true);", commands);

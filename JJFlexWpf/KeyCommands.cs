@@ -4176,14 +4176,13 @@ public class KeyCommands
         }
         else if (KeyHelpSurfaces.IsOpen && !kc._leaderKeyActive)
         {
-            // Sprint 44 Track K: a key help surface is open over a persistent
-            // mode (volume mode, a value sub-layer). The surface owns the
-            // keyboard — its arrows move its rows, its letters jump, its
-            // Escape closes IT — and the mode is still there when it closes.
-            // Without this, a list of volume mode's keys opened from inside
-            // volume mode would have its arrows adjust the volume. Only the
-            // one-shot leader still tunnels, so Ctrl+J inside the surface
-            // works exactly as it does in every other dialog.
+            // Sprint 44 Track K: a key help surface is open over a live layer.
+            // The surface is asked first: its arrows move its rows and its
+            // Escape closes IT. A layer's key list then sends the layer's own
+            // keys on to the layer (LayerKeyList, #158, ruled 2026-12-27);
+            // the explorer keeps them all. Only the one-shot leader still
+            // tunnels, so Ctrl+J inside the surface works exactly as it does
+            // in every other dialog.
             return;
         }
         var raw = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
@@ -6377,6 +6376,7 @@ public class KeyCommands
             DescribeUnavailableHere = LayerKeyUnavailableHere,
             HostKeys = k => LayerSliceJump(k) || keys.Handle(k),
             ShiftAltKeys = keys.HandleShiftAlt,
+            StatedNameNow = keys.StatedName,
             MeansSomethingOutside = MeansSomethingOutsideTheLayer,
             DescribeNearMiss = key => LayerNearMiss(KeyInventory.NoiseLayerContext, key),
             DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.NoiseLayerContext, key, why),
@@ -7048,8 +7048,83 @@ public class KeyCommands
         var lifted = gating?.Invoke();
         _context.Trace("Layer help list: " + context
             + (lifted == null ? "" : " (" + lifted.UnavailableKeys.Count + " key(s) lifted as unavailable)"));
-        OnMainDispatcher(() => KeyLayerHelp.Present(context, lifted));
+        var layer = _valueLayer;
+        OnMainDispatcher(() =>
+        {
+            KeyLayerHelp.Present(context, lifted, layer == null ? null : new LayerListHost(this, layer, context));
+            SayLayerStillActive(layer, context);
+        });
         return true;
+    }
+
+    /// <summary>
+    /// The live layer behind its key list (#158): a key pressed there goes to
+    /// the layer's own handler, by the road a key pressed in the layer takes.
+    /// </summary>
+    private sealed class LayerListHost : ILayerListHost
+    {
+        private readonly KeyCommands _owner;
+        private readonly Radios.ValueSubLayer _layer;
+        private readonly string _context;
+
+        internal LayerListHost(KeyCommands owner, Radios.ValueSubLayer layer, string context)
+        {
+            _owner = owner;
+            _layer = layer;
+            _context = context;
+        }
+
+        public bool IsLive => ReferenceEquals(_owner._valueLayer, _layer) && _layer.IsLive;
+
+        // An Alt chord is the layer's only where the layer binds it (the noise
+        // layer's Shift+Alt keys); the rest are the window's, whose buttons
+        // are Alt+C and Alt+X.
+        public bool Press(Keys chord) => IsLive
+            && ((chord & Keys.Alt) != 0
+                ? _owner.DoValueLayerKey(chord, firstRefusalOnly: true) != Radios.ValueLayerKeyResult.PassThrough
+                : _owner.DoCommand(chord, fromDialog: true));
+
+        public string? StatedName(Keys chord, string name) => IsLive ? _layer.StatedName(chord, name) : null;
+
+        public void OpenExplorer() => _owner.TryOpenLayerExplorer(_context);
+    }
+
+    /// <summary>
+    /// How long after a help surface closes the layer says it is still active:
+    /// long enough for the window to have gone and the reader to have started
+    /// on where focus landed, so this queues behind it.
+    /// </summary>
+    private static readonly TimeSpan LayerActiveDelay = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>
+    /// "Tuning layer active", last of all, after its key list or the explorer
+    /// closes with the layer still open (#1544, ruled by Noel 2026-12-27).
+    /// Queued and not interrupting, so it follows what the reader and Home say
+    /// about where the operator came back to. The "Listening on" line gives way
+    /// to it (<c>MainWindow.RunReturnToAppLanding</c>). Silent when another
+    /// help surface has opened, which says this itself when it closes.
+    /// </summary>
+    private void SayLayerStillActive(Radios.ValueSubLayer? layer, string context)
+    {
+        if (layer == null) return;
+
+        void Say()
+        {
+            if (!ReferenceEquals(_valueLayer, layer) || !layer.IsLive || KeyHelpSurfaces.IsOpen) return;
+            Radios.ScreenReaderOutput.Speak(
+                Radios.Lexicon.Get("leader.help.layer_active", ("layer", KeyLayerHelp.LayerTitle(context))),
+                Radios.Speech.SpeechIntent.Queue, Radios.VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.LayerActive,
+                stillValid: () => ReferenceEquals(_valueLayer, layer) && layer.IsLive);
+        }
+
+        var mw = _context.GetMainWindow();
+        if (mw == null) { Say(); return; }   // no window to settle: the windowless tests
+        var timer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle, mw.Dispatcher)
+        { Interval = LayerActiveDelay };
+        timer.Tick += (_, _) => { timer.Stop(); Say(); };
+        timer.Start();
     }
 
     /// <summary>
@@ -7066,7 +7141,12 @@ public class KeyCommands
     private bool TryOpenLayerExplorer(string context)
     {
         _context.Trace("Layer explorer: " + context);
-        OnMainDispatcher(() => Dialogs.KeyExplorerDialog.Open(context));
+        var layer = _valueLayer;
+        OnMainDispatcher(() =>
+        {
+            Dialogs.KeyExplorerDialog.Open(context);
+            SayLayerStillActive(layer, context);
+        });
         return true;
     }
 

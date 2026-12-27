@@ -2841,6 +2841,7 @@ public partial class MainWindow : UserControl
         // (MainWindow.CallsignReminder.cs, _arrivalJustReplayed).
         bool arrivalJustReplayed = TakeArrivalJustReplayed();
         var rig = RigControl;
+        if (rig != null && KeyCommands.AValueLayerIsLive) return; // a layer's key list closed: "layer active" is the last word (#1544)
         if (rig != null && rig.MyNumSlices > 0)
         {
             // Compact status on return — but only once the radio's slice
