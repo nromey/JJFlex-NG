@@ -100,6 +100,7 @@ namespace JJFlexWpf
         private const int VK_MENU = 0x12;
         private const int VK_LSHIFT = 0xA0;
         private const int VK_RSHIFT = 0xA1;
+        private const uint LLKHF_INJECTED = 0x10;
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
         private static LowLevelKeyboardProc? _hookProc;   // held so the unmanaged side keeps a live target
@@ -402,22 +403,6 @@ namespace JJFlexWpf
                     _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
         }
 
-        // Synchronous hook probes run without a dispatcher. A queued
-        // consumer must always supply the request from its own event.
-        private static SystemWideLayerRequest? UnqueuedRequest =>
-            _ui == null ? _decider.PendingRequest : null;
-
-        internal static IReadOnlyList<SystemWideHeldKey>? TakeHeldKeys()
-        {
-            lock (_gate) return UnqueuedRequest is { } request ? TakeHeldKeys(request) : null;
-        }
-
-        internal static void DropHeldKeys()
-        {
-            lock (_gate)
-                if (UnqueuedRequest is { } request) DropHeldKeys(request);
-        }
-
         /// <summary>
         /// Called on the dispatcher with the complete hook decision. An old
         /// callback cannot open a cancelled or superseded window. Part two
@@ -453,10 +438,7 @@ namespace JJFlexWpf
         internal static void DropHeldKeys(SystemWideLayerRequest request)
         {
             lock (_gate)
-            {
-                if (request != _decider.PendingRequest) return;
-                _decider.DropHeldKeys(request);
-            }
+                if (!_decider.DropHeldKeys(request)) return;
             Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
         }
 
@@ -602,8 +584,13 @@ namespace JJFlexWpf
                     // Bare Control observes its own edge after the decision.
                     IntPtr under = isDown && _decider.Waiting ? GetForegroundWindow() : IntPtr.Zero;
                     secondKeyPid = ProcessOf(under);
+                    // A key already down in Windows' eyes, before this event
+                    // counts, was pressed in the other program.
+                    bool holding = isDown && _decider.HoldingAt(now);
                     _decider.NoteMoment(now, secondKeyPid != (uint)_ownPid,
-                        isDown && _decider.HoldingAt(now) ? ShiftSideAtTheHook() : ShiftSide.None, under);
+                        holding ? ShiftSideAtTheHook() : ShiftSide.None, under,
+                        madeUp: (data.flags & LLKHF_INJECTED) != 0,
+                        alreadyDown: holding && (GetAsyncKeyState((int)data.vkCode) & 0x8000) != 0);
 
                     d = _decider.Decide(data.vkCode, isDown, held);
                     // Every edge, passed or swallowed, in the order it came: the

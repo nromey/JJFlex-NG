@@ -31,16 +31,23 @@ namespace Radios.Tests
             public readonly SystemWideKeyDecider D = new() { Set = SystemWideKeySet.Defaults };
             public long Now = 1000;
             public bool Outside = true;
+            public SystemWideLayerRequest? Request;
 
             public Hook(params Keys[] doors) => D.LayerDoors = new HashSet<Keys>(doors);
 
             public SystemWideDecision Down(uint vk, SystemWideModifiers m = default, ShiftSide side = ShiftSide.None) => Feed(vk, true, m, side);
             public SystemWideDecision Up(uint vk, SystemWideModifiers m = default) => Feed(vk, false, m, ShiftSide.None);
-            public SystemWideDecision Feed(uint vk, bool down, SystemWideModifiers m, ShiftSide side)
+            public SystemWideDecision Feed(uint vk, bool down, SystemWideModifiers m, ShiftSide side,
+                bool madeUp = false, bool alreadyDown = false)
             {
-                D.NoteMoment(Now, Outside, side);
-                return D.Decide(vk, down, m);
+                D.NoteMoment(Now, Outside, side, madeUp: madeUp, alreadyDown: alreadyDown);
+                var d = D.Decide(vk, down, m);
+                Request = d.Request ?? Request;
+                return d;
             }
+
+            public IReadOnlyList<SystemWideHeldKey>? Take() => D.TakeHeldKeys(Request!, Now);
+            public void Drop() => D.DropHeldKeys(Request!);
 
             /// <summary>JJ key, then the second key, both let go.</summary>
             public Hook Open(uint door = VK_T)
@@ -86,7 +93,7 @@ namespace Radios.Tests
                 new SystemWideHeldKey(Keys.Right | Keys.Shift, ShiftSide.Left),
                 new SystemWideHeldKey(Keys.Right | Keys.Shift, ShiftSide.Right),
                 new SystemWideHeldKey(Keys.D7 | Keys.Control, ShiftSide.None),
-            }, h.D.TakeHeldKeys(h.Now));
+            }, h.Take());
         }
 
         [Fact]
@@ -141,9 +148,9 @@ namespace Radios.Tests
             var h = Live().Open();
             h.Down(VK_X);
             h.Up(VK_X);
-            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Single(h.Take()!);
             h.AssertPasses(VK_X);
-            Assert.Null(h.D.TakeHeldKeys(h.Now));   // and there is nothing to take twice
+            Assert.Null(h.Take());   // and there is nothing to take twice
         }
 
         [Fact]
@@ -152,9 +159,9 @@ namespace Radios.Tests
             var h = Live().Open();
             h.Down(VK_X);
             h.Up(VK_X);
-            h.D.DropHeldKeys();
+            h.Drop();
             h.AssertPasses(VK_X);
-            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.Null(h.Take());
         }
 
         [Fact]
@@ -166,7 +173,7 @@ namespace Radios.Tests
             Assert.True(h.Up(VK_X).Swallow);
             h.Now += 1;
             h.AssertPasses(VK_X);
-            Assert.Null(h.D.TakeHeldKeys(h.Now));   // too late is a failure, not a short list
+            Assert.Null(h.Take());   // too late is a failure, not a short list
             Assert.Equal(500, SystemWideKeyBridge.BridgeMs);
         }
 
@@ -176,7 +183,7 @@ namespace Radios.Tests
             var h = Live().Open();
             h.Down(VK_X);
             h.Now += SystemWideKeyBridge.BridgeMs;
-            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.Null(h.Take());
         }
 
         [Fact]
@@ -185,7 +192,7 @@ namespace Radios.Tests
             var h = Live().Open();
             h.Down(VK_X);
             h.D.Reset();
-            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.Null(h.Take());
             h.AssertPasses(VK_X);
         }
 
@@ -201,21 +208,20 @@ namespace Radios.Tests
             Assert.True(h.Up(VK_K).Swallow);
             h.Now += 100;
             h.AssertPasses(VK_A);
-            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.Null(h.Take());
             Assert.NotEqual(SystemWideAction.LeaderKey, second.Action);
         }
 
         [Fact]
-        public void A_press_already_sent_to_the_other_program_stays_there_until_up()
+        public void A_key_already_down_in_the_other_program_stays_with_it()
         {
             var h = Live();
             Assert.Equal(SystemWideDecision.Pass, h.Down(VK_A));
             h.Open();
-            Assert.True(h.D.HoldingAt(h.Now));
-            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_A));
+            Assert.Equal(SystemWideDecision.Pass, h.Feed(VK_A, true, Nothing, ShiftSide.None, alreadyDown: true));
             Assert.Equal(SystemWideDecision.Pass, h.Up(VK_A));
-            Assert.True(h.Down(VK_A, ShiftOnly).Swallow);
-            Assert.Equal(Keys.Shift | Keys.A, Assert.Single(h.D.TakeHeldKeys(h.Now)!).Key);
+            Assert.True(h.Down(VK_A, ShiftOnly).Swallow);          // let go and pressed again, it is the layer's
+            Assert.Equal(Keys.Shift | Keys.A, Assert.Single(h.Take()!).Key);
         }
 
         [Fact]
@@ -241,9 +247,9 @@ namespace Radios.Tests
         {
             var h = Live().Open();
             Assert.True(h.Down(VK_A).Swallow);
-            h.D.DropHeldKeys();
+            h.Drop();
             h.Open();
-            Assert.Empty(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Empty(h.Take()!);
             Assert.Equal(SystemWideDecision.Eat, h.Down(VK_A));
             Assert.True(h.Up(VK_A).Swallow);
             h.AssertPasses(VK_A);
@@ -282,7 +288,7 @@ namespace Radios.Tests
             h.D.Set = SystemWideKeySet.Defaults;
             h.AssertPasses(VK_A);
             Assert.False(h.D.HoldingAt(h.Now));
-            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.Null(h.Take());
         }
 
         [Theory]
@@ -343,7 +349,7 @@ namespace Radios.Tests
             var h = Live().Open();
             h.Down(VK_RIGHT);
             Assert.True(h.Down(VK_RIGHT).Swallow);    // a repeat during the bridge is eaten, and not counted as a press
-            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Single(h.Take()!);
             Assert.Equal(SystemWideDecision.Pass, h.Down(VK_RIGHT));
             Assert.Equal(SystemWideDecision.Pass, h.Up(VK_RIGHT));
         }
@@ -355,7 +361,7 @@ namespace Radios.Tests
         {
             var h = Live().Open();
             h.Down(VK_X);
-            if (byTheClock) h.Now += SystemWideKeyBridge.BridgeMs; else h.D.DropHeldKeys();
+            if (byTheClock) h.Now += SystemWideKeyBridge.BridgeMs; else h.Drop();
             for (int i = 0; i < 5; i++) Assert.True(h.Down(VK_X).Swallow);
             h.AssertPasses(VK_A);                     // another key is a new press, and goes through
             Assert.True(h.Up(VK_X).Swallow);
@@ -369,7 +375,7 @@ namespace Radios.Tests
             h.Down(VK_J, CtrlShift);
             h.Up(VK_J);
             h.Down(VK_T);
-            Assert.NotNull(h.D.TakeHeldKeys(h.Now));
+            Assert.NotNull(h.Take());
             Assert.True(h.Down(VK_T).Swallow);
             Assert.True(h.Up(VK_T).Swallow);
         }
@@ -381,7 +387,7 @@ namespace Radios.Tests
             // look like a first Ctrl+Space, which is push to talk there.
             var h = Live().Open();
             h.Down(VK_SPACE, CtrlOnly);
-            Assert.Equal(Keys.Space | Keys.Control, Assert.Single(h.D.TakeHeldKeys(h.Now)!).Key);
+            Assert.Equal(Keys.Space | Keys.Control, Assert.Single(h.Take()!).Key);
             Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
             Assert.True(h.Up(VK_SPACE).Swallow);
             h.AssertPasses(VK_SPACE);                 // a fresh press is the window's own business
@@ -419,7 +425,7 @@ namespace Radios.Tests
                 SystemWideAction.LockToggle, SystemWideAction.LeaderArmed, SystemWideAction.LeaderKey,
                 SystemWideAction.LeaderArmed, SystemWideAction.LeaderCancelled,
             }, seen);
-            Assert.Empty(with.D.TakeHeldKeys(with.Now)!);
+            Assert.Null(with.Take());   // the last key was Escape, which cancels the layer
         }
 
         [Fact]
@@ -431,8 +437,8 @@ namespace Radios.Tests
                 Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
                 h.Open();
                 h.Down(VK_X);
-                if (ending == "taken") h.D.TakeHeldKeys(h.Now);
-                if (ending == "dropped") h.D.DropHeldKeys();
+                if (ending == "taken") h.Take();
+                if (ending == "dropped") h.Drop();
                 if (ending == "too late") h.Now += SystemWideKeyBridge.BridgeMs;
                 var up = h.Up(VK_SPACE);
                 Assert.True(up.Action == SystemWideAction.PttUp && up.Swallow && !h.D.PttHeld, ending);
@@ -448,8 +454,8 @@ namespace Radios.Tests
         {
             var h = Live().Open();
             Assert.True(h.Down(VK_SPACE).Swallow);
-            if (ending == "taken") Assert.Single(h.D.TakeHeldKeys(h.Now)!);
-            if (ending == "dropped") h.D.DropHeldKeys();
+            if (ending == "taken") Assert.Single(h.Take()!);
+            if (ending == "dropped") h.Drop();
             if (ending == "expired") h.Now += SystemWideKeyBridge.BridgeMs;
             Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlAlt));
             Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, AltShift));
@@ -474,7 +480,7 @@ namespace Radios.Tests
             };
             h.Open();
             Assert.True(h.Down(VK_X).Swallow);
-            if (take) Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            if (take) Assert.Single(h.Take()!);
             Assert.Equal(SystemWideDecision.Eat, h.Down(VK_X, AltShift));
             Assert.Equal(SystemWideDecision.Eat, h.Down(VK_X, CtrlAlt));
             h.Up(VK_X);
@@ -482,42 +488,95 @@ namespace Radios.Tests
             Assert.Equal(SystemWideAction.PttUp, h.Up(VK_X).Action);
         }
 
-        [Fact]
-        public void A_pair_started_at_the_hook_can_finish_in_the_window_after_hook_loss()
-        {
-            var h = Live().Open();
-            Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
-            Assert.True(h.Up(VK_SPACE).Swallow);
-            h.D.Reset();
-            Assert.True(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 512));
-            Assert.True(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 516));
-            Assert.True(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 766));
-            Assert.True(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 770));
-            Assert.False(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 770 + PttHoldSpan.ContinuesWithinMs));
-            Assert.False(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 3000));
-        }
+        // ── a lost up, and a hold under JAWS ─────────────────────────────
 
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void A_quick_Space_pair_does_not_release_the_hold_to_the_window(bool reset)
+        public void A_Space_whose_release_was_lost_does_not_cost_the_next_push_to_talk(bool heldByTheBridge)
         {
-            var h = Live().Open();
-            Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
-            h.Now += 4;
-            Assert.True(h.Up(VK_SPACE).Swallow);
-            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
-            if (reset) h.D.Reset();
-            foreach (int gap in new[] { 512, 250, 250 })
-            {
-                h.Now += gap;
-                Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlOnly));
-                h.Now += 4;
-                Assert.True(h.Up(VK_SPACE).Swallow);
-            }
+            // The lock screen or an administrator's window took the up.
+            var h = Live();
+            if (heldByTheBridge) h.Open();
+            Assert.Equal(heldByTheBridge, h.Down(VK_SPACE).Swallow);
             h.Now += PttHoldSpan.ContinuesWithinMs;
             Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
             Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
+        }
+
+        [Fact]
+        public void A_quick_tap_of_Space_in_the_bridge_does_not_cost_the_next_push_to_talk()
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_SPACE).Swallow);
+            h.Now += 20;
+            Assert.True(h.Up(VK_SPACE).Swallow);
+            h.Now += 20;
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+        }
+
+        /// <summary>
+        /// A Space held for 1.46 seconds under JAWS, as recorded 2026-12-27: a
+        /// real down for every repeat, each followed by a made-up down and up,
+        /// then one real up. Offsets in milliseconds from the first down.
+        /// </summary>
+        private static IEnumerable<(int Ms, bool Down, bool MadeUp)> JawsHold()
+        {
+            for (int i = 0; i <= 30; i++)
+            {
+                int at = i == 0 ? 0 : 515 + 31 * (i - 1);
+                yield return (at, true, false);
+                yield return (at + 4, true, true);
+                yield return (at + 5, false, true);
+            }
+            yield return (1460, false, false);
+        }
+
+        [Theory]
+        [MemberData(nameof(JawsHoldCases))]
+        public void A_Ctrl_Space_held_under_JAWS_is_eaten_whole_and_handed_over_once(string hookSees, string ending, int hookLostAt)
+        {
+            var stream = JawsHold().Where(e => hookSees switch
+            {
+                "everything" => true,
+                "the keyboard" => !e.MadeUp,      // we are asked first, and eat what JAWS would have answered
+                _ => e.MadeUp,                    // JAWS is asked first, and only its own events reach us
+            }).ToList();
+            var h = Live().Open();
+            long start = h.Now;
+            int handedOver = 0;
+            bool ended = false, lost = false;
+            foreach (var (ms, down, madeUp) in stream)
+            {
+                h.Now = start + ms;
+                if (!lost && ms >= hookLostAt) { lost = true; h.D.Reset(); }
+                // With the hook gone it is our window that is asked.
+                Assert.True(lost ? h.D.RetainedSpaceAfterHookLoss(down, h.Now)
+                                 : SystemWideDecision.Eat.Equals(h.Feed(VK_SPACE, down, CtrlOnly, ShiftSide.None, madeUp)),
+                    $"{ms} ms {(down ? "down" : "up")} {(madeUp ? "made up" : "real")}");
+                if (ended || lost) continue;
+                ended = true;
+                if (ending == "taken") handedOver = h.Take()!.Count;
+                if (ending == "dropped") h.Drop();
+            }
+            Assert.Equal(ending == "taken" ? 1 : 0, handedOver);
+
+            // And then the next push to talk is a push to talk: at once when
+            // the real up was seen, else when the hold can no longer go on.
+            if (lost || hookSees == "JAWS only") h.Now += PttHoldSpan.ContinuesWithinMs;
+            if (lost) Assert.False(h.D.RetainedSpaceAfterHookLoss(true, h.Now));
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+            Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
+        }
+
+        public static TheoryData<string, string, int> JawsHoldCases()
+        {
+            var cases = new TheoryData<string, string, int>();
+            foreach (string sees in new[] { "everything", "the keyboard", "JAWS only" })
+                foreach (string ending in new[] { "open until it expires", "taken", "dropped" })
+                    foreach (int lostAt in new[] { int.MaxValue, 30, 700 })
+                        cases.Add(sees, ending, lostAt);
+            return cases;
         }
     }
 }

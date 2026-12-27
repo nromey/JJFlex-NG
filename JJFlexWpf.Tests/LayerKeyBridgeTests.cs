@@ -32,6 +32,9 @@ public sealed class LayerKeyBridgeTests : IDisposable
     private static readonly SystemWideKeyDecider Decider =
         (SystemWideKeyDecider)typeof(SystemWideKeys).GetField("_decider", Any)!.GetValue(null)!;
 
+    private SystemWideLayerRequest _request = null!;
+    private IReadOnlyList<SystemWideHeldKey>? Take() => SystemWideKeys.TakeHeldKeys(_request);
+
     public LayerKeyBridgeTests()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
@@ -93,11 +96,11 @@ public sealed class LayerKeyBridgeTests : IDisposable
         Door();
         Assert.True(Press(VkF21));
         Assert.True(Lift(VkF21));
-        var keys = SystemWideKeys.TakeHeldKeys();
+        var keys = Take();
         Assert.Equal(Keys.F21, Assert.Single(keys!).Key & Keys.KeyCode);
         Assert.False(Press(VkF21));
         Assert.False(Lift(VkF21));
-        Assert.Null(SystemWideKeys.TakeHeldKeys());
+        Assert.Null(Take());
     }
 
     [Fact]
@@ -105,11 +108,25 @@ public sealed class LayerKeyBridgeTests : IDisposable
     {
         Door();
         Assert.True(Press(VkF21));
-        SystemWideKeys.DropHeldKeys();
+        SystemWideKeys.DropHeldKeys(_request);
         Assert.True(Press(VkF21));      // its repeat
         Assert.True(Lift(VkF21));
         Assert.False(Press(VkF21));
         Assert.False(Lift(VkF21));
+    }
+
+    [Fact]
+    public void The_hook_tells_a_made_up_Space_up_from_a_real_one()
+    {
+        Door();
+        Assert.True(Press((uint)Keys.Space));
+        SystemWideKeys.DropHeldKeys(_request);
+        Assert.True(Callback(WmKeyDown, (uint)Keys.Space, flags: 0x10));
+        Assert.True(Callback(WmKeyUp, (uint)Keys.Space, flags: 0x10));
+        Assert.True(Press((uint)Keys.Space));     // still the same hold
+        Assert.True(Lift((uint)Keys.Space));
+        Assert.False(Press((uint)Keys.Space));
+        Assert.False(Lift((uint)Keys.Space));
     }
 
     [Fact]
@@ -122,7 +139,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
         Assert.True(Lift(VkF24));
         Assert.False(Decider.PttHeld);
         Assert.True(Lift(VkF21));
-        Assert.Equal(Keys.F21, Assert.Single(SystemWideKeys.TakeHeldKeys()!).Key & Keys.KeyCode);
+        Assert.Equal(Keys.F21, Assert.Single(Take()!).Key & Keys.KeyCode);
     }
 
     [Fact]
@@ -132,9 +149,23 @@ public sealed class LayerKeyBridgeTests : IDisposable
         Door();
         Assert.True(Press(VkF21));
         Decider.Reset();
-        Assert.Null(SystemWideKeys.TakeHeldKeys());
+        Assert.Null(Take());
         Assert.False(Press(VkF21));
         Assert.False(Lift(VkF21));
+    }
+
+    [Fact]
+    public void The_hook_records_the_window_in_front_as_the_one_to_go_back_to()
+    {
+        // The real window in front at the desk, which may change under us:
+        // only a door with the same one before and after it proves anything.
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            Decider.Reset();
+            IntPtr front = GetForegroundWindow();
+            Door();
+            return front != IntPtr.Zero && front == GetForegroundWindow() && _request.ReturnWindow == front;
+        }, TimeSpan.FromSeconds(10)), "the request never held the window in front");
     }
 
     [Fact]
@@ -179,22 +210,30 @@ public sealed class LayerKeyBridgeTests : IDisposable
     public void The_host_ends_capture_but_keeps_a_Space_that_the_window_must_ignore(string path)
     {
         var fault = typeof(SystemWideKeys).GetField("_faulted", Any)!;
+        var hook = typeof(SystemWideKeys).GetField("_hookHandle", Any)!;
         object? saved = fault.GetValue(null);
         try
         {
             Door();
             Assert.True(Press((uint)Keys.Space));
             Assert.True(Decider.HoldingAt(Environment.TickCount64));
+            // While the hook lives it eats this Space itself, and a window
+            // that asks is told no. (No hook runs: only its handle is set.)
+            hook.SetValue(null, (IntPtr)1);
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
+            if (path != "Fault") hook.SetValue(null, IntPtr.Zero);
             var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
             typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
             Assert.False(Decider.HoldingAt(Environment.TickCount64));
-            Assert.Null(SystemWideKeys.TakeHeldKeys());
+            Assert.Null(Take());
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
-            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+            Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));   // an up alone does not end it here
         }
         finally
         {
+            hook.SetValue(null, IntPtr.Zero);
             fault.SetValue(null, saved);
             Decider.NoteMoment(Environment.TickCount64 + 2000, false, ShiftSide.None);
             Decider.Decide((uint)Keys.Space, false, default);
@@ -204,14 +243,18 @@ public sealed class LayerKeyBridgeTests : IDisposable
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
     private static bool NoModifierIsDown() =>
         ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12)) & 0x8000) == 0;
 
-    private static void Door()
+    private void Door()
     {
         Assert.True(Press(VkF23));
         Assert.True(Lift(VkF23));
         Assert.True(Press(VkF22));
+        _request = Decider.PendingRequest!;
         Assert.True(Lift(VkF22));
     }
 
@@ -219,13 +262,14 @@ public sealed class LayerKeyBridgeTests : IDisposable
     private static bool Lift(uint vk) => Callback(WmKeyUp, vk);
 
     /// <summary>True when the callback kept the key from the program in front.</summary>
-    private static bool Callback(int message, uint vk)
+    private static bool Callback(int message, uint vk, int flags = 0)
     {
         IntPtr record = Marshal.AllocHGlobal(32);
         try
         {
             for (int i = 0; i < 32; i += 4) Marshal.WriteInt32(record, i, 0);
             Marshal.WriteInt32(record, 0, (int)vk);
+            Marshal.WriteInt32(record, 8, flags);
             Marshal.WriteInt32(record, 12, Environment.TickCount);
             var callback = typeof(SystemWideKeys).GetMethod("HookCallback", Any)!;
             return (IntPtr)callback.Invoke(null, new object[] { 0, (IntPtr)message, record })! == (IntPtr)1;

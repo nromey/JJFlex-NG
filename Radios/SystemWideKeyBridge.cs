@@ -49,8 +49,17 @@ namespace Radios
     /// <para>
     /// <b>Dropped, never given back.</b> When nobody took the keys in time
     /// they are thrown away: typed back late into a contest logger they would
-    /// become part of a callsign. A key still down at that moment stays ours
-    /// until it comes up, or its repeats would run into the logger.
+    /// become part of a callsign.
+    /// </para>
+    /// <para>
+    /// <b>A key held here is ours until it really comes up</b>, or until
+    /// <see cref="PttHoldSpan.ContinuesWithinMs"/> passes with no event for it,
+    /// because an up can be lost (the lock screen, an administrator's window).
+    /// Until then its repeats never run into the logger and never become push
+    /// to talk or the lock. A made-up Space up is not a real one: JAWS sends a
+    /// made-up down and up for every repeat of a held Space (measured
+    /// 2026-12-27). Made-up keys are never ignored, only not believed about
+    /// that: when JAWS sees the keyboard before us they are the only ones we get.
     /// </para>
     /// <para>
     /// Pure and not thread-safe: <see cref="SystemWideKeyDecider"/> owns it,
@@ -64,9 +73,7 @@ namespace Radios
 
         private const uint VK_SPACE = 0x20;
 
-        // A null owner means the first down went through. A request owns
-        // its presses through their ups, even after another request opens.
-        private readonly Dictionary<uint, SystemWideLayerRequest?> _down = new();
+        private readonly Dictionary<uint, (SystemWideLayerRequest Owner, long LastMs)> _down = new();
         internal SystemWideLayerRequest? Pending { get; private set; }
 
         public bool IsOpenAt(long nowMs) => Pending != null && nowMs < Pending.DeadlineMs;
@@ -77,71 +84,40 @@ namespace Radios
             return Pending = new SystemWideLayerRequest(window, nowMs);
         }
 
-        // Classify repeats before looking at today's modifiers. After handoff
-        // an arrow may repeat into the window, but adding modifiers must never
-        // turn that press into a fresh system-wide command.
-        internal SystemWideDecision? Repeat(uint vk, long nowMs, bool transmitChord)
+        /// <summary>
+        /// Another event of a key already held here: true to eat it, false to
+        /// let it on into our window (its layer took the keys, so a held arrow
+        /// goes on tuning), null when the key is not ours. Asked before
+        /// anything looks at the modifiers. Space is never let on: Windows
+        /// never saw its press, so a repeat would reach our window as a new
+        /// Ctrl+Space, which keys the radio.
+        /// </summary>
+        internal bool? Eats(uint vk, bool isDown, bool madeUp, bool transmitChord, long nowMs)
         {
-            if (!_down.TryGetValue(vk, out var owner)) return null;
-            if (owner == null) return SystemWideDecision.Pass;
-            if (vk == VK_SPACE)
+            if (!_down.TryGetValue(vk, out var press)) return null;
+            bool space = vk == VK_SPACE;
+            if (isDown && nowMs - press.LastMs >= PttHoldSpan.ContinuesWithinMs)
             {
-                if (_spaceUpMs is long up)
-                {
-                    if (nowMs - up >= PttHoldSpan.ContinuesWithinMs)
-                    {
-                        _down.Remove(vk);
-                        return null;
-                    }
-                    SpaceDown(nowMs);
-                }
-                else _spaceRepeated = true;
+                _down.Remove(vk);
+                return null;
             }
-            return owner.Taken && vk != VK_SPACE && !transmitChord
-                ? SystemWideDecision.Pass : SystemWideDecision.Eat;
+            if (isDown || (space && madeUp)) _down[vk] = (press.Owner, nowMs);
+            else _down.Remove(vk);
+            return space || !press.Owner.Taken || transmitChord;
         }
 
         /// <summary>Only a new press unclaimed by the global roles gets here.</summary>
         internal bool TakesDown(uint vk, Keys chord, ShiftSide shift, long nowMs)
         {
-            var owner = IsOpenAt(nowMs) ? Pending : null;
-            _down[vk] = owner;
-            if (owner == null) return false;
-            owner.Held.Add(new SystemWideHeldKey(chord, shift));
-            if (vk == VK_SPACE) SpaceDown(nowMs);
+            if (!IsOpenAt(nowMs)) return false;
+            Pending!.Held.Add(new SystemWideHeldKey(chord, shift));
+            _down[vk] = (Pending, nowMs);
             return true;
         }
 
-        // A reader may send a very short down/up pair for each repeat. Keep
-        // the same gap as the transmit hold span. A continuous stream of
-        // downs before the up is an ordinary keyboard hold.
-        private long _spaceDownMs;
-        private long? _spaceUpMs;
-        private bool _spaceRepeated;
-
-        private void SpaceDown(long nowMs)
+        internal IReadOnlyList<SystemWideHeldKey>? Take(SystemWideLayerRequest request, long nowMs)
         {
-            _spaceDownMs = nowMs;
-            _spaceUpMs = null;
-            _spaceRepeated = false;
-        }
-
-        internal bool TakesUp(uint vk, long nowMs, bool enabled)
-        {
-            if (!_down.TryGetValue(vk, out var owner)) return false;
-            if (enabled && vk == VK_SPACE && owner != null && !_spaceRepeated &&
-                nowMs - _spaceDownMs < PttHoldFilter.ImplausibleReleaseMs)
-            {
-                _spaceUpMs = nowMs;
-                return true;
-            }
-            _down.Remove(vk);
-            return owner != null && (!owner.Taken || vk == VK_SPACE);
-        }
-
-        internal IReadOnlyList<SystemWideHeldKey>? Take(SystemWideLayerRequest? request, long nowMs)
-        {
-            if (request == null || request != Pending) return null;
+            if (request != Pending) return null;
             if (!IsOpenAt(nowMs))
             {
                 Drop();
@@ -165,9 +141,8 @@ namespace Radios
         internal void Reset()
         {
             Drop();
-            _down.TryGetValue(VK_SPACE, out var space);
-            _down.Clear();
-            if (space != null) _down.Add(VK_SPACE, space);
+            foreach (uint vk in _down.Keys)
+                if (vk != VK_SPACE) _down.Remove(vk);
         }
     }
 }
