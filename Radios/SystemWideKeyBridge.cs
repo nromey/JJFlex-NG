@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Windows.Forms;
 
@@ -10,6 +11,24 @@ namespace Radios
     /// by the time the layer gets the key.
     /// </summary>
     public readonly record struct SystemWideHeldKey(Keys Key, ShiftSide Shift);
+
+    /// <summary>
+    /// One outside door press. The queued callback keeps this object, so even
+    /// two presses over the same window in one clock tick have distinct owners.
+    /// </summary>
+    public sealed class SystemWideLayerRequest
+    {
+        internal SystemWideLayerRequest(IntPtr window, long nowMs)
+        {
+            ReturnWindow = window;
+            DeadlineMs = nowMs + SystemWideKeyBridge.BridgeMs;
+        }
+
+        public IntPtr ReturnWindow { get; }
+        public long DeadlineMs { get; }
+        internal readonly List<SystemWideHeldKey> Held = new();
+        internal bool Taken;
+    }
 
     /// <summary>
     /// The bridge (#749): from the moment a layer's door key is pressed in
@@ -45,76 +64,110 @@ namespace Radios
 
         private const uint VK_SPACE = 0x20;
 
-        private readonly List<SystemWideHeldKey> _held = new();
-        private readonly HashSet<uint> _down = new();   // held back, and not up yet
-        private bool _open;
-        private long _openedMs;
+        // A null owner means the first down went through. A request owns
+        // its presses through their ups, even after another request opens.
+        private readonly Dictionary<uint, SystemWideLayerRequest?> _down = new();
+        internal SystemWideLayerRequest? Pending { get; private set; }
 
-        /// <summary>True while a new key press would be held.</summary>
-        public bool IsOpenAt(long nowMs) => _open && nowMs - _openedMs < BridgeMs;
+        public bool IsOpenAt(long nowMs) => Pending != null && nowMs < Pending.DeadlineMs;
 
-        /// <summary>A layer's door key was pressed in another program. A second door starts a fresh bridge.</summary>
-        public void Open(long nowMs)
+        internal SystemWideLayerRequest Open(IntPtr window, long nowMs)
         {
-            _held.Clear();
-            _open = true;
-            _openedMs = nowMs;
+            Drop();
+            return Pending = new SystemWideLayerRequest(window, nowMs);
         }
 
-        /// <summary>
-        /// A key press nothing else claimed. True when it is ours: a new press
-        /// held for the layer, or a repeat of one that was. Repeats are not
-        /// kept; the key goes on repeating into our window.
-        /// </summary>
-        public bool TakesDown(uint vk, Keys chord, ShiftSide shift, long nowMs)
+        // Classify repeats before looking at today's modifiers. After handoff
+        // an arrow may repeat into the window, but adding modifiers must never
+        // turn that press into a fresh system-wide command.
+        internal SystemWideDecision? Repeat(uint vk, long nowMs, bool transmitChord)
         {
-            if (_down.Contains(vk)) return true;
-            if (!IsOpenAt(nowMs)) return false;
-            _down.Add(vk);
-            _held.Add(new SystemWideHeldKey(chord, shift));
+            if (!_down.TryGetValue(vk, out var owner)) return null;
+            if (owner == null) return SystemWideDecision.Pass;
+            if (vk == VK_SPACE)
+            {
+                if (_spaceUpMs is long up)
+                {
+                    if (nowMs - up >= PttHoldSpan.ContinuesWithinMs)
+                    {
+                        _down.Remove(vk);
+                        return null;
+                    }
+                    SpaceDown(nowMs);
+                }
+                else _spaceRepeated = true;
+            }
+            return owner.Taken && vk != VK_SPACE && !transmitChord
+                ? SystemWideDecision.Pass : SystemWideDecision.Eat;
+        }
+
+        /// <summary>Only a new press unclaimed by the global roles gets here.</summary>
+        internal bool TakesDown(uint vk, Keys chord, ShiftSide shift, long nowMs)
+        {
+            var owner = IsOpenAt(nowMs) ? Pending : null;
+            _down[vk] = owner;
+            if (owner == null) return false;
+            owner.Held.Add(new SystemWideHeldKey(chord, shift));
+            if (vk == VK_SPACE) SpaceDown(nowMs);
             return true;
         }
 
-        /// <summary>A key came up. True when its press was held back, so its release is ours too.</summary>
-        public bool TakesUp(uint vk) => _down.Remove(vk);
+        // A reader may send a very short down/up pair for each repeat. Keep
+        // the same gap as the transmit hold span. A continuous stream of
+        // downs before the up is an ordinary keyboard hold.
+        private long _spaceDownMs;
+        private long? _spaceUpMs;
+        private bool _spaceRepeated;
 
-        /// <summary>
-        /// The layer window has the keyboard: hand over the held keys, in
-        /// order, and stop holding, in one step. Null when it is too late,
-        /// which is a failure: the keys are dropped.
-        /// </summary>
-        /// <remarks>
-        /// A key still down is let go here, so its repeats and its release
-        /// reach our window and a held arrow goes on tuning. <b>Except Space</b>:
-        /// Windows never saw the held press, so the first repeat would reach
-        /// the window as a new Ctrl+Space and key the radio. Nothing held here
-        /// may do that, so a held Space stays ours until it comes up.
-        /// </remarks>
-        public IReadOnlyList<SystemWideHeldKey>? Take(long nowMs)
+        private void SpaceDown(long nowMs)
         {
+            _spaceDownMs = nowMs;
+            _spaceUpMs = null;
+            _spaceRepeated = false;
+        }
+
+        internal bool TakesUp(uint vk, long nowMs, bool enabled)
+        {
+            if (!_down.TryGetValue(vk, out var owner)) return false;
+            if (enabled && vk == VK_SPACE && owner != null && !_spaceRepeated &&
+                nowMs - _spaceDownMs < PttHoldFilter.ImplausibleReleaseMs)
+            {
+                _spaceUpMs = nowMs;
+                return true;
+            }
+            _down.Remove(vk);
+            return owner != null && (!owner.Taken || vk == VK_SPACE);
+        }
+
+        internal IReadOnlyList<SystemWideHeldKey>? Take(SystemWideLayerRequest? request, long nowMs)
+        {
+            if (request == null || request != Pending) return null;
             if (!IsOpenAt(nowMs))
             {
                 Drop();
                 return null;
             }
-            var keys = _held.ToArray();
-            Drop();
-            _down.RemoveWhere(vk => vk != VK_SPACE);
-            return keys;
+            Pending = null;
+            request.Taken = true;
+            return request.Held;
         }
 
-        /// <summary>It did not work: throw the held keys away and hold no new one.</summary>
-        public void Drop()
+        internal void Drop()
         {
-            _open = false;
-            _held.Clear();
+            Pending?.Held.Clear();
+            Pending = null;
         }
 
-        /// <summary>Forget everything. The hook is going away.</summary>
-        public void Reset()
+        /// <summary>
+        /// Stop capture. A lost hook cannot eat repeats, so the window needs
+        /// the retained Space even when the rest of the hook has gone.
+        /// </summary>
+        internal void Reset()
         {
             Drop();
+            _down.TryGetValue(VK_SPACE, out var space);
             _down.Clear();
+            if (space != null) _down.Add(VK_SPACE, space);
         }
     }
 }

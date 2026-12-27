@@ -137,6 +137,70 @@ public sealed class LayerKeyBridgeTests : IDisposable
         Assert.False(Lift(VkF21));
     }
 
+    [Fact]
+    public void A_stale_queued_door_cannot_dispatch_or_settle_a_newer_request()
+    {
+        var dispatch = typeof(SystemWideKeys).GetMethod("DispatchLeaderKey", Any)!;
+        var saved = SystemWideKeys.LeaderKey;
+        var seen = new List<(Keys, bool)>();
+        try
+        {
+            SystemWideKeys.LeaderKey = (key, outside) => seen.Add((key, outside));
+            SystemWideDecision DoorAt(int window)
+            {
+                Decider.Decide(VkF23, true, default);
+                Decider.Decide(VkF23, false, default);
+                Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None, window);
+                var decision = Decider.Decide(VkF22, true, default);
+                Decider.Decide(VkF22, false, default);
+                Assert.NotNull(decision.Request);
+                return decision;
+            }
+            var old = DoorAt(111);
+            SystemWideKeys.DropHeldKeys(old.Request!);
+            var current = DoorAt(222);
+            Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None, 333);
+            Assert.True(Decider.Decide(VkF21, true, default).Swallow);
+            dispatch.Invoke(null, new object[] { old });
+            Assert.Empty(seen);
+            Assert.Null(SystemWideKeys.TakeHeldKeys(old.Request!));
+            SystemWideKeys.DropHeldKeys(old.Request!);
+            dispatch.Invoke(null, new object[] { current });
+            Assert.Equal((Keys.F22, true), Assert.Single(seen));
+            Assert.Equal((nint)222, current.Request!.ReturnWindow);
+            Assert.Equal(Keys.F21, Assert.Single(SystemWideKeys.TakeHeldKeys(current.Request)!).Key);
+        }
+        finally { SystemWideKeys.LeaderKey = saved; }
+    }
+
+    [Theory]
+    [InlineData("Fault")]
+    [InlineData("UnhookOnHookThread")]
+    public void The_host_ends_capture_but_keeps_a_Space_that_the_window_must_ignore(string path)
+    {
+        var fault = typeof(SystemWideKeys).GetField("_faulted", Any)!;
+        object? saved = fault.GetValue(null);
+        try
+        {
+            Door();
+            Assert.True(Press((uint)Keys.Space));
+            Assert.True(Decider.HoldingAt(Environment.TickCount64));
+            var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
+            typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
+            Assert.False(Decider.HoldingAt(Environment.TickCount64));
+            Assert.Null(SystemWideKeys.TakeHeldKeys());
+            Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+            Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
+            Assert.False(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
+        }
+        finally
+        {
+            fault.SetValue(null, saved);
+            Decider.NoteMoment(Environment.TickCount64 + 2000, false, ShiftSide.None);
+            Decider.Decide((uint)Keys.Space, false, default);
+        }
+    }
+
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 

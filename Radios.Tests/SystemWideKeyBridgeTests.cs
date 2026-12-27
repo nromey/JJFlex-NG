@@ -190,16 +190,149 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void A_second_door_starts_a_fresh_half_second()
+        public void A_second_door_cannot_replace_the_first_or_buy_more_time()
+        {
+            var h = new Hook(Keys.T, Keys.K).Open();
+            h.Now += 400;
+            Assert.Equal(SystemWideAction.LeaderArmed, h.Down(VK_J, CtrlShift).Action);
+            h.Up(VK_J);
+            var second = h.Down(VK_K);
+            Assert.True(second.Swallow);
+            Assert.True(h.Up(VK_K).Swallow);
+            h.Now += 100;
+            h.AssertPasses(VK_A);
+            Assert.Null(h.D.TakeHeldKeys(h.Now));
+            Assert.NotEqual(SystemWideAction.LeaderKey, second.Action);
+        }
+
+        [Fact]
+        public void A_press_already_sent_to_the_other_program_stays_there_until_up()
+        {
+            var h = Live();
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_A));
+            h.Open();
+            Assert.True(h.D.HoldingAt(h.Now));
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_A));
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_A));
+            Assert.True(h.Down(VK_A, ShiftOnly).Swallow);
+            Assert.Equal(Keys.Shift | Keys.A, Assert.Single(h.D.TakeHeldKeys(h.Now)!).Key);
+        }
+
+        [Fact]
+        public void A_second_door_preserves_the_first_requests_buffer_and_return_window()
+        {
+            var h = new Hook(Keys.T, Keys.K).Open();
+            var first = h.D.PendingRequest!;
+            Assert.True(h.Down(VK_X).Swallow);
+            h.Up(VK_X);
+            h.Now += 400;
+            h.Down(VK_J, CtrlShift);
+            h.Up(VK_J);
+            h.D.NoteMoment(h.Now, true, ShiftSide.None, 123);
+            Assert.Equal(SystemWideDecision.Eat, h.D.Decide(VK_K, true, Nothing));
+            Assert.True(h.Up(VK_K).Swallow);
+            Assert.Same(first, h.D.PendingRequest);
+            Assert.Equal((nint)0, first.ReturnWindow);
+            Assert.Equal(Keys.X, Assert.Single(h.D.TakeHeldKeys(first, h.Now)!).Key);
+        }
+
+        [Fact]
+        public void Taking_a_later_door_does_not_release_an_earlier_dropped_press()
         {
             var h = Live().Open();
-            h.Now += 400;
+            Assert.True(h.Down(VK_A).Swallow);
+            h.D.DropHeldKeys();
             h.Open();
-            h.Now += 400;
-            Assert.True(h.Down(VK_X).Swallow);
-            h.Now += 100;
-            h.Up(VK_X);
+            Assert.Empty(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_A));
+            Assert.True(h.Up(VK_A).Swallow);
+            h.AssertPasses(VK_A);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Cancellation_ends_capture_at_the_hook(bool help)
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_A).Swallow);
+            if (help) h.D.SetHelpArmed(true);
+            else
+            {
+                h.Down(VK_J, CtrlShift);
+                h.Up(VK_J);
+            }
+            Assert.Equal(SystemWideAction.LeaderCancelled, h.Down((uint)Keys.Escape).Action);
+            Assert.False(h.D.HoldingAt(h.Now));
             h.AssertPasses(VK_X);
+            Assert.True(h.Up(VK_A).Swallow);
+        }
+
+        [Theory]
+        [InlineData(true, 0)]
+        [InlineData(false, 0)]
+        [InlineData(false, 1000)]
+        public void Turning_off_the_JJ_key_ends_capture_and_observes_releases(bool keepTransmit, int delay)
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_A).Swallow);
+            h.D.Set = SystemWideKeySet.Defaults with { LeaderEnabled = false, TransmitKeysEnabled = keepTransmit };
+            h.Up(VK_A);
+            h.Now += delay;
+            h.D.Set = SystemWideKeySet.Defaults;
+            h.AssertPasses(VK_A);
+            Assert.False(h.D.HoldingAt(h.Now));
+            Assert.Null(h.D.TakeHeldKeys(h.Now));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void An_old_callback_cannot_take_or_drop_the_next_doors_keys(bool expire)
+        {
+            var h = new Hook(Keys.T, Keys.K);
+            SystemWideDecision Door(uint key, int window)
+            {
+                Assert.Equal(SystemWideAction.LeaderArmed, h.Down(VK_J, CtrlShift).Action);
+                h.Up(VK_J);
+                h.D.NoteMoment(h.Now, true, ShiftSide.None, window);
+                var d = h.D.Decide(key, true, Nothing);
+                Assert.Equal(SystemWideAction.LeaderKey, d.Action);
+                h.Up(key);
+                return d;
+            }
+
+            var first = Door(VK_T, 101);
+            Assert.True(h.Down(VK_X).Swallow);
+            h.Up(VK_X);
+            if (expire) h.Now += SystemWideKeyBridge.BridgeMs;
+            else h.D.DropHeldKeys(first.Request!);
+            var next = Door(VK_K, 202);
+            Assert.True(h.Down(VK_A).Swallow);
+            h.D.NoteMoment(h.Now, false, ShiftSide.None, 303);
+
+            Assert.True(first.FromOutside && next.FromOutside);
+            Assert.Equal((nint)101, first.Request!.ReturnWindow);
+            Assert.Equal((nint)202, next.Request!.ReturnWindow);
+            Assert.Equal(1500, first.Request.DeadlineMs);
+            Assert.Equal(h.Now + 500, next.Request.DeadlineMs);
+            Assert.Null(h.D.TakeHeldKeys(first.Request, h.Now));
+            h.D.DropHeldKeys(first.Request);
+            Assert.Equal(Keys.A, Assert.Single(h.D.TakeHeldKeys(next.Request, h.Now)!).Key);
+            Assert.Null(h.D.TakeHeldKeys(next.Request, h.Now));
+        }
+
+        [Fact]
+        public void The_default_decider_has_no_doors_even_over_another_program()
+        {
+            var d = new SystemWideKeyDecider { Set = SystemWideKeySet.Defaults };
+            d.NoteMoment(1000, true, ShiftSide.None);
+            Assert.Equal(SystemWideAction.LeaderArmed, d.Decide(VK_J, true, CtrlShift).Action);
+            d.Decide(VK_J, false, Nothing);
+            Assert.Equal(SystemWideAction.LeaderKey, d.Decide(VK_T, true, Nothing).Action);
+            d.Decide(VK_T, false, Nothing);
+            Assert.False(d.HoldingAt(1000));
+            Assert.Equal(SystemWideDecision.Pass, d.Decide(VK_X, true, Nothing));
         }
 
         // ── a key still down when it ends ────────────────────────────────
@@ -306,16 +439,85 @@ namespace Radios.Tests
             }
         }
 
-        [Fact]
-        public void A_held_plain_Space_does_not_stop_push_to_talk_or_its_release()
+        [Theory]
+        [InlineData("open")]
+        [InlineData("taken")]
+        [InlineData("dropped")]
+        [InlineData("expired")]
+        public void A_held_plain_Space_cannot_become_a_transmit_chord(string ending)
         {
-            // The Space key is down for the layer when the operator adds Ctrl
-            // and Alt: the chord keys, as it does with no bridge, and unkeys.
             var h = Live().Open();
             Assert.True(h.Down(VK_SPACE).Swallow);
+            if (ending == "taken") Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            if (ending == "dropped") h.D.DropHeldKeys();
+            if (ending == "expired") h.Now += SystemWideKeyBridge.BridgeMs;
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlAlt));
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, AltShift));
+            Assert.False(h.D.PttHeld);
+            h.Now += 100;
+            Assert.Equal(SystemWideDecision.Eat, h.Up(VK_SPACE));
             Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
             Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
-            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_SPACE));   // and nothing of ours is left on the key
+            Assert.Equal(SystemWideAction.LockToggle, h.Down(VK_SPACE, AltShift).Action);
+            Assert.True(h.Up(VK_SPACE).Swallow);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_captured_letter_cannot_become_a_custom_lock_or_push_to_talk(bool take)
+        {
+            var h = Live();
+            h.D.Set = SystemWideKeySet.Defaults with
+            {
+                PushToTalk = Keys.X | CtrlAlt.Flags, TransmitLock = Keys.X | AltShift.Flags
+            };
+            h.Open();
+            Assert.True(h.Down(VK_X).Swallow);
+            if (take) Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_X, AltShift));
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_X, CtrlAlt));
+            h.Up(VK_X);
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_X, CtrlAlt).Action);
+            Assert.Equal(SystemWideAction.PttUp, h.Up(VK_X).Action);
+        }
+
+        [Fact]
+        public void A_pair_started_at_the_hook_can_finish_in_the_window_after_hook_loss()
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
+            Assert.True(h.Up(VK_SPACE).Swallow);
+            h.D.Reset();
+            Assert.True(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 512));
+            Assert.True(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 516));
+            Assert.True(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 766));
+            Assert.True(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 770));
+            Assert.False(h.D.RetainedSpaceAfterHookLoss(true, h.Now + 770 + PttHoldSpan.ContinuesWithinMs));
+            Assert.False(h.D.RetainedSpaceAfterHookLoss(false, h.Now + 3000));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_quick_Space_pair_does_not_release_the_hold_to_the_window(bool reset)
+        {
+            var h = Live().Open();
+            Assert.True(h.Down(VK_SPACE, CtrlOnly).Swallow);
+            h.Now += 4;
+            Assert.True(h.Up(VK_SPACE).Swallow);
+            Assert.Single(h.D.TakeHeldKeys(h.Now)!);
+            if (reset) h.D.Reset();
+            foreach (int gap in new[] { 512, 250, 250 })
+            {
+                h.Now += gap;
+                Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlOnly));
+                h.Now += 4;
+                Assert.True(h.Up(VK_SPACE).Swallow);
+            }
+            h.Now += PttHoldSpan.ContinuesWithinMs;
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+            Assert.Equal(SystemWideAction.PttUp, h.Up(VK_SPACE).Action);
         }
     }
 }
