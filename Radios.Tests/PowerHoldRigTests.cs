@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Flex.Smoothlake.FlexLib;
+using Radios.Speech;
 using Radios.Tests.StationConnect;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
@@ -1642,5 +1643,122 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(SixtyMeterReason.PowerAboveCap, v.SixtyMeter);
         Assert.Equal(1, v.PowerCap.Units);
         Assert.True(v.PowerCap.AtFloor);
+    }
+
+    // ---- the hold's sentences and the 60 m channel step (#1546, round 3) ----
+
+    private readonly FakeSpeechClock _speech = new();
+    private readonly List<(string Text, long Ticket)> _handed = new();
+    private bool _reports;
+
+    private SpeechArbiter Arbiter() => new(_speech, () => VerbosityLevel.Terse,
+        (message, _, _, _, _, _) =>
+        {
+            _handed.Add((message, _handed.Count + 1));
+            return _reports ? SpeechHandoff.TrackedAs(_handed.Count) : SpeechHandoff.Untracked;
+        }, () => { }, (_, _, _, _) => { });
+
+    /// <summary>The next stop: the slice goes there, then the hold says what it did, queued as in production.</summary>
+    private string StepOnce(SpeechArbiter arbiter, ref int index, Action? afterStep = null)
+    {
+        var stop = SixtyMeterChannels.Rotate("US", index, +1, "USB")!;
+        index = stop.Index;
+        TransmitSliceTo(stop.FrequencyHz / 1e6);
+        arbiter.EmitYieldingToSafety(stop.Arrival, VerbosityLevel.Terse, "step", SpeechSubject.SixtyMeterStop);
+        afterStep?.Invoke();
+        _said.Clear();
+        _c.F.Rig.EvaluateTransmitHolds("step", null);
+        Drain();
+        foreach (string said in _said)
+            arbiter.Emit(said, false, SpeechIntent.Queue, VerbosityLevel.Terse, "hold", SpeechSubject.TransmitHold);
+        return stop.Arrival;
+    }
+
+    /// <summary>What the reader reports once a key has cut it: the sentence it was in, then the ones behind it.</summary>
+    private static void CutAll(SpeechArbiter arbiter, List<(string Text, long Ticket)> open)
+    {
+        for (int i = 0; i < open.Count; i++)
+        {
+            int words = NvdaCompletionChannel.SplitWords(open[i].Text).Length;
+            arbiter.OnOutcome(open[i].Ticket, open[i].Text, SpeechOutcome.Cancelled(i == 0 ? 1 : 0, words, byUs: false, elapsedMs: 100));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, 1000)]
+    [InlineData(false, false, 1500)]
+    [InlineData(false, false, 2500)]
+    [InlineData(false, false, 4000)]
+    [InlineData(true, false, 1500)]   // our step runs before the reader reports what the key cut
+    [InlineData(true, true, 1500)]    // and after
+    public void Round_the_60_metre_rotation_at_100_watts_no_step_is_silent(bool reports, bool reportFirst, int everyMs)
+    {
+        _reports = reports;
+        var arbiter = Arbiter();
+        TransmitSliceTo(5.3305);
+        _c.F.Rig.EvaluateTransmitHolds("start", null);
+        Drain();
+        int index = 0, answered = 0, holds = 0;
+        for (int press = 1; press <= 10; press++)
+        {
+            var open = _handed.Skip(answered).ToList();
+            answered = _handed.Count;
+            if (reports && reportFirst) CutAll(arbiter, open);
+            string arrival = StepOnce(arbiter, ref index, () =>
+            {
+                Assert.True(_handed.Count > answered, $"press {press} was silent after {everyMs} ms");
+                if (reports && !reportFirst) CutAll(arbiter, open);
+            });
+            Assert.Equal(arrival, _handed[answered].Text);
+            holds += _said.Count;
+            _speech.Advance(everyMs);
+        }
+        Assert.True(holds >= 2, "control: the rotation did lower the power and put it back");
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_power_sentence_cut_by_a_step_is_said_again_after_it(bool reports, bool putBack)
+    {
+        _reports = reports;
+        var arbiter = Arbiter();
+        TransmitSliceTo(5.3305);
+        _c.F.Rig.EvaluateTransmitHolds("start", null);
+        Drain();
+        int index = 0;
+        string hold = "";
+        for (int press = 0; press < 10 && hold == ""; press++)
+        {
+            StepOnce(arbiter, ref index);
+            hold = _said.FirstOrDefault(s => s.Contains(putBack ? "put back" : "lowered", StringComparison.Ordinal)) ?? "";
+            if (hold == "") { FinishAll(); _speech.Advance(15000); }
+        }
+        Assert.NotEqual("", hold);   // control: the rig said it
+        if (reports) arbiter.OnOutcome(_handed[^2].Ticket, _handed[^2].Text, Done(_handed[^2].Text));
+        _speech.Advance(reports ? 500 : SpeechArbiter.EstimateSpokenMs(_handed[^2].Text) + 500);
+
+        // The next step, inside the hold's sentence.
+        var cut = _handed[^1];
+        Assert.Equal(hold, cut.Text);
+        const string step = "Channel 2";
+        arbiter.EmitYieldingToSafety(step, VerbosityLevel.Terse, "step", SpeechSubject.SixtyMeterStop);
+        Assert.Equal(step, _handed[^1].Text);
+        if (reports)
+            arbiter.OnOutcome(cut.Ticket, cut.Text, SpeechOutcome.Cancelled(3, NvdaCompletionChannel.SplitWords(cut.Text).Length, byUs: true, elapsedMs: 500));
+        _speech.Advance(5000);
+        Assert.Equal(new[] { hold, step, hold }, _handed.TakeLast(3).Select(h => h.Text));
+
+        static SpeechOutcome Done(string text)
+        {
+            int words = NvdaCompletionChannel.SplitWords(text).Length;
+            return SpeechOutcome.Completed(words, words, 1500);
+        }
+        void FinishAll()
+        {
+            if (reports) foreach (var h in _handed.ToList()) arbiter.OnOutcome(h.Ticket, h.Text, Done(h.Text));
+        }
     }
 }

@@ -855,12 +855,14 @@ namespace Radios.Speech
         /// Ordinary transmit refusals and warnings that a channel step must
         /// leave whole, whether queued or interrupting. Urgent speech already
         /// owns the safety turn. Verbosity cannot tell these apart from a step.
+        /// <see cref="TransmitHold"/> is left out: a step causes those sentences
+        /// itself, and a cut one is queued speech, said again after the step.
         /// </summary>
         internal static bool ProtectFromChannelStep(string? subject) =>
             (subject != ScanStartRefused && subject?.EndsWith("-refused", System.StringComparison.Ordinal) == true)
             || subject is TuneNotKeyed or TuneAlreadyTuning or TuneStillOn or TuneKeyStranded or TuneKeyStrandedUnkeyed
                 or TransmitUnconfirmed or TransmitRadioEnded or RadioStillTransmitting or TransmitDroppedWithConnection
-                or TransmitHold or VoxPausedAfterCut;
+                or VoxPausedAfterCut;
 
         /// <summary>
         /// The transmit holds saying what they did (the power caps, Dummy Load

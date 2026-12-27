@@ -203,6 +203,79 @@ namespace Radios.Tests
             Assert.Equal(new[] { Rules, Cut, Step(3) }, Messages);
         }
 
+        // An urgent sentence is owed until somebody reports it heard. Nobody
+        // reports for JAWS, so only the safety turn may hold a step (round 3).
+        [Theory]
+        [InlineData(SpeechSubject.TransmitRadioRefused)]
+        [InlineData(SpeechSubject.TransmitDroppedWithConnection)]
+        [InlineData(SpeechSubject.RadioStillTransmitting)]
+        public void After_an_urgent_refusal_on_a_reader_that_cannot_report_the_steps_speak(string subject)
+        {
+            _tracked = false;
+            _arbiter.Urgent(Rules, VerbosityLevel.Critical, "radio", subject);
+            StepTo(1);
+            Assert.Equal(new[] { Rules }, Messages);
+
+            _clock.Advance(SpeechArbiter.EstimateSpokenMs(Rules) + 100);
+            StepTo(2);
+            Assert.Equal(new[] { Rules, Step(2) }, Messages);
+
+            // Cut, so owed: said again, whole, then the steps have the reader for good.
+            _clock.Advance(15000);
+            for (int channel = 3; channel <= 20; channel++)
+            {
+                StepTo(channel);
+                Assert.Equal(Step(channel), _calls.Last().Message);
+                _clock.Advance(15000);
+            }
+        }
+
+        // The other half: while it is being said, the turn alone keeps it whole.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void An_urgent_refusal_being_said_and_its_repeat_are_not_cut_by_a_step(bool tracked)
+        {
+            _tracked = tracked;
+            _arbiter.Urgent(Rules, VerbosityLevel.Critical, "radio", SpeechSubject.TransmitRadioRefused);
+            StepAllThrough();
+            Assert.Equal(new[] { Rules }, Messages);
+
+            // Another key cuts it. Its repeat holds the turn as the first did.
+            _arbiter.Emit("20 meters", true, SpeechIntent.Interrupt, VerbosityLevel.Terse, "band", SpeechSubject.WhereYouAre);
+            if (tracked)
+                _arbiter.OnOutcome(TicketOf(Rules), Rules, SpeechOutcome.Cancelled(2, Words(Rules), byUs: true, elapsedMs: 900));
+            _clock.Advance(SpeechArbiter.SalvageSettleMs + 50);
+            Assert.Equal(new[] { Rules, "20 meters", Rules }, Messages);
+            StepAllThrough();
+            Assert.Equal(new[] { Rules, "20 meters", Rules }, Messages);
+
+            if (tracked) Complete(Rules); else _clock.Advance(1000);
+            StepTo(9);
+            Assert.Equal(Step(9), _calls.Last().Message);
+
+            void StepAllThrough()
+            {
+                int left = (tracked ? SpeechArbiter.SalvageCapMs + 2000 : SpeechArbiter.EstimateSpokenMs(Rules)) - 200;
+                for (; left > 0; left -= 200) { StepTo(2); _clock.Advance(200); }
+            }
+        }
+
+        [Fact]
+        public void An_urgent_sentence_waiting_behind_another_is_not_cut_by_a_step()
+        {
+            _arbiter.Urgent(Cut, VerbosityLevel.Critical, "Ptt", SpeechSubject.ReflectedPowerCut);
+            _arbiter.SafetyFollowup(Rules, VerbosityLevel.Critical, "drop", SpeechSubject.TransmitDroppedWithConnection);
+            Complete(Cut);
+            StepTo(2);
+            _clock.Advance(200);
+            StepTo(3);
+            Assert.Equal(new[] { Cut, Rules }, Messages);
+            Complete(Rules);
+            StepTo(4);
+            Assert.Equal(new[] { Cut, Rules, Step(4) }, Messages);
+        }
+
         [Fact]
         public void A_step_still_interrupts_an_unrelated_answer_and_a_value_layer_still_interrupts_tune()
         {
@@ -334,6 +407,55 @@ namespace Radios.Tests
             _arbiter.UrgentAlarm(Alarm, VerbosityLevel.Critical, "AlarmDelivery", Subject(), () => Alarm);
             _arbiter.Emit("Slice A", interrupt: true, SpeechIntent.Interrupt, VerbosityLevel.Terse, "keys", SpeechSubject.WhereYouAre);
             Assert.Equal(new[] { Alarm, "Slice A" }, Messages);
+        }
+    }
+
+    /// <summary>A skipped channel step says nothing, so the trace names what blocked it (#1546, round 3).</summary>
+    [Collection(RadioConfigStaticsCollection.Name)]
+    public sealed class SkippedChannelStepTraceTests : IDisposable
+    {
+        private readonly bool _onWas = JJTrace.Tracing.On;
+        private readonly System.Diagnostics.TraceLevel _levelWas = JJTrace.Tracing.TheSwitch.Level;
+        private readonly Lines _lines = new();
+
+        public SkippedChannelStepTraceTests()
+        {
+            JJTrace.Tracing.On = true;
+            JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Info;
+            System.Diagnostics.Trace.Listeners.Add(_lines);
+        }
+
+        public void Dispose()
+        {
+            System.Diagnostics.Trace.Listeners.Remove(_lines);
+            JJTrace.Tracing.On = _onWas;
+            JJTrace.Tracing.TheSwitch.Level = _levelWas;
+        }
+
+        [Theory]
+        [InlineData(SpeechIntent.Interrupt, SpeechSubject.TransmitKeyRefused)]
+        [InlineData(SpeechIntent.Queue, SpeechSubject.TuneKeyStranded)]
+        [InlineData(SpeechIntent.Urgent, SpeechSubject.TransmitRadioRefused)]
+        public void One_line_says_which_step_was_skipped_and_why(SpeechIntent intent, string subject)
+        {
+            var arbiter = new SpeechArbiter(new FakeSpeechClock(), () => VerbosityLevel.Critical,
+                (_, _, _, _, _, _) => SpeechHandoff.TrackedAs(1), () => { }, (_, _, _, _) => { });
+            if (intent == SpeechIntent.Urgent) arbiter.Urgent("Refused.", VerbosityLevel.Critical, "test", subject);
+            else arbiter.Emit("Refused.", intent == SpeechIntent.Interrupt, intent, VerbosityLevel.Critical, "test", subject);
+
+            string step = "Skipped step " + Guid.NewGuid().ToString("N");
+            arbiter.EmitYieldingToSafety(step, VerbosityLevel.Terse, "step", SpeechSubject.SixtyMeterStop);
+            string line = Assert.Single(_lines.With(step));
+            Assert.Contains("skipped", line, StringComparison.Ordinal);
+            Assert.Contains(subject, line, StringComparison.Ordinal);
+        }
+
+        private sealed class Lines : System.Diagnostics.TraceListener
+        {
+            private readonly List<string> _all = new();
+            public override void Write(string? message) { }
+            public override void WriteLine(string? message) { lock (_all) _all.Add(message ?? ""); }
+            public string[] With(string text) { lock (_all) return _all.Where(l => l.Contains(text, StringComparison.Ordinal)).ToArray(); }
         }
     }
 }

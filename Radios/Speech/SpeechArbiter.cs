@@ -1250,8 +1250,13 @@ namespace Radios.Speech
                     && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now);
                 if (subject == SpeechSubject.SixtyMeterStop)
                 {
-                    if (free && !ChannelBlockedLocked(now))
+                    string? blocker = free ? ChannelBlockerLocked(now)
+                        : _safety.Current?.ToString() ?? "speech waiting for the safety turn";
+                    if (blocker == null)
                         EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
+                    else
+                        Tracing.TraceLine($"SpeechArbiter: channel step '{Clip(message)}' skipped, blocked by {blocker}",
+                            TraceLevel.Info);
                     return;
                 }
                 if (free && (subject == SpeechSubject.TransmitKeyRefused || !TransmitRefusalSoundingLocked(now)))
@@ -1297,11 +1302,19 @@ namespace Radios.Speech
         /// Queued speech, including a refusal released after an alarm or
         /// recovered after a cut, already has a ticket or a stacked estimate
         /// in the ledger. Only an interrupt needs separate accounting.
+        /// An urgent sentence is left out: the safety turn holds a step while
+        /// it is being said, and a reader that cannot report completion leaves
+        /// its entry pending for good (#611), which silenced every later step.
         /// </summary>
-        private bool ChannelBlockedLocked(DateTime now) =>
-            (_refusalUntilUtc != DateTime.MinValue && (_refusalTicket != 0 || now < _refusalUntilUtc))
-            || _believedQueued.Exists(e => e.State == Owed.Pending && e.EstFinishUtc > now
+        /// <returns>What a channel step must not cut, for the trace, or null.</returns>
+        private string? ChannelBlockerLocked(DateTime now)
+        {
+            if (_refusalUntilUtc != DateTime.MinValue && (_refusalTicket != 0 || now < _refusalUntilUtc))
+                return $"the sentence being said [subject '{_refusalSubject}']";
+            var queued = _believedQueued.Find(e => !e.Protected && e.State == Owed.Pending && e.EstFinishUtc > now
                 && SpeechSubject.ProtectFromChannelStep(e.Subject));
+            return queued == null ? null : $"'{Clip(queued.Message)}' [subject '{queued.Subject}']";
+        }
 
         private string? _refusalSubject;
         private long _refusalTicket;
