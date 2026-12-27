@@ -33,6 +33,12 @@ namespace Radios
         /// </summary>
         void FileStartForVox();
 
+        bool TryFileStart(bool vox)
+        {
+            if (vox) FileStartForVox(); else FileStart();
+            return true;
+        }
+
         /// <summary>Release the recording and give the microphone back.</summary>
         void FileStop();
 
@@ -63,8 +69,14 @@ namespace Radios
         // The radio and command connection at the press (repair round 4,
         // #596 B5): a send outlived by its connection keys and unkeys nothing.
         private readonly object _admission;
-        public FlexBaseVoiceMessageRig(FlexBase rig)
+        private readonly float[]? _samples;
+        private readonly int _rate;
+        private readonly string? _name;
+        public FlexBaseVoiceMessageRig(FlexBase rig, float[]? samples = null, int rate = 0, string? name = null)
         {
+            _samples = samples;
+            _rate = rate;
+            _name = name;
             _rig = rig ?? throw new ArgumentNullException(nameof(rig));
             _admission = rig.TransmitAdmissionNow();
         }
@@ -79,6 +91,7 @@ namespace Radios
         public bool FilePlaying => _rig.TxFilePlaying;
         public bool FileReachedEnd => _rig.TxFilePlayer.ReachedEnd;
         public double FileSeconds => _rig.TxFilePlayer.ContentSeconds;
+        public bool TryFileStart(bool vox) => _rig.TryStartSendFile(vox, _samples, _rate, _name);
         public void FileStart() => _rig.TxFileStart();
         public void FileStartForVox() => _rig.TxFileStartForVox();
         public void FileStop() => _rig.TxFileStop();
@@ -447,7 +460,7 @@ namespace Radios
         /// and the send unkeys if it fails to start or stops before its end.
         /// </para>
         /// </remarks>
-        public static VoiceMessageSend BeginKeyed(IVoiceMessageRig rig, string label, long nowMs,
+        public static VoiceMessageSend? BeginKeyed(IVoiceMessageRig rig, string label, long nowMs,
             KeyedSendOptions options)
         {
             if (rig == null) throw new ArgumentNullException(nameof(rig));
@@ -457,7 +470,7 @@ namespace Radios
             // place of the microphone at key-down is already the recording. A
             // source that starts on the key is not engaged here: started
             // unkeyed, the radio's playback goes to the speakers.
-            if (!options.StartSourceWhenKeyed) rig.FileStart();
+            if (!options.StartSourceWhenKeyed && !rig.TryFileStart(false)) return null;
             rig.Transmit = true;
             return send;
         }
@@ -471,23 +484,15 @@ namespace Radios
         /// receiving, the recording is started flowing instead and the radio
         /// keys itself (<see cref="ViaVox"/>).
         /// </summary>
-        public static VoiceMessageSend Begin(IVoiceMessageRig rig, string label, long nowMs)
+        public static VoiceMessageSend? Begin(IVoiceMessageRig rig, string label, long nowMs)
         {
             if (rig == null) throw new ArgumentNullException(nameof(rig));
             bool already = rig.Transmit;
-            if (already)
-            {
-                rig.FileStart();
-                return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: false, viaVox: false);
-            }
-            if (rig.VoxOn)
-            {
-                rig.FileStartForVox();
-                return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: false, viaVox: true);
-            }
-            rig.FileStart();
-            rig.Transmit = true;
-            return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: true, viaVox: false);
+            bool vox = !already && rig.VoxOn;
+            if (!rig.TryFileStart(vox)) return null;
+            bool key = !already && !vox;
+            if (key) rig.Transmit = true;
+            return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: key, viaVox: vox);
         }
 
         /// <summary>Advance the send. Call often; 50 ms is plenty.</summary>

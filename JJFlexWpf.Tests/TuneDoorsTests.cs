@@ -320,6 +320,47 @@ public sealed class TuneDoorsTests : IDisposable
         finally { paused.SetValue(null, null); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_check_at_file_start_keeps_the_computer_recording_and_its_paused_place(bool carryingOn)
+    {
+        using var r = new ReportingRadio();
+        r.MoxCache(true);
+        TuneDoors.UpOverride = _ => false;
+        // Let the earlier question pass. Only the file start sees the real claim.
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = _ => false;
+        var ctor = typeof(CheckPowerClaim).GetConstructor(Any, new[] { typeof(FlexBase), typeof(Flex.Smoothlake.FlexLib.Radio), typeof(object), typeof(string) })!;
+        var claim = (CheckPowerClaim)ctor.Invoke(new object[] { r.Rig, r.Radio, r.Radio.CurrentCommandConnection, "file start" });
+        var paused = typeof(VoiceMessageSender).GetField("_paused", Any)!;
+        try
+        {
+            bool handedOff = false;
+            object info = Info(carryingOn);
+            info.GetType().GetField("Rig", Any)!.SetValue(info, r.Rig);
+            info.GetType().GetField("HandOff", Any)!.SetValue(info, (Action)(() => handedOff = true));
+            r.Rig.TxFilePlayer.Load(new float[4800], 48000, "original");
+            var loaded = new TxAudioFile.Loaded { Mono = new float[4800], SampleRate = 48000, Name = "next" };
+            string said = Spoken(() =>
+            {
+                typeof(VoiceMessageSender).GetMethod("JoinWithFile", Any)!.Invoke(null, new[] { r.Rig, info, loaded });
+                return Task.CompletedTask;
+            });
+            Assert.Equal(Lexicon.Get("audio.tune.not_during_check"), said);
+            Assert.False(handedOff);
+            Assert.False(r.Rig.TxFilePlaying);
+            Assert.Equal("original", r.Rig.TxFilePlayer.ContentName);
+            Assert.Same(carryingOn ? info : null, paused.GetValue(null));
+            Assert.Equal(carryingOn, VoiceMessageSender.InFlight);
+        }
+        finally
+        {
+            paused.SetValue(null, null);
+            ZeroPowerDoors.CheckHoldsTransmitterOverride = null;
+            r.Rig.ReleaseCheckPowerClaim(claim);
+        }
+    }
+
     // ── A recording paused on the speakers keeps its place ──────────────
 
     private object InfoHandingOff(Action handOff)
@@ -409,13 +450,14 @@ public sealed class TuneDoorsTests : IDisposable
         int gate = src.IndexOf("if (TuneDoors.Up(rig))", plain, StringComparison.Ordinal);
         int handOff = src.IndexOf("HandOffNow(info);", plain, StringComparison.Ordinal);
         int holds = src.IndexOf("PieceHolds holds = PieceHolds.Take", plain, StringComparison.Ordinal);
-        Assert.True(gate > plain && handOff > gate && holds > handOff);
+        int started = src.IndexOf("if (send == null)", plain, StringComparison.Ordinal);
+        Assert.True(gate > plain && holds > gate && started > holds && handOff > started);
 
         int box = src.IndexOf("VoiceMessageSend.BeginKeyed(info.Owned", StringComparison.Ordinal);
-        int boxHandOff = src.LastIndexOf("HandOffNow(info);", box, StringComparison.Ordinal);
+        int boxHandOff = src.IndexOf("HandOffNow(info);", box, StringComparison.Ordinal);
         int boxGate = src.LastIndexOf("RefuseIfHeldAfterCut(\"a send\")", box, StringComparison.Ordinal);
-        int owned = src.LastIndexOf("return false;", box, StringComparison.Ordinal);
-        Assert.True(boxHandOff > boxGate && boxHandOff > owned);
+        int refused = src.IndexOf("if (send == null)", box, StringComparison.Ordinal);
+        Assert.True(boxGate > 0 && box > boxGate && refused > box && boxHandOff > refused);
     }
 
     [Fact]
@@ -423,7 +465,7 @@ public sealed class TuneDoorsTests : IDisposable
     {
         string src = Source("JJFlexWpf", "VoiceMessageSender.cs");
         int resume = src.IndexOf("private static void ResumePaused()", StringComparison.Ordinal);
-        int load = src.IndexOf("TxAudioFile.TryLoadPieceInto(", resume, StringComparison.Ordinal);
+        int load = src.IndexOf("DecodeSendPiece(", resume, StringComparison.Ordinal);
         int piece = src.IndexOf("StartVoiceMessagePiece(rig, info, loaded, route);", load, StringComparison.Ordinal);
         Assert.True(resume > 0 && load > resume && piece > load);
         Assert.Contains("BeginAndLaunch(rig, info, info.Label, loaded);", src);

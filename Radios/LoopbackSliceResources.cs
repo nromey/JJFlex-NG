@@ -13,6 +13,18 @@ internal sealed class LoopbackSliceResources
     internal Slice Slice { get; private set; }
     internal Panadapter Pan { get; private set; }
     internal string SavedRxAnt { get; private set; }
+    internal string EarsRxAnt { get; private set; }
+    internal int? ArrangedPanGain { get; set; }
+
+    // The check sends a slice command. Some radios only acknowledge it,
+    // leaving the old slice cache alone. In that case sending the saved
+    // value cannot overwrite a different reported slice choice. The
+    // operator's gain control changes the pan, so check that as well.
+    internal bool GainStillOurs()
+    {
+        int gain = Slice.RFGain;
+        return Pan.RFGain == ArrangedPanGain && (gain == EarsRFGain || gain == SavedRFGain);
+    }
     internal int SavedRFGain { get; private set; }
     internal bool SavedMute { get; private set; }
     /// <summary>The RF gain sent to the ears slice; the restore's expected value.</summary>
@@ -31,7 +43,7 @@ internal sealed class LoopbackSliceResources
     /// </summary>
     internal Listenback.SavedRadioSetting AntennaPutBack() => new("ears-antenna", SavedRxAnt,
         $"slice set {Slice.Index} rxant={SavedRxAnt}", $"slice {Slice.Index}",
-        "rxant", "slice", (uint)Slice.Index, RequestedValue: Slice.RXAnt);
+        "rxant", "slice", (uint)Slice.Index, RequestedValue: EarsRxAnt);
 
     /// <summary>The listening slice's own RF gain, put back with <see cref="AntennaPutBack"/>.</summary>
     internal Listenback.SavedRadioSetting RFGainPutBack()
@@ -122,6 +134,7 @@ internal sealed class LoopbackSliceResources
         if (Slice.Freq != before && outcome != CommandLineOutcome.NotWritten)
             SliceTuneEvidence.TypedWritten(connection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
         Slice.DemodMode = transmit.DemodMode;
+        EarsRxAnt = antenna;
         Slice.RXAnt = antenna;
         return true;
     }

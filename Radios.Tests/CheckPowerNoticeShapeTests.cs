@@ -104,6 +104,10 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
     [InlineData(Radios.ProfileTypes.mic, "Desk mic")]
     public void A_profile_selected_by_the_operator_notices_the_load_it_sends(Radios.ProfileTypes type, string name)
     {
+        // Global Select now waits for the queue's list check. Run it
+        // inline, as before the main loop, so this fixture can observe
+        // both the notice and the write before Select returns.
+        if (type == Radios.ProfileTypes.global) F.Rig.q.MainLoop = false;
         HoldsTheShape(() => Assert.Equal(GuardedOutcome.Done,
             F.Rig.SelectProfileGuarded(new Profile_t(name, type, false))));
     }

@@ -317,6 +317,68 @@ public sealed class CheckRestorationTests : IDisposable
 
     // ── The owner on its own ────────────────────────────────────────────
 
+    [Theory]
+    [InlineData("rxant", "ANT2")]
+    [InlineData("rfgain", "12")]
+    public async Task An_operator_change_to_one_listening_setting_survives_the_other_restore(string key, string value)
+    {
+        using var c = await ArrangedWithEarsOnAnt1();
+        c.F.Vendor.Status($"slice 0 {key}={value}");
+        var before = c.F.Vendor.Transport.Commands.Count;
+        await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        var writes = c.F.Vendor.Transport.Commands.Skip(before).ToList();
+        Assert.DoesNotContain(writes, s => s.StartsWith("slice set 0 " + key + "="));
+        Assert.Contains(key == "rxant" ? "slice set 0 rfgain=8" : "slice set 0 rxant=ANT1", writes);
+    }
+
+    [Fact]
+    public async Task The_operators_gain_control_on_the_pan_is_also_respected()
+    {
+        using var c = await ArrangedWithEarsOnAnt1();
+        var pan = c.Ears.Panadapter;
+        c.F.Vendor.Status($"display pan 0x{pan.StreamID:X} rfgain=12");
+        Assert.Equal(12, pan.RFGain);
+        int before = c.F.Vendor.Transport.Commands.Count;
+        await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        var writes = c.F.Vendor.Transport.Commands.Skip(before).ToList();
+        Assert.DoesNotContain("slice set 0 rfgain=8", writes);
+        Assert.Contains("slice set 0 rxant=ANT1", writes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_listening_slice_replaced_at_the_write_gets_neither_setting(bool connection)
+    {
+        using var c = await ArrangedWithEarsOnAnt1();
+        bool reached = false;
+        c.F.Vendor.Transport.BeforeTheBytes = line =>
+        {
+            if (line != "slice set 0 rxant=ANT1") return;
+            reached = true;
+            if (connection) c.F.Vendor.Transport.Reconnect();
+            else c.F.Vendor.Status("slice 0 in_use=0");
+        };
+        int before = c.F.Vendor.Transport.Commands.Count;
+        var result = await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        Assert.True(reached);
+        var writes = c.F.Vendor.Transport.Commands.Skip(before).ToList();
+        Assert.DoesNotContain("slice set 0 rxant=ANT1", writes);
+        Assert.DoesNotContain("slice set 0 rfgain=8", writes);
+        Assert.Contains(Lexicon.Get("audio.check.loopback_ears_antenna_not_restored"), result.Sentence());
+        Assert.Contains(Lexicon.Get("audio.check.loopback_ears_gain_not_restored"), result.Sentence());
+    }
+
+    [Fact]
+    public async Task A_connection_lost_before_teardown_reports_both_listening_settings()
+    {
+        using var c = await ArrangedWithEarsOnAnt1();
+        c.F.Vendor.Transport.Reconnect();
+        var result = await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        Assert.Contains(Lexicon.Get("audio.check.loopback_ears_antenna_not_restored"), result.Sentence());
+        Assert.Contains(Lexicon.Get("audio.check.loopback_ears_gain_not_restored"), result.Sentence());
+    }
+
     private static async Task<bool> Within(Func<bool> condition, TimeSpan time)
     {
         var deadline = DateTime.UtcNow + time;

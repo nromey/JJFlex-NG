@@ -196,6 +196,10 @@ namespace Radios
             /// <summary>The radio's reply to its xmit 1; null until it arrives.</summary>
             internal uint? Reply { get { long r = Interlocked.Read(ref _reply); return r < 0 ? null : (uint)r; } }
             private long _offMark;
+
+            // A later carrier must not revive the file refusal after receive.
+            internal bool AwaitingCheckReceive => State == OffWritten &&
+                (InterlockReports.RecordOn(Connection)?.LastReceive ?? 0) <= Interlocked.Read(ref _offMark);
             private long _onMark;
 
             /// <summary>

@@ -747,9 +747,8 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             bool armed = false;
             b.AtAdmission = () =>
             {
-                // A restore's power write, which goes out with its own reply
-                // and leaves FlexLib's reading alone until the radio answers:
-                // queued ahead of the key, and its answer still out at the key.
+                // Attempt a reply-bearing restore at admission. The check's
+                // hold must reject it before the key is allowed to proceed.
                 if (armed)
                 {
                     armed = false;

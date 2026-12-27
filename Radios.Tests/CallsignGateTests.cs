@@ -386,7 +386,7 @@ public sealed class CallsignGateTests : IDisposable
         Assert.Contains("if (RefusedForNoCallsign(\"a CW message\")) return false;", flex, StringComparison.Ordinal);
         Assert.Contains("if (RefusedForNoCallsign(\"CW typing\")) return false;", flex, StringComparison.Ordinal);
         string audio = Src("Radios/FlexBase.RemoteAudio.cs");
-        Assert.Contains("if (RefusedForNoCallsign(\"a recording for VOX\")) return;", audio, StringComparison.Ordinal);
+        Assert.Contains("if (vox && RefusedForNoCallsign(\"a recording for VOX\")) return false;", audio, StringComparison.Ordinal);
         // Both halves of VOX on (J8 and J4), asked before the tone refusal.
         // #1307 (batch 31): the transmit rules are asked between the callsign
         // and the tone refusal, so the callsign still comes first.

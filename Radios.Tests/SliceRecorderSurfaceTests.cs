@@ -285,6 +285,29 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         Key(c, true);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Direct_play_cannot_join_a_check_even_if_it_starts_at_the_write(bool late)
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        var radio = c.F.Vendor.Radio;
+        CheckPowerClaim? claim = null;
+        void Hold() => claim ??= new CheckPowerClaim(c.F.Rig, radio, radio.CurrentCommandConnection, "play test");
+        if (!late) Hold();
+        else c.F.Vendor.Transport.BeforeTheBytes = line => { if (line.EndsWith(" play=1")) Hold(); };
+        try
+        {
+            var result = await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice));
+            Assert.NotNull(claim);
+            Assert.False(result.Success);
+            Assert.DoesNotContain("slice set 1 play=1", c.F.Vendor.Transport.Commands);
+            Assert.DoesNotContain("slice set 1 play=0", c.F.Vendor.Transport.Commands);
+        }
+        finally { claim?.Close(); }
+    }
+
     [Fact]
     public async Task Cw_break_in_is_paused_for_local_play_and_restored_after_stop()
     {

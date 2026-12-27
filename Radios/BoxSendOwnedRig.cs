@@ -136,6 +136,7 @@ namespace Radios
         public bool FilePlaying => _source.FilePlaying;
         public bool FileReachedEnd => _source.FileReachedEnd;
         public double FileSeconds => _source.FileSeconds;
+        public bool TryFileStart(bool vox) => _source.TryFileStart(vox);
         public void FileStart() => _source.FileStart();
         public void FileStartForVox() => _source.FileStartForVox();
         public void FileStop() => _source.FileStop();

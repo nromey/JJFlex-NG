@@ -228,6 +228,7 @@ namespace Radios
             // Set by the transmit and microphone delegates when they run (#777 round four).
             bool dispatched = false;
             bool refusedAtDispatch = false;
+            bool missing = false, failed = false;
             // select profiles, allowed before main loop.
             string str = "";
             switch (prof.ProfileType)
@@ -250,17 +251,41 @@ namespace Radios
                     }), "ProfileDisplaySelection", true);
                     break;
                 case ProfileTypes.global:
+                    var radio = theRadio;
+                    var connection = radio?.CurrentCommandConnection;
+                    string name = prof.Name;
+                    string Missing()
+                    {
+                        if (PinnedTargetRefused(radio, connection) is string why) return why;
+                        missing = !radio.ProfileGlobalList.Contains(name);
+                        return missing ? "global profile no longer listed" : null;
+                    }
                     q.Enqueue((FunctionDel)(() =>
                     {
                         try
                         {
                             bool checkHeld = false;
-                            if (!WriteUnlessHeld(() => { checkHeld = !LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))
+                            if (!WriteUnlessHeld(() =>
+                            {
+                                failed = StepOnPinnedTarget(radio, connection, () =>
+                                {
+                                    if (Missing() is string why) return why;
+                                    checkHeld = !LoadProfileOnRadio(radio, ProfileTypes.global, name);
+                                    return null;
+                                }, atTheBytes: Missing) != null;
+                                return true;
+                            }))
                             { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); }
                             else if (checkHeld) { refusedAtDispatch = true; SayCheckHoldRefusal(); }
                         }
-                        finally { dispatched = true; }
+                        finally { Volatile.Write(ref dispatched, true); }
                     }), "ProfileGlobalSelection", true);
+                    // The window can only say "selected" once the queue has
+                    // checked the list. A timeout proves no such thing.
+                    if (!Volatile.Read(ref dispatched) && !await(() => Volatile.Read(ref dispatched), SelectDispatchWaitMs))
+                        return GuardedOutcome.Failed;
+                    if (missing) return GuardedOutcome.Skipped;
+                    if (failed) return GuardedOutcome.Failed;
                     break;
                 case ProfileTypes.tx:
                     {
@@ -3562,21 +3587,12 @@ namespace Radios
             DeleteProfileGuarded(prof, lst) == GuardedOutcome.Done;
 
         /// <summary>
-        /// Whether a delete of this profile would be refused now, said as
-        /// <see cref="DeleteProfileGuarded"/> says it. For a window that asks
-        /// before it deletes, so it never asks and then refuses (#1557); the
-        /// delete asks both again.
-        /// </summary>
-        public bool RefusesProfileDelete(Profile_t prof) =>
-            OwnershipRefusesProfileWrite(prof.Name, ProfileWriteActionKey(prof.ProfileType, delete: true))
-            || GuardRefuses("settings.guard.action.profile_delete");
-
-        /// <summary>
         /// Delete the profile, telling a refusal apart from a failure (#486),
         /// so a caller can stay silent when the guard has already spoken
         /// instead of overwriting its explanation with a generic error.
         /// </summary>
-        public GuardedOutcome DeleteProfileGuarded(Profile_t prof, List<Profile_t> lst = null)
+        public GuardedOutcome DeleteProfileGuarded(Profile_t prof, List<Profile_t> lst = null,
+            Func<bool> confirm = null, Func<bool> sameRig = null)
         {
             if (prof == null) return GuardedOutcome.Failed;
             // Whose radio it is first (#777): a guest could delete the owner's
@@ -3586,75 +3602,91 @@ namespace Radios
             if (OwnershipRefusesProfileWrite(prof.Name, ProfileWriteActionKey(prof.ProfileType, delete: true)))
                 return GuardedOutcome.Refused;
             if (GuardRefuses("settings.guard.action.profile_delete")) return GuardedOutcome.Refused;
-            Tracing.TraceLine("DeleteProfile:" + prof.Name + ' ' + prof.ProfileType.ToString(), TraceLevel.Info);
-
-            bool rv = false;
-            bool profileGone = false;
-            bool deleteHeld = false;
-            if (lst == null) lst = Callouts.Profiles;
-            switch (prof.ProfileType)
+            var radio = theRadio;
+            if (radio?.Connected != true) return GuardedOutcome.Failed;
+            var connection = radio.CurrentCommandConnection;
+            var serial = radio.Serial;
+            var target = new Profile_t(prof);
+            lst ??= Callouts.Profiles;
+            bool Same() => radio.Connected && radio.Serial == serial && PinnedTargetRefused(radio, connection) == null
+                && (sameRig == null || sameRig()) && prof.Name == target.Name && prof.ProfileType == target.ProfileType;
+            bool Listed() => target.ProfileType switch
             {
-                case ProfileTypes.global:
-                    q.Enqueue((FunctionDel)(() =>
-                    {
-                        // Asked again at the write, one step with the hold
-                        // (#976, repair one); the wait below is outside it.
-                        if (!WriteUnlessHeld(() => { theRadio.DeleteGlobalProfile(prof.Name); return true; }))
-                        { deleteHeld = true; SayTheHoldRefused("settings.guard.action.profile_delete"); return; }
-                        // await the deletion.  profileGone is true if deleted.
-                        if (!(profileGone = await(() => { return !theRadio.ProfileGlobalList.Contains(prof.Name); }, 1000)))
-                        {
-                            Tracing.TraceLine("DeleteProfile:profile not deleted:" + prof.Name, TraceLevel.Error);
-                        }
-                    }), "DeleteGlobalProfile");
-                    break;
-                case ProfileTypes.tx:
-                    q.Enqueue((FunctionDel)(() =>
-                    {
-                        // Asked again at the write, one step with the hold
-                        // (#976, repair one); the wait below is outside it.
-                        if (!WriteUnlessHeld(() => { theRadio.DeleteTXProfile(prof.Name); return true; }))
-                        { deleteHeld = true; SayTheHoldRefused("settings.guard.action.profile_delete"); return; }
-                        // await the deletion.
-                        if (!(profileGone = await(() => { return !theRadio.ProfileTXList.Contains(prof.Name); }, 1000)))
-                        {
-                            Tracing.TraceLine("DeleteProfile:profile not deleted:" + prof.Name, TraceLevel.Error);
-                        }
-                    }), "DeleteTXProfile");
-                    break;
-                case ProfileTypes.mic:
-                    q.Enqueue((FunctionDel)(() =>
-                    {
-                        // Asked again at the write, one step with the hold
-                        // (#976, repair one); the wait below is outside it.
-                        if (!WriteUnlessHeld(() => { theRadio.DeleteMICProfile(prof.Name); return true; }))
-                        { deleteHeld = true; SayTheHoldRefused("settings.guard.action.profile_delete"); return; }
-                        // await the deletion.
-                        if (!(profileGone = await(() => { return !theRadio.ProfileMICList.Contains(prof.Name); }, 1000)))
-                        {
-                            Tracing.TraceLine("DeleteProfile:profile not deleted:" + prof.Name, TraceLevel.Error);
-                        }
-                    }), "DeleteMICProfile");
-                    break;
-                default:
-                    Tracing.TraceLine("DeleteProfile:not valid " + prof.Name + ' ' + prof.ProfileType.ToString(), TraceLevel.Error);
-                    break;
+                ProfileTypes.global => radio.ProfileGlobalList.Contains(target.Name),
+                ProfileTypes.tx => radio.ProfileTXList.Contains(target.Name),
+                ProfileTypes.mic => radio.ProfileMICList.Contains(target.Name),
+                _ => false
+            };
+            if (!Same()) return GuardedOutcome.Failed;
+            if (Profile_t.Current(this, target)) return GuardedOutcome.Skipped;
+            bool onRadio = Listed();
+            var local = lst == null ? null : GetProfileByName(target.Name, target.ProfileType, lst);
+            if (!onRadio && local == null) return GuardedOutcome.Failed;
+            if (confirm != null && !confirm()) return GuardedOutcome.Refused;
+            if (!Same()) return GuardedOutcome.Failed;
+
+            // A local-only row never authorises a radio write, even if a
+            // namesake appears during the question. A radio-only row that
+            // disappeared elsewhere is not a successful deletion either.
+            var result = GuardedOutcome.Failed;
+            bool finished = false;
+            Func<bool> stillOurs = null;
+            string Refusal()
+            {
+                if (!Same()) return "profile target changed";
+                if (!stillOurs()) return "radio ownership changed";
+                if (Profile_t.Current(this, target))
+                {
+                    result = GuardedOutcome.Skipped;
+                    return "profile is current";
+                }
+                return Listed() == onRadio ? null : "profile list changed";
             }
-
-            // wait for the queued deletion.
-            rv = await(() => { return profileGone || deleteHeld; }, 1000) && !deleteHeld;
-            if (deleteHeld) return GuardedOutcome.Refused;   // the refusal has spoken
-
-            Profile_t p = GetProfileByName(prof.Name, prof.ProfileType);
-            if (rv & (p != null))
+            q.Enqueue((FunctionDel)(() =>
             {
-                lst.Remove(p);
-                // The WinForms dialog wrote the operator's record after every
-                // delete; the WPF one never did, so a deleted profile came back
-                // on the next launch. (Sprint 32 Track H.)
+                try
+                {
+                    if (!Same()) return;
+                    stillOurs = RadioConfig.WatchOwnership(serial);
+                    string action = ProfileWriteActionKey(target.ProfileType, delete: true);
+                    if (OwnershipRefusesProfileWrite(target.Name, action))
+                    { result = GuardedOutcome.Refused; return; }
+                    string refusal = null;
+                    if (!WriteUnlessHeld(() =>
+                    {
+                        refusal = StepOnPinnedTarget(radio, connection, () =>
+                        {
+                            if (Refusal() is string why) return why;
+                            if (!onRadio) return null;
+                            switch (target.ProfileType)
+                            {
+                                case ProfileTypes.global: radio.DeleteGlobalProfile(target.Name); break;
+                                case ProfileTypes.tx: radio.DeleteTXProfile(target.Name); break;
+                                case ProfileTypes.mic: radio.DeleteMICProfile(target.Name); break;
+                            }
+                            return null;
+                        }, atTheBytes: Refusal);
+                        return true;
+                    }))
+                    { result = GuardedOutcome.Refused; SayTheHoldRefused("settings.guard.action.profile_delete"); return; }
+                    if (refusal != null)
+                    {
+                        if (Same() && !stillOurs() && OwnershipRefusesProfileWrite(target.Name, action))
+                            result = GuardedOutcome.Refused;
+                        return;
+                    }
+                    if (onRadio && !await(() => !Same() || !Listed(), 1000)) return;
+                    if (Same() && !Listed()) result = GuardedOutcome.Done;
+                }
+                finally { Volatile.Write(ref finished, true); }
+            }), "DeleteProfile");
+            if (!await(() => Volatile.Read(ref finished), 1500)) return GuardedOutcome.Failed;
+            if (result != GuardedOutcome.Done) return result;
+            if (!Same() || Listed() || (!onRadio && !stillOurs())) return GuardedOutcome.Failed;
+            if (local != null && local.Name == target.Name && local.ProfileType == target.ProfileType && lst.Remove(local))
                 PersistOperatorProfiles();
-            }
-            return rv ? GuardedOutcome.Done : GuardedOutcome.Failed;
+            else if (!onRadio) return GuardedOutcome.Failed;
+            return GuardedOutcome.Done;
         }
         #endregion
     }

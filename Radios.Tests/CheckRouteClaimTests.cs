@@ -772,6 +772,55 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
+    public async Task A_check_does_not_key_over_a_file_already_flowing_for_vox()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        r.Rig.TxFileStartForVox();
+        Assert.True(r.Rig.TxFilePlaying);
+        try
+        {
+            Assert.True(await r.Loopback());
+            using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+            r.Drain();
+            Assert.DoesNotContain("xmit 1", r.Commands);
+            Assert.True(r.Rig.TxFilePlaying);
+        }
+        finally { r.Rig.TxFileStop(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_cannot_replace_the_microphone_through_the_checks_release(bool vox)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=SW");
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        void Start() { if (vox) r.Rig.TxFileStartForVox(); else r.Rig.TxFileStart(); }
+        Start();
+        bool during = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.Contains("xmit 0", r.Commands);
+        Start();
+        bool tail = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        r.C.F.Vendor.Status("interlock state=READY");
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=MIC");
+        Start();
+        Assert.True(r.Rig.TxFilePlaying);
+        r.Rig.TxFileStop();
+        Assert.False(tail);
+        Assert.False(during);
+    }
+
+    [Fact]
     public async Task Control_stopping_a_tune_carrier_during_a_check_is_never_refused()
     {
         using var r = new RouteRadio("AU-520");

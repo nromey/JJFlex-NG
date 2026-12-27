@@ -340,6 +340,7 @@ namespace Radios.Tests
             // Positive control: the same held-queue drain as the global case.
             Declare(RadioOwnership.Mine);
             using var fixture = new RigOnVendorRadio(Serial);
+            fixture.Vendor.Status($"profile {type} list=K5TEST-{type}^");
             fixture.Rig.Callouts.Profiles = new List<Profile_t>();
             using var held = new HeldQueue(fixture.Rig);
 

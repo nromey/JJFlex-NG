@@ -149,6 +149,109 @@ public sealed class ProfileWindowTests : IDisposable
         Assert.True(RadioConfig.RecordOwnership(Serial, ownership));
     }
 
+    [Theory]
+    [InlineData("current")]
+    [InlineData("gone")]
+    [InlineData("link")]
+    [InlineData("row")]
+    public void Delete_consent_does_not_follow_a_changed_target(string change)
+    {
+        OurRadio();
+        var row = new Profile_t("Contest", Radios.ProfileTypes.global, false);
+        var was = NativeMenuBar.ConfirmProfileDelete;
+        NativeMenuBar.ConfirmProfileDelete = _ =>
+        {
+            if (change == "current") typeof(Radio).GetField("_profileGlobalSelection", Any)!.SetValue(_r.Radio, "Contest");
+            if (change == "gone") RadioHas("_profileGlobalList", "Default");
+            if (change == "link") _r.Transport.Fall();
+            if (change == "row") { row.Name = "Default"; row.ProfileType = Radios.ProfileTypes.mic; }
+            return true;
+        };
+        try
+        {
+            var (error, said) = Press(c => c.OnDelete(row));
+            Assert.Empty(Sent("profile"));
+            Assert.Empty(said);
+            Assert.False(string.IsNullOrEmpty(error));
+        }
+        finally { NativeMenuBar.ConfirmProfileDelete = was; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_radio_no_longer_marked_mine_keeps_its_profile(bool atWriter)
+    {
+        OurRadio();
+        var was = NativeMenuBar.ConfirmProfileDelete;
+        if (atWriter) _r.Transport.AtTheGate = _ => Declare(RadioOwnership.SomeoneElses);
+        NativeMenuBar.ConfirmProfileDelete = _ =>
+        {
+            if (!atWriter) Declare(RadioOwnership.SomeoneElses);
+            return true;
+        };
+        try
+        {
+            var (error, said) = Press(c => c.OnDelete(new Profile_t("Contest", Radios.ProfileTypes.global, false)));
+            Assert.Null(error);
+            Assert.Contains("profile", Assert.Single(said));
+            Assert.Empty(Sent("profile"));
+        }
+        finally { NativeMenuBar.ConfirmProfileDelete = was; }
+    }
+
+    [Fact]
+    public void Deleting_a_local_only_name_removes_the_record_once_without_a_radio_delete()
+    {
+        OurRadio();
+        RadioHas("_profileGlobalList", "Default");
+        _r.Rig.Callouts.Profiles.Add(new Profile_t("Contest", Radios.ProfileTypes.global, false));
+        var (error, said, _) = Delete(true);
+        Assert.Null(error);
+        Assert.Single(said);
+        Assert.Empty(_r.Rig.Callouts.Profiles);
+        Assert.Empty(Sent("profile"));
+        var again = Delete(true);
+        Assert.Empty(again.Said);
+        Assert.Empty(Sent("profile"));
+    }
+
+    [Theory]
+    [InlineData("global", "_profileGlobalSelection", Radios.ProfileTypes.global)]
+    [InlineData("transmit", "_profileTXSelection", Radios.ProfileTypes.tx)]
+    [InlineData("mic", "_profileMICSelection", Radios.ProfileTypes.mic)]
+    public void A_profile_loaded_while_delete_waits_at_the_writer_is_kept(string kind, string selection, Radios.ProfileTypes type)
+    {
+        OurRadio();
+        RadioHas("_profileTXList", "Contest");
+        RadioHas("_profileMICList", "Contest");
+        bool reached = false;
+        _r.Transport.AtTheGate = line =>
+        {
+            if (!line.Contains($"profile {kind} delete")) return;
+            reached = true;
+            typeof(Radio).GetField(selection, Any)!.SetValue(_r.Radio, "Contest");
+        };
+        var (error, said, _) = Delete(true, type);
+        Assert.True(reached);
+        Assert.Empty(Sent("profile"));
+        Assert.Equal(Lexicon.Get("settings.profile.cannot_delete_current"), error);
+        Assert.Empty(said);
+    }
+
+    [Fact]
+    public void A_global_name_lost_at_the_writer_is_never_loaded_or_announced_as_selected()
+    {
+        OurRadio();
+        bool reached = false;
+        _r.Transport.AtTheGate = _ => { reached = true; RadioHas("_profileGlobalList", "Default"); };
+        var (error, said) = Press(c => c.OnSelect(new Profile_t("Contest", Radios.ProfileTypes.global, false)));
+        Assert.True(reached);
+        Assert.Empty(Sent("profile"));
+        Assert.Equal(Lexicon.Get("settings.profile.must_select_global_on_radio"), error);
+        Assert.Empty(said);
+    }
+
     private const string Serial = "1557-1557-1557-1557";
 
     [Fact]

@@ -2322,8 +2322,27 @@ namespace Radios
             return full;
         }
 
-        private static readonly ConcurrentDictionary<string, object> UpdateLocks =
-            new ConcurrentDictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        private sealed class UpdateGate
+        {
+            internal int OwnershipRevision;
+        }
+
+        private static readonly ConcurrentDictionary<string, UpdateGate> UpdateLocks =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        // A destructive write reads ownership from disk in the queue. At
+        // the transport only memory can be read. Invalidate that read if
+        // this process changes ownership in between, without taking a lock
+        // or keeping a second copy of the answer.
+        internal static Func<bool> WatchOwnership(string radioId)
+        {
+            var dir = ResolveBaseDirectory();
+            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(radioId)) return () => false;
+            string key = Path.GetFullPath(GetFilePath(dir, radioId));
+            var gate = UpdateLocks.GetOrAdd(key, _ => new UpdateGate());
+            int revision = Volatile.Read(ref gate.OwnershipRevision);
+            return () => Volatile.Read(ref gate.OwnershipRevision) == revision;
+        }
 
         [ThreadStatic] private static HashSet<string>? _updatesOnThisThread;
         private sealed class RecursiveUpdateException : InvalidOperationException
@@ -2371,7 +2390,7 @@ namespace Radios
             string key = Path.GetFullPath(path);
             var active = _updatesOnThisThread ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (active.Contains(key)) throw new RecursiveUpdateException(radioId);
-            object gate = UpdateLocks.GetOrAdd(key, _ => new object());
+            var gate = UpdateLocks.GetOrAdd(key, _ => new UpdateGate());
             if (!Monitor.TryEnter(gate, 400))
             {
                 Tracing.TraceLine($"RadioConfig.Update: timed out waiting for {radioId}",
@@ -2417,7 +2436,9 @@ namespace Radios
                         cfg = (RadioConfig)new XmlSerializer(typeof(RadioConfig)).Deserialize(stream)!;
                         cfg.RadioId = radioId;
                     }
+                    var ownership = cfg.Ownership;
                     if (!change(cfg) && existed) return true;
+                    if (cfg.Ownership != ownership) Interlocked.Increment(ref gate.OwnershipRevision);
                     if (!RejectImplausibleRadioId(radioId, cfg.Model, existed, "RadioConfig.Update"))
                     {
                         if (!existed)
@@ -2571,7 +2592,7 @@ namespace Radios
         {
             var filePath = GetFilePath(configDirectory, radioId);
             string key = Path.GetFullPath(filePath);
-            object gate = UpdateLocks.GetOrAdd(key, _ => new object());
+            var gate = UpdateLocks.GetOrAdd(key, _ => new UpdateGate());
             if (!Monitor.TryEnter(gate, 400))
             {
                 string failure = "timed out waiting for an in-process config update";
@@ -2644,6 +2665,11 @@ namespace Radios
                 Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
                 RadioId = radioId;
                 var serializer = new XmlSerializer(typeof(RadioConfig));
+                if (Ownership != RadioOwnership.Mine)
+                {
+                    var gate = UpdateLocks.GetOrAdd(Path.GetFullPath(filePath), _ => new UpdateGate());
+                    Interlocked.Increment(ref gate.OwnershipRevision);
+                }
                 using var stream = File.Create(filePath);
                 serializer.Serialize(stream, this);
                 Tracing.TraceLine(

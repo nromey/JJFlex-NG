@@ -4715,21 +4715,22 @@ public partial class NativeMenuBar : IDisposable
                     // failure returns a message.
                     // #1557: what will be refused is refused before the
                     // question, the profile loaded now among it; and gone is
-                    // said only on Done, when the radio's list has lost it.
-                    if (Rig.RefusesProfileDelete(profile)) return null;
-                    if (Radios.Profile_t.Current(Rig, profile))
-                        return Radios.Lexicon.Get("settings.profile.cannot_delete_current");
-                    if (!ConfirmProfileDelete(profile.Name)) return null;
-                    switch (Rig.DeleteProfileGuarded(profile))
+                    // said only on Done, after a radio or local removal.
+                    var rig = Rig;
+                    string name = profile.Name;
+                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name),
+                        sameRig: () => ReferenceEquals(Rig, rig)))
                     {
+                        case Radios.GuardedOutcome.Skipped:
+                            return Radios.Lexicon.Get("settings.profile.cannot_delete_current");
                         case Radios.GuardedOutcome.Done:
-                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.profile.deleted", ("profile", profile.Name)));
+                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.profile.deleted", ("profile", name)));
                             return null;
                         case Radios.GuardedOutcome.Refused:
                             return null;
                         default:
                             return Radios.Lexicon.Get("settings.profile.delete_failed",
-                                ("profile", profile.Name));
+                                ("profile", name));
                     }
                 }
                 return Radios.Lexicon.Get("settings.profile.invalid_data");

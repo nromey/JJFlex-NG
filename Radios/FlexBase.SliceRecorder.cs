@@ -172,6 +172,7 @@ public partial class FlexBase
         internal bool PlayStopCommanded;
         internal bool PlayStartedOnce;
         internal bool RecordRefusedUnderTune;
+        internal bool PlayRefusedForCheck;
     }
 
     private readonly Dictionary<Slice, SliceRecorderState> _sliceRecorders = new(ReferenceEqualityComparer.Instance);
@@ -233,7 +234,7 @@ public partial class FlexBase
         bool keyed = Transmit || theRadio.Mox;
         if (intent.ListenOnly && (keyed || RadioInterlockReportsTransmit || TuningNow)) return false;
         if (!intent.OnAir) return !keyed && (!requireLocalVoxOff || LocalPlaybackVoxOff(theRadio));
-        if (!keyed || !CanTransmit || intent.Transmitter == null ||
+        if (CheckOwnsAudio() || !keyed || !CanTransmit || intent.Transmitter == null ||
             !ReferenceEquals(intent.Transmitter, theRadio.TransmitSlice) ||
             theRadio.TXClientHandle != theRadio.ClientHandle || !SliceRecorderTargetIsOurs(intent.Transmitter)) return false;
         try { return SlicePlaybackTransmitAllowed?.Invoke() == true; }
@@ -768,6 +769,14 @@ public partial class FlexBase
         {
             await IqQueue(() =>
             {
+                bool toAir = property == "play" && enabled && state.Intent?.OnAir == true;
+                string CheckRefusal()
+                {
+                    if (!CheckOwnsAudio()) return null;
+                    state.PlayRefusedForCheck = true;
+                    return "check owns the carrier";
+                }
+                if (toAir && CheckRefusal() != null) throw new InvalidOperationException("slice-play-refused");
                 if (!StateIsLive(state) || !ReferenceEquals(radio, theRadio) || !ReferenceEquals(connection, radio.CurrentCommandConnection) ||
                     (property == "play" && enabled && (!PlaybackIntentIsCurrent(state.Intent) || !slice.PlayEnabled)))
                     throw new InvalidOperationException("slice-recorder-connection-or-state-changed");
@@ -789,11 +798,22 @@ public partial class FlexBase
                         state.RecordStarted = SliceRecorderClock();
                     }
                 }
-                int sent = radio.SendReplyCommand((sequence, code, text) =>
+                int sent = 0;
+                string Send()
                 {
-                    Tracing.TraceLine($"Slice recorder reply: sequence={sequence} code={code:X8} text={text} command={command}", TraceLevel.Info);
-                    reply.TrySetResult(code == 0);
-                }, command);
+                    sent = radio.SendReplyCommand((sequence, code, text) =>
+                    {
+                        Tracing.TraceLine($"Slice recorder reply: sequence={sequence} code={code:X8} text={text} command={command}", TraceLevel.Info);
+                        reply.TrySetResult(code == 0);
+                    }, command);
+                    return null;
+                }
+                if (toAir)
+                {
+                    if (StepOnPinnedTarget(radio, connection, Send, atTheBytes: CheckRefusal) != null)
+                        throw new InvalidOperationException("slice-play-refused");
+                }
+                else Send();
                 Tracing.TraceLine($"Slice recorder sent: sequence={sent} command={command}", TraceLevel.Info);
             }).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(SliceRecorderConfirmationWait);
@@ -1149,6 +1169,8 @@ public partial class FlexBase
         var slice = state.Slice;
         if (!SliceRecorderTargetIsOurs(slice)) return Unreachable(target, slice);
         string letter = LetterOf(slice);
+        if (intent?.OnAir == true && CheckOwnsAudio())
+            return new RecorderOutcome(false, CheckHoldsTransmitterRefusal, Speech.SpeechSubject.TransmitKeyRefused);
         if (!PlaybackIntentIsCurrent(intent, requireLocalVoxOff: false))
             return Outcome(false, "audio.recorder.play_intent_changed", letter);
         if (state.Playing && slice.PlayOn) return Outcome(true, "audio.recorder.playing", letter, already: true);
@@ -1209,7 +1231,15 @@ public partial class FlexBase
             if (intent.OnAir && state.PlaybackMonitor == null)
                 state.PlaybackMonitor = HoldMonitorForSend("slice " + letter + "'s recording on the air");
             state.PlayStopCommanded = false;
+            state.PlayRefusedForCheck = false;
             bool started = await SendSafelyAsync(state, "play", true).ConfigureAwait(false);
+            if (state.PlayRefusedForCheck)
+            {
+                // No play command left. A stop could silence another source.
+                state.Playing = false;
+                ReleasePlaybackVox(state);
+                return new RecorderOutcome(false, CheckHoldsTransmitterRefusal, Speech.SpeechSubject.TransmitKeyRefused);
+            }
             if (started) state.PlayStartedOnce = true;
             if (!started)
             {

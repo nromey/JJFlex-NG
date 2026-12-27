@@ -498,6 +498,21 @@ public sealed class CallsignDoorsTests : IDisposable
         }
     }
 
+    [Fact]
+    public void A_check_that_started_during_decode_refuses_the_message_without_a_start_receipt()
+    {
+        _noCallsign = false;
+        int reads = 0;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => ReferenceEquals(rig, _rig) && ++reads > 1;
+        try
+        {
+            var said = PressAMessageKey(true, out bool sent);
+            Assert.False(sent);
+            Assert.Equal(new[] { NotDuringCheck }, said);
+        }
+        finally { ZeroPowerDoors.CheckHoldsTransmitterOverride = null; }
+    }
+
     private static string NotDuringCheck => Lexicon.Get("audio.tune.not_during_check");
 
     /// <summary>

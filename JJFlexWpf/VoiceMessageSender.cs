@@ -53,7 +53,7 @@ namespace JJFlexWpf;
 /// (20:50). Play pauses a running recording send and carries it on the same
 /// way (20:51). One send is a <see cref="SendSession"/> across pieces, each
 /// piece one <see cref="VoiceMessageSend"/> loaded from the held place
-/// (<see cref="TxAudioFile.TryLoadPieceInto"/>), so a recording of any length
+/// (<see cref="DecodeSendPiece"/>), so a recording of any length
 /// goes out whole, and none is shortened.
 /// </para>
 /// <para>
@@ -423,7 +423,7 @@ internal static class VoiceMessageSender
         if (!LengthAgreed(rig, info, route, out TxAudioFile.Loaded? loaded, out route)) return;
         if (loaded == null)
         {
-            if (!TxAudioFile.TryLoadPieceInto(rig, path, 0, out loaded, out string loadTrouble) || loaded == null)
+            if (!DecodeSendPiece(path, 0, out loaded, out string loadTrouble) || loaded == null)
             {
                 Refuse(info, loadTrouble);
                 return;
@@ -432,6 +432,10 @@ internal static class VoiceMessageSender
         info.Session = new SendSession(loaded.LengthSeconds);
         StartVoiceMessagePiece(rig, info, loaded, route);
     }
+
+    // Decoding leaves the live player alone until the rig admits the file.
+    private static bool DecodeSendPiece(string path, double fromSeconds, out TxAudioFile.Loaded? loaded, out string trouble) =>
+        TxAudioFile.TryLoadPiece(path, (int)FlexBase.OpusTxSampleRateSetting, fromSeconds, measure: false, out loaded, out trouble);
 
     /// <summary>
     /// Start a voice message's piece: the first, or one carrying on after a
@@ -443,7 +447,7 @@ internal static class VoiceMessageSender
     {
         if (route == SendRoute.Box)
         {
-            _ = BeginBoxAsync(rig, info, new FlexBaseVoiceMessageRig(rig), startsOnKey: false,
+            _ = BeginBoxAsync(rig, info, new FlexBaseVoiceMessageRig(rig, loaded.Mono, loaded.SampleRate, loaded.Name), startsOnKey: false,
                 joinInstead: () => BeginAndLaunch(rig, info, info.Label, loaded));
             return;
         }
@@ -574,15 +578,26 @@ internal static class VoiceMessageSender
             RefuseUnderTune(info);
             return;
         }
-        HandOffNow(info);
+        if (ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, "a send"))
+        {
+            KeepPausedPlace(info);
+            return;
+        }
         PieceHolds holds = PieceHolds.Take(rig, Name(info));
-        VoiceMessageSend send;
-        try { send = VoiceMessageSend.Begin(new FlexBaseVoiceMessageRig(rig), label, ClockMs()); }
+        VoiceMessageSend? send;
+        try { send = VoiceMessageSend.Begin(new FlexBaseVoiceMessageRig(rig, loaded.Mono, loaded.SampleRate, loaded.Name), label, ClockMs()); }
         catch
         {
             holds.Dispose();
             throw;
         }
+        if (send == null)
+        {
+            holds.Dispose();
+            KeepPausedPlace(info);
+            return;
+        }
+        HandOffNow(info);
         Launch(rig, info, send, loaded.Path, loaded.Describe(), holds);
     }
 
@@ -700,7 +715,7 @@ internal static class VoiceMessageSender
         }
         if (loaded == null)
         {
-            if (!TxAudioFile.TryLoadPieceInto(rig, path, fromSeconds, out loaded, out string loadTrouble) || loaded == null)
+            if (!DecodeSendPiece(path, fromSeconds, out loaded, out string loadTrouble) || loaded == null)
             {
                 Refuse(info, loadTrouble);
                 return;
@@ -716,7 +731,7 @@ internal static class VoiceMessageSender
     {
         if (route == SendRoute.Box)
         {
-            _ = BeginBoxAsync(rig, info, new FlexBaseVoiceMessageRig(rig), startsOnKey: false,
+            _ = BeginBoxAsync(rig, info, new FlexBaseVoiceMessageRig(rig, loaded.Mono, loaded.SampleRate, loaded.Name), startsOnKey: false,
                 joinInstead: () => JoinWithFile(rig, info, loaded));
             return;
         }
@@ -748,7 +763,7 @@ internal static class VoiceMessageSender
         string path = info.Path ?? "";
         if (!TxAudioFile.TryMeasureSeconds(path, out double length))
         {
-            if (!TxAudioFile.TryLoadPieceInto(rig, path, fromSeconds, out loaded, out string loadTrouble) || loaded == null)
+            if (!DecodeSendPiece(path, fromSeconds, out loaded, out string loadTrouble) || loaded == null)
             {
                 Refuse(info, loadTrouble);
                 return false;
@@ -1116,8 +1131,17 @@ internal static class VoiceMessageSender
             info.VoxPause = null;
             return false;
         }
-        HandOffNow(info);
         var send = VoiceMessageSend.BeginKeyed(info.Owned, Name(info), ClockMs(), options);
+        if (send == null)
+        {
+            info.Owned.Dispose();
+            info.Owned = null;
+            pause.Dispose();
+            info.VoxPause = null;
+            KeepPausedPlace(info);
+            return false;
+        }
+        HandOffNow(info);
         KeyedWithNotice(info, sliceNotice);
         Launch(rig, info, send, info.Path ?? "", "box", holds);
         return true;
@@ -1426,7 +1450,7 @@ internal static class VoiceMessageSender
             return;
         }
 
-        if (!TxAudioFile.TryLoadPieceInto(rig, info.Path ?? "", info.Session.HeldAtSeconds,
+        if (!DecodeSendPiece(info.Path ?? "", info.Session.HeldAtSeconds,
                 out TxAudioFile.Loaded? loaded, out string loadTrouble) || loaded == null)
         {
             // The file went away while paused: there is nothing to carry on with.

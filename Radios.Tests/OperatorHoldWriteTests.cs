@@ -260,11 +260,12 @@ namespace Radios.Tests
             rig.Vendor.Status("profile global list=hold-load^");   // a global load asks for the name there (#578)
             int sent = rig.Vendor.Transport.Commands.Count;
 
-            Assert.Equal(GuardedOutcome.Done, rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));
-            Assert.Equal(1, rig.Rig.q.Count);
+            var selection = System.Threading.Tasks.Task.Run(() => rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => rig.Rig.q.Count == 1, 5000));
+            if (type == ProfileTypes.display) Assert.Equal(GuardedOutcome.Done, selection.GetAwaiter().GetResult());
             rig.Rig.SetChangeNothingActive(true);
             RunOne(rig);
-
+            Assert.Equal(type == ProfileTypes.global ? GuardedOutcome.Refused : GuardedOutcome.Done, selection.GetAwaiter().GetResult());
             Assert.Equal(sent, rig.Vendor.Transport.Commands.Count);
         }
 
@@ -278,8 +279,10 @@ namespace Radios.Tests
             rig.Vendor.Status("profile global list=hold-load^");   // a global load asks for the name there (#578)
             int sent = rig.Vendor.Transport.Commands.Count;
 
-            Assert.Equal(GuardedOutcome.Done, rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));
+            var selection = System.Threading.Tasks.Task.Run(() => rig.Rig.SelectProfileGuarded(new Profile_t("hold-load", type, false)));
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => rig.Rig.q.Count == 1, 5000));
             RunOne(rig);
+            Assert.Equal(GuardedOutcome.Done, selection.GetAwaiter().GetResult());
 
             Assert.Contains(rig.Vendor.Transport.Commands.Skip(sent), c => c.Contains("load") && c.Contains("hold-load"));
         }
@@ -316,20 +319,28 @@ namespace Radios.Tests
         /// </summary>
         [Theory]
         [InlineData("theRadio.ProfileDisplaySelection = prof.Name; return true; }))")]
-        [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))")]
+        [InlineData("LoadProfileOnRadio(radio, ProfileTypes.global, name);")]
         [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.tx, prof.Name);")]
         [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.mic, prof.Name);")]
         [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.mic, name); return true; }))")]
         [InlineData("using (OwnProfileWrite()) notSent = SendGlobalProfileSave(p.Name); return true; }))")]
-        [InlineData("theRadio.DeleteGlobalProfile(prof.Name); return true; }))")]
-        [InlineData("theRadio.DeleteTXProfile(prof.Name); return true; }))")]
-        [InlineData("theRadio.DeleteMICProfile(prof.Name); return true; }))")]
+        [InlineData("radio.DeleteGlobalProfile(target.Name);")]
+        [InlineData("radio.DeleteTXProfile(target.Name);")]
+        [InlineData("radio.DeleteMICProfile(target.Name);")]
         public void Every_queued_profile_write_asks_the_hold_at_the_write(string write)
         {
             string src = File.ReadAllText(Path.Combine(RepoRoot(), "Radios", "FlexBase.Profiles.cs"));
             int at = src.IndexOf(write, StringComparison.Ordinal);
             Assert.True(at >= 0, "not found: " + write);
             int gate = src.LastIndexOf("WriteUnlessHeld(", at, StringComparison.Ordinal);
+            // The pinned global load and three deletes nest their transport
+            // check inside the hold. Check the enclosing delegate as well.
+            if (write.Contains("radio.Delete") || write.Contains("LoadProfileOnRadio(radio,"))
+            {
+                Assert.True(gate >= 0 && src[gate..at].Contains("StepOnPinnedTarget("));
+                Assert.DoesNotContain("}),", src[gate..at]);
+                return;
+            }
             Assert.True(gate >= 0 && at - gate < 260, "the write is not inside WriteUnlessHeld: " + write);
         }
 
@@ -360,7 +371,7 @@ namespace Radios.Tests
             // pinned by Every_queued_profile_write_asks_the_hold_at_the_write).
             [("FlexBase.Profiles.cs", "settings.guard.action.profile_load")] = (2, "up front; one step again at the queued write"),
             [("FlexBase.Profiles.cs", "settings.guard.action.profile_save")] = (1, "up front; one step again at the queued write"),
-            [("FlexBase.Profiles.cs", "settings.guard.action.profile_delete")] = (2, "before the window's question (#1557, writes nothing); up front; one step again at the queued write"),
+            [("FlexBase.Profiles.cs", "settings.guard.action.profile_delete")] = (1, "before the question (#1557), then one step again at the queued write"),
             // Not queued: refused up front, then the send is one step with the
             // hold (WriteUnlessHeld); the confirmation wait is outside it.
             [("FlexBase.Profiles.cs", "settings.guard.action.autosave")] = (1, "up front; one step again at the send"),
