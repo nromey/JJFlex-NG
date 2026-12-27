@@ -16,6 +16,15 @@ namespace Radios
         private Slice? SliceTunedBy(TuneTarget target) =>
             target == TuneTarget.Shown && ShowingXmitFrequency ? VFOToSlice(TXVFO) : RXModeTarget();
 
+        /// <summary>Whether <paramref name="slice"/> is still one of ours, on the radio connected now.</summary>
+        private bool SliceStillOurs(Slice slice)
+        {
+            if (theRadio == null || !ReferenceEquals(slice.Radio, theRadio) || BeingRemovedByUs(slice)) return false;
+            var slices = mySlices;
+            if (slices == null) return false;
+            lock (slices) return slices.Contains(slice);
+        }
+
         /// <summary>The mode of the slice a tune to <paramref name="target"/> moves, or null with no such slice.</summary>
         public string? ModeTunedBy(TuneTarget target) => SliceTunedBy(target)?.DemodMode;
 
@@ -29,7 +38,9 @@ namespace Radios
         /// and right after a band change the cache is still the band just left:
         /// coming from USB to a band remembered in USB, the radio answers LSB
         /// and nothing would ask for USB. So the command always goes. Like
-        /// <see cref="RequestMode"/>, sent is not applied.
+        /// <see cref="RequestMode"/>, sent is not applied. Nothing goes to a slice
+        /// that has gone, or after a tune already known to be refused; a refusal
+        /// the radio sends once the mode is on its way is not waited for.
         /// </remarks>
         public ModeRequestOutcome RequestModeForTune(string mode, TuneTarget target)
         {
@@ -37,8 +48,16 @@ namespace Radios
             Slice? s = SliceTunedBy(target);
             if (s == null) return ModeRequestOutcome.RefusedNoSlice;
             string wanted = mode.ToUpperInvariant();
+            // The tune this follows, read right after it was made.
+            TuneRequest? tune = ReferenceEquals(t_lastRequest?.Slice, s) ? t_lastRequest : null;
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
+                if (!SliceStillOurs(s) || tune?.Fate == RequestFate.Refused)
+                {
+                    Tracing.TraceLine("RequestModeForTune: slice " + s.Index + " is gone or its tune was refused, so "
+                        + wanted + " was not sent", TraceLevel.Info);
+                    return;
+                }
                 if (s.DemodMode != wanted) { s.DemodMode = wanted; return; }
                 SendRadioCommandWithReply(s.Radio, "slice set " + s.Index + " mode=" + wanted, _ => { });
             }), "RXDemodMode", () => { });

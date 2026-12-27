@@ -55,10 +55,15 @@ namespace Radios
         /// Request <paramref name="correction"/>'s mode and speak the sentence
         /// that is true of the request. Returns the sentence.
         /// </summary>
+        /// <param name="tuned">Which slice the tune just made moved, for a door
+        /// that can move the transmit slice (the band jump while its frequency
+        /// is shown); null for the receive slice.</param>
         public static string Deliver(FlexBase rig, string arrival, SixtyMeterChannels.ModeCorrection correction,
-            SpeechIntent intent)
+            SpeechIntent intent, FlexBase.TuneTarget? tuned = null)
         {
-            var outcome = rig.RequestMode(correction.RequiredMode);
+            var outcome = tuned is { } target
+                ? rig.RequestModeForTune(correction.RequiredMode, target)
+                : rig.RequestMode(correction.RequiredMode);
             string sentence = Compose(arrival, correction, outcome);
             ScreenReaderOutput.Speak(sentence, intent, VerbosityLevel.Terse, subject: SpeechSubject.SixtyMeterStop);
             return sentence;

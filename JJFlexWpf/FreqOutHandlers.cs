@@ -4402,7 +4402,8 @@ public class FreqOutHandlers
             BandWordComesFirst(targetBand));
         if (jump.Correction != null && Rig != null && (remembered == null || remembered == jump.Correction.RequiredMode))
         {
-            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt));
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction,
+                Radios.Speech.SpeechIntent.Interrupt, target));
         }
         else
         {

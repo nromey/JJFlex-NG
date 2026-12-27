@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using HamBands;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
@@ -162,6 +163,58 @@ public sealed class BandPlaceTests : IDisposable
         Memory.SetFrequency(Bands.BandNames.m60, "USB", 5_346_500);
         _s.Tuning.BandJump(Bands.BandNames.m60);
         Assert.Equal((5_346_500UL, "USB"), LastAsked());
+    }
+
+    /// <summary>
+    /// In split with the transmit frequency shown, the jump tunes the transmit
+    /// slice, so 60 metres corrects that slice's mode and leaves the receive
+    /// slice's alone.
+    /// </summary>
+    [Fact]
+    public void Sixty_meters_corrects_the_mode_of_the_slice_it_tuned()
+    {
+        using var split = new TuningDoorTargetTests.Station(split: true);
+        SetMode(split, 0, "CW");
+        SetMode(split, 1, "LSB");
+        split.Tuning.BandJump(Bands.BandNames.m60);
+        split.RunQueue();
+        string[] asked = Asked(split);
+        Assert.Contains(asked, l => l.StartsWith("slice tune 1 ", StringComparison.Ordinal));
+        Assert.Contains("slice set 1 mode=USB", asked);
+        Assert.DoesNotContain(asked, l => l.StartsWith("slice set 0 mode=", StringComparison.Ordinal));
+        Assert.Equal("CW", split.Slices[0].DemodMode);
+    }
+
+    /// <summary>The slice is locked between the press and the send: the tune is refused, and the mode does not follow it.</summary>
+    [Fact]
+    public void A_refused_tune_takes_its_mode_with_it()
+    {
+        Memory.SetFrequency(Bands.BandNames.m80, "LSB", 3_828_000);
+        _s.Tuning.BandJump(Bands.BandNames.m80);
+        _s.Lock(0);
+        _s.RunQueue();
+        Assert.DoesNotContain(Asked(_s), l => l.Contains("mode=LSB", StringComparison.Ordinal));
+    }
+
+    /// <summary>The slice is replaced between the press and the send: the mode reaches neither it nor the one in its place.</summary>
+    [Fact]
+    public void A_mode_does_not_reach_a_slice_that_has_gone()
+    {
+        Memory.SetFrequency(Bands.BandNames.m80, "LSB", 3_828_000);
+        _s.Tuning.BandJump(Bands.BandNames.m80);
+        _s.Replace(0, 21.195);
+        _s.RunQueue();
+        Assert.DoesNotContain(Asked(_s), l => l.Contains("mode=LSB", StringComparison.Ordinal));
+    }
+
+    private static void SetMode(TuningDoorTargetTests.Station station, int slice, string mode) =>
+        typeof(Flex.Smoothlake.FlexLib.Slice).GetField("_demodMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(station.Slices[slice], mode);
+
+    private static string[] Asked(TuningDoorTargetTests.Station station)
+    {
+        lock (station.R.Transport.Written)
+            return station.R.Transport.Written.Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToArray();
     }
 
     /// <summary>Two modes for one band, as the shipped file could hold: the operator's own, from 2026-12-27.</summary>
