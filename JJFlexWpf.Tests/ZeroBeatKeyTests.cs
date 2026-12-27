@@ -53,12 +53,17 @@ public sealed class ZeroBeatKeyTests : IDisposable
 
     /// <param name="licence">The auto tune licence: on, off, or not reported.</param>
     /// <param name="radioGoesTo">Where the radio's slice is once the wait begins, or null when it stays.</param>
+    /// <param name="before">Set the station up before the key.</param>
+    /// <param name="during">What happens at the first read of the wait, in place of the radio's answer; it is handed the key too.</param>
     private static void Press(bool? licence, ulong found, double? radioGoesTo,
-        Action<string[], Waterfall, List<string>, FlexBase> judge) => FrequencyRowRig.OnSta(() =>
+        Action<string[], Waterfall, List<string>, FlexBase> judge,
+        Action<TuningDoorTargetTests.Station>? before = null,
+        Action<TuningDoorTargetTests.Station, Action>? during = null) => FrequencyRowRig.OnSta(() =>
     {
-        using var s = new TuningDoorTargetTests.Station(split: false);
+        using var s = new TuningDoorTargetTests.Station(split: true);
+        s.Rig.ShowingXmitFrequency = false;
         // FlexLib's own roster too, which its ActiveSlice reads.
-        ((List<Slice>)typeof(Radio).GetField("_slices", Any)!.GetValue(s.R.Radio)!).Add(s.Slices[0]);
+        ((List<Slice>)typeof(Radio).GetField("_slices", Any)!.GetValue(s.R.Radio)!).AddRange(s.Slices);
         var waterfall = new Waterfall { Found = found };
         typeof(FlexBase).GetField("FilterObj", Any)!.SetValue(s.Rig, waterfall);
         typeof(FlexBase).GetField(nameof(FlexBase.MyCaps), Any)!.SetValue(s.Rig, Activator.CreateInstance(typeof(RigCaps), Any, null,
@@ -69,13 +74,21 @@ public sealed class ZeroBeatKeyTests : IDisposable
         if (licence is bool on)
             typeof(FeatureLicense).GetProperty(nameof(FeatureLicense.LicenseFeatAutotune))!
                 .SetValue(s.R.Radio.FeatureLicense, new Feature("auto_tune", on, FeatureStatusReason.Plus));
+        KeyCommands? pressed = null;
+        void Key() => typeof(KeyCommands).GetMethod("ZerobeatHandler", Any)!.Invoke(pressed, null);
+        bool first = true;
         typeof(FlexBase).GetField("ZeroBeatDelay", Any)?.SetValue(s.Rig, (Func<int, Task>)(_ =>
         {
             s.RunQueue();
-            if (radioGoesTo is double mhz) s.Reports(0, mhz);
+            if (during != null)
+            {
+                if (first) { first = false; during(s, Key); s.RunQueue(); }
+            }
+            else if (radioGoesTo is double mhz) s.Reports(0, mhz);
             else if (found != 0) s.AnswerLastTune(ok: true);
             return Task.CompletedTask;
         }));
+        before?.Invoke(s);
         s.RunQueue();
         lock (s.R.Transport.Written) s.R.Transport.Written.Clear();
 
@@ -85,8 +98,9 @@ public sealed class ZeroBeatKeyTests : IDisposable
             GetPower = () => true,
             GetMainWindow = () => s.Main,
         }, setDefault: true);
+        pressed = keys;
         if (licence == true) Assert.Equal(CapabilityBlock.None, s.Rig.EvaluateCapability(RadioCapability.CwAutotune).Block);
-        var said = FrequencyRowRig.Said(() => typeof(KeyCommands).GetMethod("ZerobeatHandler", Any)!.Invoke(keys, null));
+        var said = FrequencyRowRig.Said(Key);
         s.RunQueue();
         string[] sent;
         lock (s.R.Transport.Written) sent = s.R.Transport.Written.Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToArray();
@@ -105,11 +119,11 @@ public sealed class ZeroBeatKeyTests : IDisposable
         });
 
     [Fact]
-    public void Licensed_and_the_radio_does_not_move_it_says_so() =>
+    public void Licensed_and_no_new_frequency_reported_it_claims_only_that() =>
         Press(licence: true, found: 0, radioGoesTo: null, (sent, _, said, _) =>
         {
             Assert.Contains(AutoTune, sent);
-            Assert.Equal(new[] { Text("settings.zerobeat.did_not_move", "14.100.000") }, said);
+            Assert.Equal(new[] { Text("settings.zerobeat.no_change_reported") }, said);
         });
 
     [Theory]
@@ -131,4 +145,82 @@ public sealed class ZeroBeatKeyTests : IDisposable
             Assert.Contains(sent, c => c.StartsWith("slice tune 0 14.100375", StringComparison.Ordinal));
             Assert.Equal(new[] { Text("settings.zerobeat.moved", "14.100.375") }, said);
         });
+
+    // ── repair round 1: the slice, the reply, and what overtakes the answer ──
+
+    /// <summary>The radio's active slice is not the one the operator is on.</summary>
+    [Fact]
+    public void Licensed_it_asks_for_the_slice_the_key_was_pressed_on() =>
+        Press(licence: true, found: 0, radioGoesTo: null, (sent, _, _, _) =>
+        {
+            Assert.Contains(AutoTune, sent);
+            Assert.DoesNotContain("slice auto_tune 1", sent);
+        }, before: s =>
+        {
+            typeof(Slice).GetField("_active", Any)!.SetValue(s.Slices[0], false);
+            typeof(Slice).GetField("_active", Any)!.SetValue(s.Slices[1], true);
+        });
+
+    [Fact]
+    public void The_radio_refusing_the_auto_tune_is_said_as_that() =>
+        Press(licence: true, found: 0, radioGoesTo: null, (_, _, said, _) =>
+            Assert.Equal(new[] { Text("settings.zerobeat.refused") }, said),
+            during: (s, _) => Refuse(s, "slice auto_tune"));
+
+    [Fact]
+    public void The_radio_refusing_our_own_zero_beat_is_said_as_that() =>
+        Press(licence: false, found: 14_100_375, radioGoesTo: null, (_, _, said, _) =>
+            Assert.Equal(Text("settings.zerobeat.refused"), said.Last()),
+            during: (s, _) => s.AnswerLastTune(ok: false));
+
+    /// <summary>With RIT on our own zero beat moves the offset, which the radio never confirms.</summary>
+    [Fact]
+    public void Our_own_zero_beat_by_RIT_claims_no_move() =>
+        Press(licence: false, found: 14_100_375, radioGoesTo: null, (_, _, said, _) =>
+            Assert.Equal(new[] { Text("settings.zerobeat.no_change_reported") }, said),
+            before: s =>
+            {
+                typeof(FlexBase).GetField("_RIT", Any)!.SetValue(s.Rig, new FlexBase.RITData { Active = true });
+                typeof(Slice).GetField("_ritOn", Any)!.SetValue(s.Slices[0], true);
+            });
+
+    [Theory]
+    [InlineData("another slice")]
+    [InlineData("another slice and back")]
+    [InlineData("the slice closed")]
+    [InlineData("tuned")]
+    [InlineData("RIT moved")]
+    [InlineData("the connection fell")]
+    public void The_operator_or_the_radio_moving_on_leaves_nothing_to_say(string what) =>
+        Press(licence: true, found: 0, radioGoesTo: null, (_, _, said, _) => Assert.Empty(said), during: (s, _) =>
+        {
+            switch (what)
+            {
+                case "another slice": s.Rig.RXVFO = 1; break;
+                case "another slice and back": s.Rig.RXVFO = 1; s.Rig.RXVFO = 0; break;
+                case "the slice closed": s.Replace(0, 14.200); break;
+                case "tuned": s.Rig.RXFrequency = 14_150_000; s.AnswerLastTune(ok: true); break;
+                case "RIT moved": typeof(Slice).GetField("_ritFreq", Any)!.SetValue(s.Slices[0], 100);
+                    typeof(Slice).GetField("_ritOn", Any)!.SetValue(s.Slices[0], true); break;
+                case "the connection fell":
+                    typeof(FlexBase).GetField("_connectionFalls", Any)!.SetValue(s.Rig, 99L); break;
+            }
+        });
+
+    [Fact]
+    public void A_second_press_retires_the_first_ones_answer() =>
+        Press(licence: true, found: 0, radioGoesTo: null, (sent, _, said, _) =>
+        {
+            Assert.Equal(2, sent.Count(c => c == AutoTune));
+            Assert.Equal(new[] { Text("settings.zerobeat.no_change_reported") }, said);
+        }, during: (_, key) => key());
+
+    /// <summary>The radio answers the last command of ours starting with <paramref name="command"/> with an error.</summary>
+    private static void Refuse(TuningDoorTargetTests.Station s, string command)
+    {
+        string wire;
+        lock (s.R.Transport.Written) wire = s.R.Transport.Written.Last(l => l.Contains("|" + command, StringComparison.Ordinal));
+        typeof(Radio).GetMethod("ParseReply", Any)!.Invoke(s.R.Radio,
+            new object[] { "R" + wire.Substring(1, wire.IndexOf('|') - 1).TrimStart('D') + "|50000015|" });
+    }
 }

@@ -1594,9 +1594,10 @@
   "settings.watt_meter.must_select_usage": "You must select a usage mode.",
   "settings.xit.off": "XIT off",
   "settings.xit.on": "XIT on",
-  "settings.zerobeat.did_not_move": {"text": "WORDING PLACEHOLDER: did not move, {frequency}; already on the signal, or no signal found", "delivery": null},
   "settings.zerobeat.moved": {"text": "WORDING PLACEHOLDER: zero beat, {frequency}", "delivery": null},
+  "settings.zerobeat.no_change_reported": {"text": "WORDING PLACEHOLDER: no new frequency was reported", "delivery": null},
   "settings.zerobeat.nothing_found": {"text": "WORDING PLACEHOLDER: no CW signal found", "delivery": null},
+  "settings.zerobeat.refused": {"text": "WORDING PLACEHOLDER: the radio refused to zero beat", "delivery": null},
   "settings.zerobeat.requires_cw": "Zerobeat requires CW mode",
   "settings.guard.action.iq_take": { "text": "make an IQ take", "delivery": null },
   "settings.guard.action.full_duplex": {"text": "change full duplex", "delivery": null}

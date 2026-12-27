@@ -4193,9 +4193,10 @@ namespace Radios.Tests
                 "settings.slice.transceive_at",
                 "settings.slice.transmit_at",
                 // #890: what Alt+Z did in CW.
-                "settings.zerobeat.did_not_move",
                 "settings.zerobeat.moved",
+                "settings.zerobeat.no_change_reported",
                 "settings.zerobeat.nothing_found",
+                "settings.zerobeat.refused",
                 "settings.split.on_both_sides",
                 // Junk box batch 34 (2026-12-15), #1364: a CW message key that
                 // would send nothing says so instead of "Sending". DRAFT.

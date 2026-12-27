@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
@@ -8,17 +9,28 @@ using JJTrace;
 namespace Radios
 {
     /// <summary>
-    /// What the CW zero beat key did, from the frequency read back (#890, step
-    /// one, ruled by Noel 2026-12-27).
+    /// What the CW zero beat key did, from the frequency read back and the
+    /// radio's reply (#890, step one, ruled by Noel 2026-12-27).
     /// </summary>
     public enum ZeroBeatOutcome
     {
-        /// <summary>Nothing to say: the radio went away, or the operator tuned meanwhile and that tune speaks for itself.</summary>
+        /// <summary>
+        /// Nothing to say: the radio or the slice went away, the operator chose
+        /// another slice, tuned or pressed the key again. That action speaks for itself.
+        /// </summary>
         Overtaken,
         /// <summary>Our own zero beat heard no signal in the filter. Nothing was asked of the radio.</summary>
         NothingFound,
-        /// <summary>Asked, and the frequency did not change: already on the signal, nothing found, or refused. The radio does not say which.</summary>
-        DidNotMove,
+        /// <summary>Our own zero beat's tune was not admitted; <see cref="FlexBase.TuneRefusedBecause"/> says why.</summary>
+        NotAdmitted,
+        /// <summary>The radio answered the request with an error.</summary>
+        Refused,
+        /// <summary>
+        /// Asked, and no new frequency was reported. Already on the signal, none
+        /// found, no answer, or an offset (RIT) the radio does not confirm: the
+        /// radio does not say which.
+        /// </summary>
+        NoChangeReported,
         Moved,
     }
 
@@ -31,36 +43,82 @@ namespace Radios
         /// <summary>The wait between reads; a test hands in its own.</summary>
         internal Func<int, Task> ZeroBeatDelay = ms => Task.Delay(ms);
 
+        /// <summary>Presses of the zero beat key: a newer one retires the answer of the one before it.</summary>
+        private int _zeroBeats;
+
         /// <summary>
-        /// Zero beat the CW signal in the filter: the radio's own auto tune
-        /// where it is licensed, <see cref="CWZeroBeat"/> everywhere else,
-        /// then the frequency read back to see whether it moved.
+        /// Zero beat the CW signal in the filter of the receive slice: the
+        /// radio's own auto tune where it is licensed, <see cref="CWZeroBeat"/>
+        /// everywhere else, then the frequency read back to see whether it moved.
         /// </summary>
+        /// <remarks>
+        /// The answer belongs to the slice the key was pressed on, and is given
+        /// up when the operator changes or closes it, retunes it or moves its
+        /// RIT, presses again, or the radio goes. A move made at another
+        /// station's controls during the radio's own auto tune cannot be told
+        /// from the auto tune's.
+        /// </remarks>
         /// <returns>What happened, and where the slice listens now, RIT included.</returns>
         public async Task<(ZeroBeatOutcome Outcome, ulong Hz)> ZeroBeat()
         {
+            int press = Interlocked.Increment(ref _zeroBeats);
             var radio = theRadio;
+            Slice? slice = ValidVFO(RXVFO) ? VFOToSlice(RXVFO) : null;
+            if (radio == null || slice == null) return (ZeroBeatOutcome.Overtaken, 0);
+
             bool licensed = EvaluateCapability(RadioCapability.CwAutotune).Allowed;
-            Slice? slice = licensed ? radio?.ActiveSlice : ValidVFO(RXVFO) ? VFOToSlice(RXVFO) : null;
-            if (slice == null) return (ZeroBeatOutcome.Overtaken, 0);
-
+            int choices = RXSliceChoices;
+            object mark = FrequencyProvenanceMark(TuneTarget.Receive);
+            (bool On, int Hz) rit = (slice.RITOn, slice.RITFreq);
             ulong before = ListeningHz(slice);
-            Tracing.TraceLine("ZeroBeat: " + (licensed ? "the radio's auto tune" : "our own zero beat") + " from " + before, TraceLevel.Info);
-            if (licensed) CWAutotune();
-            else if (!CWZeroBeat()) return (ZeroBeatOutcome.NothingFound, before);
+            TuneRequest? own = null;
+            int refusedReply = 0;
+            Tracing.TraceLine("ZeroBeat: " + (licensed ? "the radio's auto tune" : "our own zero beat") + ", slice "
+                + slice.Index + ", from " + before, TraceLevel.Info);
+            if (licensed)
+            {
+                string? unsent = SendRadioCommandWithReply(radio, "slice auto_tune " + slice.Index, reply =>
+                {
+                    Tracing.TraceLine("ZeroBeat: " + reply, TraceLevel.Info);
+                    if (!reply.Acknowledged) Volatile.Write(ref refusedReply, 1);
+                });
+                if (unsent != null) Tracing.TraceLine("ZeroBeat: not sent, " + unsent, TraceLevel.Warning);
+            }
+            else
+            {
+                bool byRit = RIT.Active;
+                if (!CWZeroBeat()) return (ZeroBeatOutcome.NothingFound, before);
+                // The offset is only our own copy until the radio confirms it, and it never does.
+                if (byRit) return (ZeroBeatOutcome.NoChangeReported, before);
+                if (TuneAdmittedHere != true) return (ZeroBeatOutcome.NotAdmitted, before);
+                own = LastTuneRequestHere;
+            }
+            TuneRequest[] ownRequests = own == null ? Array.Empty<TuneRequest>() : new[] { own };
 
-            int requests = RXFrequencyRequests;
             ulong last = before;
             for (int waited = 0; waited < ZeroBeatWaitMs; waited += ZeroBeatPollMs)
             {
                 await ZeroBeatDelay(ZeroBeatPollMs);
-                if (!ReferenceEquals(theRadio, radio) || RXFrequencyRequests != requests) return (ZeroBeatOutcome.Overtaken, 0);
+                if (press != Volatile.Read(ref _zeroBeats) || !SliceStillOurs(slice) || RXSliceChoices != choices
+                    || OtherRequestsSince(mark, ownRequests) != 0 || (own != null && ReportedFromElsewhereSince(mark))
+                    || (slice.RITOn, slice.RITFreq) != rit)
+                {
+                    Tracing.TraceLine("ZeroBeat: overtaken", TraceLevel.Info);
+                    return (ZeroBeatOutcome.Overtaken, 0);
+                }
+                if (Volatile.Read(ref refusedReply) != 0) return (ZeroBeatOutcome.Refused, before);
+                if (own?.Fate == RequestFate.Refused)
+                {
+                    // The refused tune's own correction, a bare number, is said by this answer instead.
+                    RetireTuneCorrection("the refused zero beat");
+                    return (ZeroBeatOutcome.Refused, before);
+                }
                 ulong now = ListeningHz(slice);
                 // Two reads alike, so a move in steps is reported where it ends.
                 if (now != before && now == last) break;
                 last = now;
             }
-            var outcome = last == before ? ZeroBeatOutcome.DidNotMove : ZeroBeatOutcome.Moved;
+            var outcome = last == before ? ZeroBeatOutcome.NoChangeReported : ZeroBeatOutcome.Moved;
             Tracing.TraceLine("ZeroBeat: " + outcome + " at " + last, TraceLevel.Info);
             return (outcome, last);
         }

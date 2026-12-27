@@ -1132,18 +1132,21 @@ public class KeyCommands
     }
 
     /// <summary>
-    /// Zero beat, then say what the frequency read back shows (#890): never
-    /// "Zerobeat" for one that found nothing or did not move.
+    /// Zero beat, then say what the radio answered and the frequency read back
+    /// shows (#890): never "Zerobeat" for one that found nothing, and never
+    /// that it did not move because nothing was heard.
     /// </summary>
     private async Task ZeroBeatAndSay(FlexBase rig)
     {
         try
         {
             var (outcome, hz) = await rig.ZeroBeat();
+            if (outcome == ZeroBeatOutcome.NotAdmitted) TuningHandlers?.SayTuneRefused("zero beat");
             string? key = outcome switch
             {
                 ZeroBeatOutcome.Moved => "settings.zerobeat.moved",
-                ZeroBeatOutcome.DidNotMove => "settings.zerobeat.did_not_move",
+                ZeroBeatOutcome.NoChangeReported => "settings.zerobeat.no_change_reported",
+                ZeroBeatOutcome.Refused => "settings.zerobeat.refused",
                 ZeroBeatOutcome.NothingFound => "settings.zerobeat.nothing_found",
                 _ => null,
             };
