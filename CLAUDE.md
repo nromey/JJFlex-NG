@@ -33,7 +33,7 @@ You are a pair coder, not a human contractor. Do NOT constrain decisions by huma
 
 **Note**: Use `dotnet build` (preferred) or `msbuild` if in VS Developer shell. Add `--verbosity minimal` to reduce output noise.
 
-**Important**: Close running JJFlexRadio before building (Radios.dll lock).
+**Important**: Close running JJFlexRadio before building (Radios.dll lock). Only a copy running from the folder you are building locks anything: an app open from another checkout or worktree does not stop your build, so leave it alone.
 
 ## Tech Stack
 

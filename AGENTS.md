@@ -69,7 +69,9 @@ files cannot drift apart without somebody noticing.
   GitHub releases, no website.
 - **NEVER tables** in anything a person reads.
 - **Close running JJFlexRadio before building**, or the build fails on a locked
-  DLL and can leave you testing stale binaries.
+  DLL and can leave you testing stale binaries. Only a copy running from the
+  folder you are building locks anything: an app open from another checkout or
+  worktree does not stop your build, so leave it alone.
 <!-- hard-rules:end -->
 
 Also, from the memory tree rather than `CLAUDE.md`:
