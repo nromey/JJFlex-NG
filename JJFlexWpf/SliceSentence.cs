@@ -50,6 +50,16 @@ internal static class SliceSentence
             ? Lexicon.Get("settings.split.off") + ". " + TransmitOn(rig, transceive: false)
             : Lexicon.Get("settings.split.off");
 
+    /// <summary>
+    /// <paramref name="sentence"/>, a release's own without its full stop,
+    /// followed by both sides when split is on now, or that split went off:
+    /// releasing a slice can move where you listen and where you transmit.
+    /// </summary>
+    /// <param name="wasSplit"><see cref="FlexBase.IsSplit"/> before the release moved anything.</param>
+    internal static string Released(FlexBase rig, string sentence, bool wasSplit) => rig.IsSplit
+        ? sentence + ". " + SplitOn(rig)
+        : wasSplit ? sentence + ". " + Lexicon.Get("settings.split.off") : sentence;
+
     private static string SplitOn(FlexBase rig) => Lexicon.Get("settings.split.on_both_sides",
         ("letter", rig.VFOToLetter(rig.RXVFO)), ("where", Where(rig, rig.RXVFO)),
         ("txLetter", rig.VFOToLetter(rig.TXVFO)), ("txWhere", Where(rig, rig.TXVFO)));

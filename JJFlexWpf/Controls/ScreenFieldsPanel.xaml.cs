@@ -737,13 +737,14 @@ public partial class ScreenFieldsPanel : UserControl
                 return;
             }
             // Release the last slice (highest index)
+            bool wasSplit = _rig.IsSplit;
             bool ok = _rig.RemoveSlice(numSlices - 1);
             if (ok)
             {
                 int n = _rig.MyNumSlices;
-                ScreenReaderOutput.Speak(Lexicon.Get(
+                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get(
                     n == 1 ? "audio.fields.slice_released_one" : "audio.fields.slice_released_many",
-                    ("n", n)), VerbosityLevel.Terse);
+                    ("n", n)), wasSplit), VerbosityLevel.Terse);
             }
             else
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
@@ -796,15 +797,16 @@ public partial class ScreenFieldsPanel : UserControl
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.only_one_slice"), VerbosityLevel.Terse);
                 return;
             }
+            bool wasSplit = _rig.IsSplit;
             if (_rig.ReleaseAllExtraSlices())
             {
                 EarconPlayer.MuteAllOnTone();
                 int removed = before - 1;
                 string keptLetter = _rig.VFOToLetter(_rig.RXVFO);
                 ScreenReaderOutput.Speak(
-                    Lexicon.Get(
+                    SliceSentence.Released(_rig, Lexicon.Get(
                         removed == 1 ? "audio.fields.released_extra_one" : "audio.fields.released_extra_many",
-                        ("removed", removed), ("keptLetter", keptLetter)),
+                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
                     VerbosityLevel.Terse);
             }
         };

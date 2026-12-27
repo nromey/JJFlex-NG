@@ -1733,17 +1733,18 @@ public class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
             return;
         }
+        bool wasSplit = rig.IsSplit;
         if (rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = rig.VFOToLetter(rig.RXVFO);
             Radios.ScreenReaderOutput.Speak(
-                removed == 1
+                SliceSentence.Released(rig, removed == 1
                     ? Radios.Lexicon.Get("settings.slice.released_extras_one",
                         ("removed", removed), ("keptLetter", keptLetter))
                     : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)),
+                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
                 Radios.VerbosityLevel.Terse, true);
         }
     }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows.Input;
 using JJFlexWpf.Controls;
 using JJFlexWpf.Tests.Infrastructure;
@@ -161,13 +162,64 @@ public sealed class SplitStateSentenceTests : IDisposable
         Assert.Equal(new[] { OnBothSides }, Press(s, "Split", Key.OemPlus));
     });
 
+    // ── releasing a slice (repair round 1) ──
+
+    private static List<string> Release(TuningDoorTargetTests.Station s, string method) =>
+        FrequencyRowRig.Said(() => typeof(FreqOutHandlers).GetMethod(method, Any)!.Invoke(s.Tuning, null));
+
+    /// <summary>You listen on A and transmit on B: letting A go moves you to B, and split is off.</summary>
+    [Fact]
+    public void Releasing_the_slice_you_are_on_says_that_split_went_off() => On(rx: 0, tx: 1, s =>
+        Assert.Equal(new[] { "Slice A released, 1 active. Split off" }, Release(s, "ReleaseActiveSliceAndAnnounce")));
+
+    /// <summary>Three slices, transmitting on B and listening on C: letting C go puts you on A, still in split.</summary>
+    [Fact]
+    public void Releasing_the_slice_you_are_on_and_landing_in_split_says_both_sides() => On(rx: 2, tx: 1, s =>
+    {
+        typeof(TuningDoorTargetTests.Station).GetMethod("Add", Any)!.Invoke(s, new object[] { 2, false, true, 7.150 });
+        typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(s.Rig, 2);
+        typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, 1);
+        Assert.Equal(new[] { "Slice C released, 2 active. " + OnBothSides }, Release(s, "ReleaseActiveSliceAndAnnounce"));
+    });
+
+    [Fact]
+    public void Releasing_the_extra_slices_says_that_split_went_off() => On(rx: 0, tx: 1, s =>
+        Assert.Equal(new[] { "Released 1 extra slice, slice A active. Split off" }, Release(s, "ReleaseAllExtraSlicesAndAnnounce")));
+
+    /// <summary>The control: with no split before or after, a release says what it always has.</summary>
+    [Fact]
+    public void Releasing_without_split_says_nothing_of_it() => On(rx: 0, tx: 0, s =>
+    {
+        Assert.Equal(new[] { "Slice A released, 1 active" }, Release(s, "ReleaseActiveSliceAndAnnounce"));
+        Assert.False(s.Rig.IsSplit);
+    });
+
+    /// <summary>Every door that releases a slice says it through the one helper: the doors a test cannot press are held from source.</summary>
+    [Theory]
+    [InlineData("FreqOutHandlers.cs", 2)]
+    [InlineData("KeyCommands.cs", 1)]
+    [InlineData("NativeMenuBar.cs", 3)]
+    [InlineData("Controls/ScreenFieldsPanel.xaml.cs", 2)]
+    public void Every_release_door_says_the_split_state_through_the_one_helper(string file, int doors)
+    {
+        string source = File.ReadAllText(Path.Combine(Root(), "JJFlexWpf", file));
+        int releases = Regex.Matches(source, @"ig\.(RemoveSlice|ReleaseAllExtraSlices)\(").Count;
+        Assert.Equal(doors, releases);
+        Assert.Equal(doors, Regex.Matches(source, @"SliceSentence\.Released\(").Count);
+    }
+
+    private static string Root()
+    {
+        string root = Directory.GetCurrentDirectory();
+        while (!File.Exists(Path.Combine(root, "JJFlexRadio.sln"))) root = Path.GetDirectoryName(root)!;
+        return root;
+    }
+
     /// <summary>The menu's rows are built only for a window, so their one call each is held from source.</summary>
     [Fact]
     public void The_slice_menus_rows_ask_the_same_place()
     {
-        string root = Directory.GetCurrentDirectory();
-        while (!File.Exists(Path.Combine(root, "JJFlexRadio.sln"))) root = Path.GetDirectoryName(root)!;
-        string menu = File.ReadAllText(Path.Combine(root, "JJFlexWpf", "NativeMenuBar.cs"));
+        string menu = File.ReadAllText(Path.Combine(Root(), "JJFlexWpf", "NativeMenuBar.cs"));
         Assert.Contains("rig.RXVFO = sliceNum;", menu, StringComparison.Ordinal);
         Assert.Contains("string sentence = SliceSentence.Active(rig);", menu, StringComparison.Ordinal);
         Assert.Contains("SpeakAfterMenuClose(SliceSentence.Transmit(Rig, wasSplit)", menu, StringComparison.Ordinal);

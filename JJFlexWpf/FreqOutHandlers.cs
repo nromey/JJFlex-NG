@@ -3092,6 +3092,7 @@ public class FreqOutHandlers
         }
         if (switchTo < 0) return;
 
+        bool wasSplit = Rig.IsSplit;
         // Move TX away from the slice being removed if needed
         if (Rig.CanTransmit && toRemove == Rig.TXVFO)
             Rig.TXVFO = switchTo;
@@ -3099,8 +3100,8 @@ public class FreqOutHandlers
         if (Rig.RemoveSlice(toRemove))
         {
             Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.released",
-                    ("letter", removedLetter), ("count", countBefore - 1)),
+                SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
+                    ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
                 VerbosityLevel.Terse, true);
         }
         else
@@ -3121,17 +3122,18 @@ public class FreqOutHandlers
                 Lexicon.Get("settings.slice.only_one_active"), VerbosityLevel.Terse, interrupt: true);
             return;
         }
+        bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
             Radios.ScreenReaderOutput.Speak(
-                removed == 1
+                SliceSentence.Released(Rig, removed == 1
                     ? Lexicon.Get("settings.slice.released_extras_one",
                         ("removed", removed), ("keptLetter", keptLetter))
                     : Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)),
+                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
                 VerbosityLevel.Terse, interrupt: true);
         }
     }

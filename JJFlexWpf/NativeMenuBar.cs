@@ -1451,16 +1451,17 @@ public partial class NativeMenuBar : IDisposable
         if (Rig == null) { SpeakNoRadio(); return; }
         int before = Rig.MyNumSlices;
         if (before <= 1) { SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.only_one_active")); return; }
+        bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
-            SpeakAfterMenuClose(removed == 1
+            SpeakAfterMenuClose(SliceSentence.Released(Rig, removed == 1
                 ? Radios.Lexicon.Get("settings.slice.released_extras_one",
                     ("removed", removed), ("keptLetter", keptLetter))
                 : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                    ("removed", removed), ("keptLetter", keptLetter)));
+                    ("removed", removed), ("keptLetter", keptLetter)), wasSplit));
         }
     }
 
@@ -1650,9 +1651,10 @@ public partial class NativeMenuBar : IDisposable
             // #1177 (rulings repair 1): the radio refuses to release the active
             // or the transmit slice, so move them off it first, exactly as
             // Release Active Slice does; until now this row only said it failed.
+            bool wasSplit = rig.IsSplit;
             MoveOffBeforeRelease(rig, toRemove);
             SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                ? Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1))
+                ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1)), wasSplit)
                 : Radios.Lexicon.Get("settings.slice.release_failed"), rig, noiseAnswer);
         });
     }
@@ -2675,9 +2677,11 @@ public partial class NativeMenuBar : IDisposable
                         // click and joined to "Slice B released", as the Selection
                         // rows do; it was said before that sentence and again after.
                         var noiseAnswer = _window.Noise.HoldModeAnswer();
+                        bool wasSplit = rig.IsSplit;
                         MoveOffBeforeRelease(rig, toRemove);
                         SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                            ? Radios.Lexicon.Get("settings.slice.released", ("letter", removedLetter), ("count", countBefore - 1))
+                            ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
+                                ("letter", removedLetter), ("count", countBefore - 1)), wasSplit)
                             : Radios.Lexicon.Get("settings.slice.cannot_release_this"), rig, noiseAnswer);
                     }
                 });
