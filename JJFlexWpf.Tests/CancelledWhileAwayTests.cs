@@ -110,11 +110,35 @@ public sealed class CancelledWhileAwayTests : IDisposable
     public void After_a_menu_connect_the_landing_waits_the_same_way()
     {
         CancelAConnect();
+        long start = SpeechCancelWitness.Now;
         Call("RunReturnToAppLanding", new object?[] { null });
+        Assert.False(FocusTakenSince(start), "it pulled JJ Flexible to the front");
         Assert.DoesNotContain(Said(), s => s.Contains("no radio", StringComparison.Ordinal));
 
         Assert.True(ConnectBriefing.Current.SayCarriedAtLanding("the return"));
         Assert.Equal(new[] { Joined }, Said());
+    }
+
+    /// <summary>The control: with nothing cancelled, the same landing does take the focus back.</summary>
+    [Fact]
+    public void Control_an_ordinary_landing_takes_the_focus_back()
+    {
+        long start = SpeechCancelWitness.Now;
+        Call("RunReturnToAppLanding", new object?[] { null });
+        Assert.True(FocusTakenSince(start));
+    }
+
+    /// <summary>Whether a landing went for the focus and the foreground: it notes that just before it does.</summary>
+    private static bool FocusTakenSince(long start)
+    {
+        var witness = SpeechCancelWitness.Shared;
+        lock (typeof(SpeechCancelWitness).GetField("_gate", Any)!.GetValue(witness)!)
+        {
+            var seen = (Array)typeof(SpeechCancelWitness).GetField("_ring", Any)!.GetValue(witness)!;
+            return seen.Cast<object>().Any(e =>
+                e.GetType().GetProperty("Kind")!.GetValue(e)!.Equals(SpeechCancelWitness.EventKind.OwnFocusReturn)
+                && (long)e.GetType().GetProperty("AtMs")!.GetValue(e)! >= start);
+        }
     }
 
     /// <summary>

@@ -797,9 +797,12 @@ public partial class MainWindow : UserControl
     /// caller says it, in every other case.
     /// </summary>
     private bool ArrivalWaitsForReturn(string sentence, Radios.VerbosityLevel level) =>
+        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, level);
+
+    /// <summary>A cancelled connect's sentence waits, and another program is in front.</summary>
+    private bool AwayWithACancelledConnect() =>
         Radios.ConnectBriefing.Current.CarriedState != Radios.ConnectBriefing.CarriedEndingState.None
-        && ForegroundForTheCarriedSentence() == Radios.CarriedLanding.Front.Elsewhere
-        && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, level);
+        && ForegroundForTheCarriedSentence() == Radios.CarriedLanding.Front.Elsewhere;
 
     /// <summary>The running-instrumentation notice that waited with Home's arrival; said behind it.</summary>
     private string? _runningNoticeForReturn;
@@ -2826,6 +2829,15 @@ public partial class MainWindow : UserControl
                 return;
             }
 
+            // A connect cancelled with another program now in front (#1550):
+            // the operator stays there. No focus, no foreground and no words;
+            // the welcome's own arrival, so the return says the same whichever
+            // way the connect was started, waits for them to come back.
+            if (RigControl == null && AwayWithACancelledConnect()
+                && (TakeArrivalJustReplayed()
+                    || ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"), Radios.VerbosityLevel.Critical)))
+                return;
+
             // The failsafe's rescue announcement, spoken only once the guard
             // above has passed: a landing that proceeds after a forced scope
             // close means announcements really were stuck, and this one
@@ -2932,8 +2944,6 @@ public partial class MainWindow : UserControl
                     System.Diagnostics.TraceLevel.Info);
                 return;
             }
-            // The welcome's own sentence, so the return says the same whichever way the connect was started.
-            if (ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"), Radios.VerbosityLevel.Critical)) return;
             Tracing.TraceLine(
                 "FocusReturnCallback: no radio - saying where the operator came back to (connect.no_radio.plain)",
                 System.Diagnostics.TraceLevel.Info);
