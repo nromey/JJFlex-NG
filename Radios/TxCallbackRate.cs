@@ -87,6 +87,13 @@ namespace Radios
     /// opened while the running one carries on, and swapped in only once it is
     /// open, so a failed open leaves the microphone exactly as it was. The
     /// environment variable still overrides, and then nothing is tried.</para>
+    /// <para><b>A pass already held is used at once (#1536).</b> The capture
+    /// opens at connect, normally before the helper has reported its cost, so
+    /// a machine that had earned 50 still opened at 10 and kept it for the
+    /// whole connection, and NR2 and NNR did nothing on transmit until the
+    /// next one. When the cost arrives, the same step hands the running
+    /// capture over to one at 50: nothing is measured again, so it is not a
+    /// try and cannot fall back.</para>
     /// <para><b>Never a pipeline depth of about eleven</b> (S4): that would add
     /// a hundred milliseconds to every helper engine. A paced exchange thread
     /// is the fallback if smaller callbacks do not hold.</para>
@@ -114,6 +121,7 @@ namespace Radios
         public static readonly TimeSpan MaxVerdictAge = TimeSpan.FromDays(30);
 
         private static long _helperCost = -1;
+        private static readonly object _reconsidering = new();
 
         /// <summary>
         /// The helper's worst 99th-percentile frame cost over the engines it
@@ -142,8 +150,9 @@ namespace Radios
         /// What the NEXT capture open would choose, worked out again whenever the
         /// helper's benchmark arrives (repair round 1, R7), since the rate is
         /// otherwise chosen only at connect, often before the helper has started.
-        /// It applies from the next capture open; the running stream is never
-        /// reopened for it. Null until a capture has opened.
+        /// It applies from the next capture open. Where a pass is held, that
+        /// open is asked for at once, unkeyed, by the automatic step
+        /// (<see cref="ShouldTry"/>, #1536). Null until a capture has opened.
         /// </summary>
         public static Decision? NextOpen { get; private set; }
 
@@ -158,13 +167,17 @@ namespace Radios
         {
             var capture = CurrentCapture;
             if (capture == null) return;
+            // One at a time: two costs arriving together each queue one of these,
+            // and the last to finish must be one that read the newest cost.
+            lock (_reconsidering)
             try
             {
                 var decision = Decide(JJPortaudio.AudioBuffering.ConfiguredTxCallbacksPerSecond(), HelperFrameCostP99Nanos,
                     Store?.Find(capture, Fast), DateTime.UtcNow);
                 NextOpen = decision;
                 JJTrace.Tracing.TraceLine("TxCallbackRate: the helper's benchmark arrived; the next transmit capture open would run at "
-                    + decision.CallbacksPerSecond + " a second (" + decision.Reason + "); this one stays at " + CurrentRate,
+                    + decision.CallbacksPerSecond + " a second (" + decision.Reason + "); this one runs at " + CurrentRate
+                    + (decision.CallbacksPerSecond == Fast && CurrentRate == Shipped ? ", and the hand-over is asked for at the next unkeyed moment" : ""),
                     System.Diagnostics.TraceLevel.Info);
             }
             catch (Exception ex)
@@ -200,7 +213,9 @@ namespace Radios
         /// S13 (ruled 2026-11-18 21:21): should the app try the faster rate now?
         /// Only once the slow engines qualify (the helper's benchmark is in and
         /// inside the budget) and no verdict is held, or the one held has
-        /// expired; only while receiving, never keyed; never during a microphone
+        /// expired, or the one held is a PASS (#1536: the capture opened before
+        /// the benchmark was in, so the pass is used now, <see cref="TxTryDecision.PassHeld"/>);
+        /// only while receiving, never keyed; never during a microphone
         /// check or a recording; only on a running capture; once per connection.
         /// The environment override wins: nothing is tried under it.
         /// </summary>
@@ -212,14 +227,17 @@ namespace Radios
                 + JJPortaudio.AudioBuffering.TxCallbackRateEnvironmentVariable + " (" + forced + ")");
             if (alreadyTriedThisConnection) return new(TxTryAnswer.NotThisConnection, "already tried on this connection");
             if (currentRate == Fast) return new(TxTryAnswer.NotThisConnection, $"the capture already runs at {Fast} a second");
-            if (verdictAtFast != null && nowUtc - verdictAtFast.MeasuredUtc <= MaxVerdictAge)
-                return new(TxTryAnswer.NotThisConnection, (verdictAtFast.CannotOpenAlongside ? "a refusal to open alongside the running stream" : verdictAtFast.Passed ? "a pass" : "a failure")
+            bool inDate = verdictAtFast != null && nowUtc - verdictAtFast.MeasuredUtc <= MaxVerdictAge;
+            bool passHeld = inDate && verdictAtFast!.Passed && !verdictAtFast.CannotOpenAlongside;
+            if (inDate && !passHeld)
+                return new(TxTryAnswer.NotThisConnection, (verdictAtFast!.CannotOpenAlongside ? "a refusal to open alongside the running stream" : "a failure")
                     + $" at {Fast} a second is held from {verdictAtFast.MeasuredUtc:yyyy-MM-dd}");
             if (helperCostP99Nanos is not long cost) return new(TxTryAnswer.NotNow, "no helper benchmark yet this session");
             if (cost >= CostBudgetNanos) return new(TxTryAnswer.NotNow, $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
             if (keyed) return new(TxTryAnswer.NotNow, "the radio is keyed");
             if (checkOrRecordingRunning) return new(TxTryAnswer.NotNow, "a microphone check or a recording is running");
             if (!captureRunning) return new(TxTryAnswer.NotNow, "the microphone capture is not running");
+            if (passHeld) return new(TxTryAnswer.Try, $"the engines qualify, and a pass at {Fast} a second is held from {verdictAtFast!.MeasuredUtc:yyyy-MM-dd}", PassHeld: true);
             return new(TxTryAnswer.Try, verdictAtFast == null
                 ? $"the engines qualify and this microphone has not been measured at {Fast} a second"
                 : $"the engines qualify and this microphone's verdict at {Fast} a second has expired");
@@ -275,12 +293,13 @@ namespace Radios
         Try,
         /// <summary>Not yet: ask again later this connection (keyed, a check or recording running, the engines not yet qualified).</summary>
         NotNow,
-        /// <summary>Nothing to try on this connection (overridden, already tried, already fast, or a verdict held).</summary>
+        /// <summary>Nothing to try on this connection (overridden, already tried, already fast, or a failure held).</summary>
         NotThisConnection,
     }
 
     /// <summary>The try's answer and why, for the trace.</summary>
-    public sealed record TxTryDecision(TxTryAnswer Answer, string Reason);
+    /// <param name="PassHeld">The faster rate is already earned (#1536): hand over to it, with nothing to measure.</param>
+    public sealed record TxTryDecision(TxTryAnswer Answer, string Reason, bool PassHeld = false);
 
     /// <summary>Where a running try stands.</summary>
     public enum TxTryProgress { Running, Passed, Failed }

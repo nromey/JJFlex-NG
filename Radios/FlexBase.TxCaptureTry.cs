@@ -18,6 +18,16 @@ namespace Radios
         // receiving, never keyed, never during a microphone check or a
         // recording, once per connection. The environment override still wins.
         //
+        // #1536: a machine that already HOLDS a pass comes through here too. The
+        // capture opens at connect, normally before the helper has said what it
+        // costs, so it opened at 10 whatever was held, and NR2 and NNR answered
+        // late on transmit for the whole first connection. When the cost arrives
+        // the same step hands the capture over to 50 (_txTryPassHeld): the same
+        // conditions, open and swap, and nothing measured, so the stream is
+        // judged as it closes like any opened at 50, and never sent back to 10
+        // by a microphone check. If the faster stream will not open, the pass is
+        // kept, since it is a measurement of the rate and this is not.
+        //
         // HOW THE MICROPHONE IS NEVER LEFT SILENT. Make before break: the faster
         // stream is OPENED while the running one carries on (two streams on one
         // capture device; PortAudio's WASAPI shared mode and MME both allow it).
@@ -93,6 +103,7 @@ namespace Radios
         private long _txTryNextCheckTick;
         private object _txTryChannel;           // the connection (input channel) the try state belongs to
         private bool _txTryDone;                 // one try per connection
+        private bool _txTryPassHeld;             // this one uses a pass already held (#1536): nothing to measure
         private bool _txTryRunning;
         private bool _txTryDisturbed;
         private bool _txTryFallbackDue;
@@ -593,6 +604,7 @@ namespace Radios
 
             _txTryDone = true;
             _txTryReason = decision.Reason;
+            _txTryPassHeld = decision.PassHeld;
             StartTxOpenJob(TxCallbackRate.Fast, TxOpenKind.Try, channel);
             TakeReturnedTxOpen(channel); // a worker that ran inline (the windowless tests) is already back
         }
@@ -613,6 +625,14 @@ namespace Radios
             if (job.Kind == TxOpenKind.Replace)
             {
                 PublishTxCaptureReplacement(job, channel);
+                return;
+            }
+            if (fresh == null && !job.Fallback && _txTryPassHeld)
+            {
+                // #1536: the pass stands, and the next connection opens at it.
+                Tracing.TraceLine("TxCallbackRate: the hand-over to " + TxCallbackRate.Fast + " a second (" + _txTryReason + ") did not happen: the faster stream "
+                    + (job.StartFailed ? job.StartFailedWhy + " beside the running one" : "would not open alongside the running one") + " (" + job.OpenMs
+                    + " ms, off the receive loop); the microphone carried on at " + _txCallbackRateThisStream + " untouched, and the pass is kept", TraceLevel.Warning);
                 return;
             }
             if (fresh == null && job.StartFailed)
@@ -672,12 +692,12 @@ namespace Radios
                 return;
             }
             _txTryOpenMs = job.OpenMs;
-            string why = job.Fallback ? "fall back after the automatic try: " + _txTryFallbackWhy : "the automatic try";
+            string why = job.Fallback ? "fall back after the automatic try: " + _txTryFallbackWhy : _txTryPassHeld ? _txTryReason : "the automatic try";
             var result = SwapTxCaptureStreamAdmitted(fresh, job.Beside, job.Rate, why, job.KeyDownsAtStart, out string refusal);
             if (result == TxSwapResult.Refused)
             {
                 CloseTxStreamOffLoop(fresh, job.Server);
-                Tracing.TraceLine("TxCallbackRate: the " + (job.Fallback ? "fall back" : "automatic try") + " at " + job.Rate
+                Tracing.TraceLine("TxCallbackRate: the " + (job.Fallback ? "fall back" : _txTryPassHeld ? "hand-over on a held pass" : "automatic try") + " at " + job.Rate
                     + " a second opened (" + job.OpenMs + " ms) but was not swapped in: " + refusal
                     + "; the microphone carries on as it was, and it is asked again at the next unkeyed moment", TraceLevel.Info);
                 if (!job.Fallback) _txTryDone = false; // abandoned before it began: ask again later
@@ -688,6 +708,7 @@ namespace Radios
                 _txTryFallbackDue = false;
                 return;
             }
+            if (_txTryPassHeld) return; // already measured: judged as it closes, like a stream opened at this rate (#1536)
             _txTryRunning = true;
             _txTryDisturbed = false;
         }
