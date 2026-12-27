@@ -140,7 +140,7 @@ public sealed class ValueLayerRoutingTests : IDisposable
         return log;
     }
 
-    // ── Push to talk, the lock and the plain brackets: refused wherever a layer is asked ──
+    // ── Push to talk and the lock: refused wherever a layer is asked ──
     //
     // #778c: "wherever a layer is asked" no longer includes a WPF dialog for
     // the two Space chords. There DialogTransmitKeys keys the radio in the
@@ -156,35 +156,18 @@ public sealed class ValueLayerRoutingTests : IDisposable
     {
         Keys.Space | Keys.Control,                   // hold to talk
         Keys.Space | Keys.Shift,                     // transmit lock
-        Keys.OemOpenBrackets, Keys.OemCloseBrackets, // filter edges
-        Keys.OemOpenBrackets | Keys.Shift,           // slide
-        Keys.OemCloseBrackets | Keys.Shift,
-        Keys.OemOpenBrackets | Keys.Control,         // squeeze
-        Keys.OemCloseBrackets | Keys.Control,        // pull
     };
 
     private const string Ptt = "You can't use push to talk here.";
     private const string LockLine = "You can't use the transmit lock here.";
-    private const string Bracket = "You can't use that filter key here.";
 
-    private static string SentenceFor(Keys k)
-        => (k & Keys.KeyCode) != Keys.Space ? Bracket
-         : (k & Keys.Modifiers) == Keys.Control ? Ptt : LockLine;
+    private static string SentenceFor(Keys k) => (k & Keys.Modifiers) == Keys.Control ? Ptt : LockLine;
 
     public static TheoryData<Keys, bool, bool> NoHandlerHere()
     {
         var data = new TheoryData<Keys, bool, bool>();
         foreach (var (fromDialog, logForm) in new[] { (true, false), (false, false), (false, true) })
-        {
             foreach (var k in MainWindowOnlyChords) data.Add(k, fromDialog, logForm);
-            if (logForm)
-            {
-                // The log form's table has no transmit-filter rows, so
-                // Ctrl+Shift+bracket has nothing to run there either (Codex B2).
-                data.Add(Keys.OemOpenBrackets | Keys.Control | Keys.Shift, fromDialog, logForm);
-                data.Add(Keys.OemCloseBrackets | Keys.Control | Keys.Shift, fromDialog, logForm);
-            }
-        }
         return data;
     }
 
@@ -217,10 +200,8 @@ public sealed class ValueLayerRoutingTests : IDisposable
     [Fact]
     public void The_log_form_table_really_lacks_the_rows_the_main_table_has()
     {
-        // Positive control for the theory above: the main table HAS a row for
-        // Ctrl+Shift+bracket and the log form's copied table does not, and the
-        // copied table is not empty (it carries the logging keys), so the
-        // refusal there is the table's answer, not a table that failed to copy.
+        // The log form's copied table is a real table (it carries the logging
+        // keys) with fewer rows than the main one.
         var context = new KeyCommandContext { GetRigControl = () => _rig };
         var full = new KeyCommands(context, setDefault: true);
         var log = LogFormStyleCommands(context);
@@ -228,8 +209,8 @@ public sealed class ValueLayerRoutingTests : IDisposable
         Assert.NotNull(full.Lookup(chord));
         Assert.Null(log.Lookup(chord));
         Assert.Contains(log.KeyDictionary.Values.SelectMany(v => v), e => e.KeyType == KeyTypes.Log);
-        Assert.Equal(KeyCommands.InPlaceVerdict.ActsHere, full.InPlaceVerdictFor(chord));
-        Assert.Equal(KeyCommands.InPlaceVerdict.NotFromHere, log.InPlaceVerdictFor(chord));
+        // A bracket is never in place, whatever the table holds (#778).
+        Assert.Equal(KeyCommands.InPlaceVerdict.NotInPlace, full.InPlaceVerdictFor(chord));
 
         // And the verbosity cycle is not in the log form's table either, so
         // the fragments may not promise it works in a layer there: it is
@@ -321,7 +302,6 @@ public sealed class ValueLayerRoutingTests : IDisposable
     [InlineData(Keys.Space | Keys.Control, true)]      // push to talk, all sounds off
     [InlineData(Keys.Space | Keys.Control, false)]     // push to talk, Commands and confirmations off
     [InlineData(Keys.Space | Keys.Shift, true)]        // the transmit lock
-    [InlineData(Keys.OemOpenBrackets, false)]          // a filter bracket
     public void At_off_with_the_sounds_off_the_refusal_is_spoken_through_the_real_host(Keys k, bool masterOff)
     {
         // #778b round four, Codex B4. Noel, 2026-10-19 21:18, asked whether a
@@ -355,25 +335,20 @@ public sealed class ValueLayerRoutingTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Keys.OemOpenBrackets | Keys.Control | Keys.Shift, CommandValues.TXFilterLowDown, true)]
-    [InlineData(Keys.OemCloseBrackets | Keys.Control | Keys.Shift, CommandValues.TXFilterLowUp, true)]
-    [InlineData(Keys.OemOpenBrackets | Keys.Control | Keys.Shift, CommandValues.TXFilterLowDown, false)]
-    [InlineData(Keys.OemCloseBrackets | Keys.Control | Keys.Shift, CommandValues.TXFilterLowUp, false)]
-    public void Ctrl_shift_bracket_is_a_registry_row_and_runs_on_both_routes_with_the_layer_live(
-        Keys k, CommandValues expected, bool fromDialog)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_transmit_filter_chord_in_the_audio_layer_runs_nothing(bool fromDialog)
     {
-        // Codex F3: the one bracket form with a registry row (the transmit
-        // filter's low edge). DoCommand dispatches it itself, so it acts in
-        // place from a dialog too. The rig has never connected, so the write
-        // it queues is dropped ("q:outside main loop") and nothing reaches a
-        // radio; CommandId is set by DoCommand just before the handler runs.
+        // Ctrl+Shift+[ has a row in the main table, and until 2026-12-27 it ran
+        // with the layer open. Now every bracket is the layer's (#778).
         var commands = OpenAudioLayerOnVoxGain(fromDialog);
         var layer = commands.LiveValueLayer;
-        Assert.Equal(expected, commands.Lookup(k)?.KeyDef.Id);
+        Keys k = Keys.OemOpenBrackets | Keys.Control | Keys.Shift;
+        Assert.Equal(CommandValues.TXFilterLowDown, commands.Lookup(k)?.KeyDef.Id);
         commands.CommandId = CommandValues.CycleVerbosity;
 
         Assert.True(commands.DoCommand(k, fromDialog));
-        Assert.Equal(expected, commands.CommandId);
+        Assert.Equal(CommandValues.CycleVerbosity, commands.CommandId);
         Assert.Same(layer, commands.LiveValueLayer);
         Assert.True(layer!.IsLive);
     }
@@ -399,15 +374,11 @@ public sealed class ValueLayerRoutingTests : IDisposable
     }
 
     [Fact]
-    public void The_in_place_chords_are_push_to_talk_the_lock_and_every_bracket()
+    public void The_in_place_chords_are_push_to_talk_and_the_lock()
     {
         foreach (Keys k in new[]
         {
             Keys.Space | Keys.Control, Keys.Space | Keys.Shift,
-            Keys.OemOpenBrackets, Keys.OemCloseBrackets,
-            Keys.OemOpenBrackets | Keys.Shift, Keys.OemCloseBrackets | Keys.Control,
-            Keys.OemOpenBrackets | Keys.Control | Keys.Shift,   // the TX filter's low edge, a registry row
-            Keys.OemCloseBrackets | Keys.Control | Keys.Alt,    // passes as an Alt chord anyway
         })
             Assert.True(KeyCommands.IsInPlaceChord(k), k.ToString());
 
@@ -416,6 +387,7 @@ public sealed class ValueLayerRoutingTests : IDisposable
             Keys.Space, Keys.Space | Keys.Control | Keys.Shift, Keys.Space | Keys.Alt,
             Keys.F | Keys.Control, Keys.F5, Keys.Tab, Keys.Escape, Keys.Return,
             Keys.J | Keys.Control, Keys.OemPeriod, Keys.D4,
+            Keys.OemOpenBrackets, Keys.OemCloseBrackets | Keys.Shift, Keys.OemOpenBrackets | Keys.Control | Keys.Shift,
         })
             Assert.False(KeyCommands.IsInPlaceChord(k), k.ToString());
     }

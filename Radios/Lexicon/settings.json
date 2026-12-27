@@ -659,6 +659,7 @@
   "settings.mode_cycle.menu_note_radio_except": {"text": "Every mode this radio has, except {modes}, is also in the Slice menu, under Mode. For {modes}, the cycle is the only way to choose it.", "delivery": null},
   "settings.mode_cycle.menu_note_radio_except_many": {"text": "Every mode this radio has, except {modes}, is also in the Slice menu, under Mode. For those, the cycle is the only way to choose them.", "delivery": null},
   "settings.mode_cycle.only_one_on_radio_press": {"text": "{mode} is the only mode in the cycle that this radio has.", "delivery": null},
+  "settings.pressed_keys.check": {"text": "Speak function when key is pressed, WORDING PLACEHOLDER", "delivery": null},
   "settings.mode_cycle.only_one_press": {"text": "{mode} is the only mode in the cycle.", "delivery": null},
   "settings.network.advertises_one_port": "The radio advertises external port {tcp} (TCP and UDP) for SmartLink. ",
   "settings.network.advertises_separate_ports": "The radio advertises external TCP port {tcp} and UDP port {udp} for SmartLink. ",

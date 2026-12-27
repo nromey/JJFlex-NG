@@ -1306,7 +1306,6 @@ namespace Radios.Tests
                 // 20:55; below Chatty the refusal tone alone). DRAFTS awaiting Noel.
                 "audio.value_layer.ptt_not_here",
                 "audio.value_layer.lock_not_here",
-                "audio.value_layer.bracket_not_here",
                 // Junkbox #263, 2026-11-07: the mode cycle setting's section
                 // of the Notifications tab, and the two sentences Alt+M says
                 // when the cycle is empty or holds only the slice's own mode.
@@ -1336,6 +1335,7 @@ namespace Radios.Tests
                 "settings.mode_cycle.menu_note_radio_except",
                 "settings.mode_cycle.menu_note_radio_except_many",
                 "settings.mode_cycle.only_one_on_radio_press",
+                "settings.pressed_keys.check",
                 // Junkbox #124, 2026-11-07: the meter picker's category combo,
                 // its entries and the category names. Window text, so delivery
                 // null. Every one a DRAFT awaiting Noel.
@@ -4899,6 +4899,7 @@ namespace Radios.Tests
                 "leader.help.list.how_group",
                 "leader.help.list.how_leader",
                 "leader.help.layer_active",
+                "leader.pressed_key.lead",
                 "leader.help.group.adjust",
                 "leader.help.group.switch",
                 "leader.help.group.move",
@@ -4922,6 +4923,11 @@ namespace Radios.Tests
                 "leader.help.name.filter_say_high",
                 "leader.help.name.filter_transmit",
                 "leader.help.name.filter_receive",
+                "leader.help.name.filter_wider",
+                "leader.help.name.filter_presets",
+                "leader.help.name.filter_edge_held",
+                "leader.help.name.filter_tx_low",
+                "leader.help.name.filter_tx_high",
                 "leader.help.name.noise_direction",
                 "leader.help.name.noise_radio_eq",
                 "leader.help.name.noise_handoff",

@@ -1234,6 +1234,9 @@ namespace Radios.Speech
         /// </summary>
         public const string LayerActive = "layer-active";
 
+        /// <summary>The name of the key just pressed, said alone because the key said nothing (#778). The next one covers it.</summary>
+        public const string PressedKey = "pressed-key";
+
         /// <summary>
         /// A tuning step at the end of its list (#1429 steps 7 and 8): the
         /// tuning layer's Home and End on a picked step say the smallest or the

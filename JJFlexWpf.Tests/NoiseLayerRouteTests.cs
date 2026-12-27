@@ -98,26 +98,25 @@ public sealed class NoiseLayerRouteTests : IDisposable
     }
 
     [Fact]
-    public void A_bracket_form_the_noise_layer_does_not_bind_goes_back_to_Home_untouched()
+    public void A_bracket_form_the_noise_layer_does_not_bind_is_refused_and_never_reaches_the_filter()
     {
         var commands = Commands();
         commands.EnterNoiseLayer(_noise.Noise);
         _noise.Spoken.Clear();
         foreach (var k in new[] { Keys.OemOpenBrackets | Keys.Shift, Keys.OemCloseBrackets | Keys.Control })
         {
-            Assert.False(commands.OfferKeyToLiveLayerFirst(k));
+            Assert.True(commands.OfferKeyToLiveLayerFirst(k));   // true: Home does nothing more with it
             Assert.NotNull(commands.LiveValueLayer);
         }
-        Assert.Empty(_noise.Spoken.Said);
+        Assert.Empty(_noise.Spoken.Said);   // no engine moved; the refusal is the layer's own
         Assert.Null(_noise.Noise.Current);
     }
 
     [Fact]
-    public void A_layer_that_binds_no_bracket_hands_every_filter_key_back_with_the_layer_as_it_was()
+    public void In_the_audio_layer_a_bracket_changes_no_filter_and_says_so()
     {
-        // The audio layer's brackets are the host's filter keys (#778b), and
-        // stay so: first refusal returns each one without refusing it, so
-        // Home moves the filter with the layer still open, exactly as before.
+        // Noel, 2026-10-21 06:37: "a random layer shouldn't do filters." Until
+        // 2026-12-27 the layer handed each of these back and Home moved the filter.
         var commands = Commands();
         commands.EnterAudioLayer(onPan: false);
         var layer = commands.LiveValueLayer;
@@ -126,10 +125,10 @@ public sealed class NoiseLayerRouteTests : IDisposable
         ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
         foreach (var k in HomeFilterBrackets)
         {
-            Assert.False(commands.OfferKeyToLiveLayerFirst(k));
+            Assert.True(commands.OfferKeyToLiveLayerFirst(k));
             Assert.Same(layer, commands.LiveValueLayer);
         }
-        Assert.Equal(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());
+        Assert.NotEqual(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());
     }
 
     [Fact]

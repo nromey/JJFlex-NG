@@ -1196,7 +1196,7 @@ public static class KeyInventory
     //  VERB: Left Shift is the low edge, Right Shift the high edge, no
     //  modifier the whole filter. Truth source: Radios.ValueSubLayer with
     //  the definition in KeyCommands.EnterFilterLayer. The bracket chords
-    //  above are NOT removed — Don has learned them; this is a second door.
+    //  above work in here too, as this layer's own keys (#778).
     // ────────────────────────────────────────────────────────────────
     private static readonly FixedKeyEntry[] FilterLayerCommands =
     {
@@ -1219,6 +1219,27 @@ public static class KeyInventory
             new[] { "home", "end", "zero", "limit", "rail", "minimum", "maximum", "min", "max", "hard",
                     "narrowest", "widest", "slam", "jump", "place", "carrier", "edge", "width" }, "Radio", "Filter")
             { KeySpoken = "Home, End or 0", ListName = Radios.Lexicon.Get("leader.help.name.filter_place") },
+        new(FilterLayerContext, "Filter layer", "[ / ]", "Widen the filter: [ moves the lower edge down, ] moves the upper edge up",
+            new[] { "filter", "widen", "edge", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_wider") },
+        new(FilterLayerContext, "Filter layer", "Shift+[ / Shift+]", "Slide the passband left or right",
+            new[] { "filter", "slide", "passband", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_whole") },
+        new(FilterLayerContext, "Filter layer", "Ctrl+[ / Ctrl+]", "Squeeze or pull both filter edges",
+            new[] { "filter", "squeeze", "pull", "narrow", "widen", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_width") },
+        new(FilterLayerContext, "Filter layer", "Alt+[ / Alt+]", "Cycle filter presets",
+            new[] { "filter", "preset", "cycle", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_presets") },
+        new(FilterLayerContext, "Filter layer", "Alt+Shift+[ / Alt+Shift+]", "Grab the low or high filter edge, so brackets move just that edge; the same key again or Escape lets go, the other one switches edges; while an edge is held, Shift and Ctrl with a bracket leave the filter alone",
+            new[] { "filter", "edge", "grab", "low", "high", "hold", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_edge_held") },
+        new(FilterLayerContext, "Filter layer", "Ctrl+Shift+[ / Ctrl+Shift+]", "Nudge TX filter low edge down or up",
+            new[] { "tx", "filter", "low", "transmit", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_tx_low") },
+        new(FilterLayerContext, "Filter layer", "Ctrl+Alt+[ / Ctrl+Alt+]", "Nudge TX filter high edge down or up",
+            new[] { "tx", "filter", "high", "transmit", "bracket" }, "Radio", "Filter")
+            { ListName = Radios.Lexicon.Get("leader.help.name.filter_tx_high") },
         new(FilterLayerContext, "Filter layer", "S", "Speak the whole filter",
             new[] { "filter", "speak", "read", "width", "edges" }, "Radio", "Filter")
             { ListName = Radios.Lexicon.Get("leader.help.name.filter_say"), ListGroup = "action" },
@@ -1828,6 +1849,10 @@ public static class KeyInventory
                                "line", "out", "lineout", "speaker", "jack", "mute", "boost", "audio" },
         },
     };
+
+    /// <summary>After the JJ key, does this key open a layer (a row marked <see cref="FixedKeyEntry.OpensLayer"/>)?</summary>
+    internal static bool OpensALayer(System.Windows.Forms.Keys k) =>
+        LeaderCommands.Any(e => e.OpensLayer.Length > 0 && e.KeyDisplay == "Ctrl+J, " + KeyManifest.FormatKey(k));
 
     /// <summary>
     /// Every fixed (non-rebindable) key entry, in presentation order.

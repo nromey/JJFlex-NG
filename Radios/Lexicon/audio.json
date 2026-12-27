@@ -1112,7 +1112,6 @@
   "audio.unit.watt": "watt",
   "audio.unit.watts": "watts",
   "audio.value.adjusted": "{label} {value}{suffix}",
-  "audio.value_layer.bracket_not_here": { "text": "You can't use that filter key here.", "delivery": null },
   "audio.value_layer.fine_step": { "text": "Shift with the arrows moves it in fine steps.", "delivery": null },
   "audio.value_layer.lock_not_here": { "text": "You can't use the transmit lock here.", "delivery": null },
   "audio.value_layer.near_miss": "{alt}: {what}",

@@ -153,7 +153,6 @@ If what you actually want is help for the control you're sitting on, that's Ctrl
 - Ctrl+Space is push to talk, on Home and in the app's dialogs, even with a layer open.
 - Shift+Space locks the transmitter from Home; it doesn't work in dialogs yet.
 - Escape while keyed unkeys first; a second Escape closes the dialog.
-- On Home, the bracket keys still move the filter while a layer is open.
 - The number keys 1 to 9 do nothing inside a layer. 0 still jumps to the centre.
 
 ### The audio layer — Ctrl+J, then V (Alt+P lands you on pan)

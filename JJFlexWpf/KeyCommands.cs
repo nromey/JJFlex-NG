@@ -3644,7 +3644,28 @@ public class KeyCommands
     /// the layer must reach the DIALOG pipeline there (scope discipline) and
     /// be re-dispatched here on the main path.
     /// </summary>
-    internal bool DoCommand(Keys k, bool fromDialog)
+    internal bool DoCommand(Keys k, bool fromDialog) => NamingThePress(k, () => Dispatch(k, fromDialog));
+
+    /// <summary>
+    /// Run a key with its name said in front of what it does, at Chatty (#778,
+    /// <see cref="Radios.Speech.PressedKeyName"/>). Every key that reaches this
+    /// table or a live layer comes through here. A key nothing here took is not
+    /// named: whatever has the focus answers it.
+    /// </summary>
+    private bool NamingThePress(Keys k, Func<bool> run)
+    {
+        if ((k & Keys.KeyCode) is Keys.None or Keys.Menu or Keys.ControlKey or Keys.ShiftKey) return run();
+        // "JJ" and a layer's own name are said at every level and are not key
+        // names (Noel, 2026-10-21), so those presses add nothing in front.
+        bool saysItsOwnName = k == (Keys.J | Keys.Control)
+            || ((_leaderKeyActive || _leaderHelpArmed) && KeyInventory.OpensALayer(k));
+        Radios.Speech.PressedKeyName.Press(saysItsOwnName ? null : KeyManifest.FormatKey(k));
+        bool took = run();
+        if (!took) Radios.Speech.PressedKeyName.NotAPress();
+        return took;
+    }
+
+    private bool Dispatch(Keys k, bool fromDialog)
     {
         _context.Trace("DoCommand:" + ((int)k).ToString("x8"));
         bool rv = false;
@@ -3668,38 +3689,23 @@ public class KeyCommands
             switch (DoValueLayerKey(k))
             {
                 case Radios.ValueLayerKeyResult.PassThrough:
-                    // Alt chords, F1 (both kept inside a layer by Noel's
-                    // 2026-10-21 06:29 ruling), and an in-place key THIS
-                    // table can run (#778b, InPlaceVerdictFor): the verbosity
-                    // cycle, and Ctrl+Shift+[ or ] where the table has the
-                    // transmit filter rows. They fall through to the rest of
-                    // this dispatch with the layer still live and run from
-                    // their row below.
+                    // Alt+F4, and a key that acts in place and that THIS table
+                    // can run (InPlaceVerdictFor): the verbosity cycle. They
+                    // fall through to the rest of this dispatch with the
+                    // layer still live.
                     //
                     // An in-place key with NO row in this table never comes
-                    // back here: push to talk, the transmit lock and the
-                    // bare, Shift and Ctrl brackets in the shipped tables, and
-                    // Ctrl+Shift+[ or ] in the log form's copy. The engine
+                    // back here: push to talk and the transmit lock. The engine
                     // refuses it (LayerKeyUnavailableHere), consumes it and
                     // keeps the layer open. A layer is only asked about one
-                    // when nothing would act on it. On Home, with its own
-                    // gates met, MainWindow_PreviewKeyDown acts on push to
-                    // talk, the lock and the brackets before it asks a layer
-                    // anything, except that a bracket the live layer binds
-                    // itself is offered to it first and is then the layer's
-                    // (OfferKeyToLiveLayerFirst, Sprint 49 Track E repair
-                    // round 1, B2). In a WPF dialog, DialogTransmitKeys takes
-                    // Ctrl+Space (keys the radio) and Shift+Space (refused for
-                    // now, until the dialog lock is measured at the bench;
-                    // round three) in the Window class handler before
-                    // DoCommand is ever reached (#778c), so a dialog's layer
-                    // sees neither chord, except Shift+Space over an editable
-                    // text box, which the door leaves to the text box and the
-                    // layer then refuses. What is left: the
-                    // WinForms log form for all of them; Home with focus
-                    // outside the fields or the radio off; and the bare, Shift
-                    // and Ctrl brackets in a dialog or Logging mode. The
-                    // bracket ruling of 06:37 is the next wave's own track.
+                    // when nothing would act on it: on Home, with its own
+                    // gates met, MainWindow_PreviewKeyDown acts on both before
+                    // it asks a layer anything, and in a WPF dialog
+                    // DialogTransmitKeys takes them in the Window class handler
+                    // (#778c), except Shift+Space over an editable text box,
+                    // which the door leaves to the text box and the layer then
+                    // refuses. What is left is the WinForms log form, and Home
+                    // with focus outside the fields or the radio off.
                     break;
 
                 case Radios.ValueLayerKeyResult.ClosedPassThrough:
@@ -3734,7 +3740,7 @@ public class KeyCommands
                     // scope discipline intact). On the main path, re-dispatch
                     // so a registry chord fires exactly as if the layer had
                     // already been closed.
-                    return fromDialog ? false : DoCommand(k, fromDialog);
+                    return fromDialog ? false : Dispatch(k, fromDialog);
 
                 default:
                     return true; // consumed — handled, closed, or handed off
@@ -4060,28 +4066,42 @@ public class KeyCommands
     internal static bool AValueLayerIsLive => _globalRoutingOwner?._valueLayer != null;
 
     /// <summary>
-    /// Home's step 2 asks this before it moves the filter on a bracket key
-    /// (Sprint 49 Track E repair round 1, B2): a live layer that binds the key
-    /// itself takes it, and the main window does nothing more with it. False
-    /// where no routing owner exists, or no layer is live, or the layer does
-    /// not bind the key, which leaves the brackets exactly as they were.
+    /// Home's step 2 asks this before it moves the filter on a bracket key:
+    /// with a layer live the bracket is the layer's, whether it binds it or
+    /// refuses it (Noel, 2026-10-21 06:37), and the main window does nothing
+    /// more with it. False where no routing owner exists or no layer is live.
     /// </summary>
     internal static bool LiveLayerTakesKeyFirst(Keys k) =>
         _globalRoutingOwner?.OfferKeyToLiveLayerFirst(k) == true;
 
     /// <summary>
-    /// First refusal on a key the main window would act on before it asks a
-    /// layer anything (<see cref="Radios.ValueSubLayer.OfferFirst"/>). Routed
-    /// as <see cref="DoCommand(Keys, bool)"/> routes a key on Home: a layer
-    /// that belongs to a dialog's window is let go first, and the engine's
-    /// answer is handled as <see cref="DoValueLayerKey"/> handles it. True
-    /// only when the layer took the key.
+    /// A key the main window would act on before it asks a layer anything,
+    /// given to the live layer instead. Routed as
+    /// <see cref="DoCommand(Keys, bool)"/> routes a key on Home: a layer that
+    /// belongs to a dialog's window is let go first. True when the layer took
+    /// the key, which includes refusing it.
     /// </summary>
     internal bool OfferKeyToLiveLayerFirst(Keys k)
     {
         LetGoOfLayerOutsideItsWindow(null, windowIsHelpSurface: false, "a key on Home");
         if (_valueLayer == null || _context.GetRigControl() == null) return false;
-        return DoValueLayerKey(k, firstRefusalOnly: true) != Radios.ValueLayerKeyResult.PassThrough;
+        return NamingThePress(k, () => DoValueLayerKey(k) != Radios.ValueLayerKeyResult.PassThrough);
+    }
+
+    /// <summary>
+    /// Windows asked for the menu bar from the keyboard (Alt or F10 on its own)
+    /// and a layer is open on Home: the layer refuses it, as it refuses every
+    /// Alt chord, and the bar stays shut (Noel, 2026-10-21 20:50). False with no
+    /// layer live, so the bar opens as always.
+    /// </summary>
+    public static bool ALiveLayerRefusesTheMenuBar()
+    {
+        var owner = _globalRoutingOwner;
+        if (owner == null) return false;
+        owner.LetGoOfLayerOutsideItsWindow(null, windowIsHelpSurface: false, "the menu bar on Home");
+        if (owner._valueLayer == null) return false;
+        owner._valueLayer.RefuseMenuBar();
+        return true;
     }
 
     /// <summary>
@@ -5818,9 +5838,10 @@ public class KeyCommands
                     : "audio.audio_layer.restored"),
             PickTargetHint = () => Radios.Lexicon.Get("audio.audio_layer.pick_target_first"),
             // #778: the keys that act with the layer still open — the
-            // verbosity cycle, push to talk, the transmit lock and the
-            // bracket filter keys. Everything else the layer does not bind is
-            // refused; the only ways out are Enter, Escape and the JJ key.
+            // verbosity cycle, push to talk and the transmit lock.
+            // Everything else the layer does not bind is refused, Alt chords,
+            // F1 and the brackets included; the only ways out are Enter,
+            // Escape and the JJ key.
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
             HostKeys = LayerSliceJump,
@@ -5877,9 +5898,9 @@ public class KeyCommands
     //  out loud because a control that silently refuses to move is
     //  indistinguishable from a broken one.
     //
-    //  Not removed: the bracket chords and the edge grab (Alt+Shift with a
-    //  bracket since #748, which retired the double-tap). Operators have
-    //  learned them and they work; this is a second door. Not built:
+    //  The bracket chords and the edge grab work in here too, as this
+    //  layer's own keys (FilterLayerBrackets; Noel, 2026-10-21 06:37: the
+    //  brackets move a filter in no other layer). Not built:
     //  transmit presets — FilterPresets is driven from the slice's receive
     //  filter and has nothing to offer the transmit side (reported, not
     //  invented).
@@ -6190,12 +6211,15 @@ public class KeyCommands
         tx.Report = () => FilterReport("audio.filter.tx_report", tx.Bank.Low, tx.Bank.High);
 
         _filterRx = rx;
+        var targets = FilterTargetsFor(rx).Concat(FilterTargetsFor(tx)).ToList();
+        var brackets = new FilterLayerBrackets(targets, direction => StepFilterPreset(rig, rx.Bank, direction));
+        Func<Keys, bool> bracketKeys = k => _valueLayer != null && brackets.Handle(_valueLayer, k);
 
         var def = new Radios.ValueSubLayerDefinition
         {
             Id = "filter",
             Selection = Radios.ValueLayerSelection.ByModifier,
-            Targets = FilterTargetsFor(rx).Concat(FilterTargetsFor(tx)).ToList(),
+            Targets = targets,
             GroupKeys = new Dictionary<Keys, string> { [Keys.R] = "receive", [Keys.T] = "transmit" },
             InitialGroup = "receive",
             DescribeGroup = g => g == "transmit" ? tx.Report() : rx.Report(),
@@ -6232,7 +6256,9 @@ public class KeyCommands
             WrongAxisHint = () => Radios.Lexicon.Get("audio.filter_layer.no_verb"),
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
-            HostKeys = LayerSliceJump,
+            HostKeys = k => LayerSliceJump(k) || bracketKeys(k),
+            AltKeys = bracketKeys,
+            LetGoFirst = brackets.LetGoOfEdge,
             // #547, the same rule as the audio layer. This layer's letters are
             // S, T and R, so a Ctrl+S or a Shift+T recovers here instead of
             // ending the mode without a word.
@@ -6262,6 +6288,31 @@ public class KeyCommands
         _valueLayer = Radios.ValueSubLayer.Enter(def);
     }
 
+    private readonly Radios.PresetCycleCursor _layerPresets = new();
+
+    /// <summary>
+    /// Alt with a bracket in the filter layer: the previous or next receive
+    /// preset, by the operator's own list, as Home does it. The layer's pair
+    /// takes the edges the preset produced, so the next key steps from there
+    /// and Escape puts the preset back with everything else.
+    /// </summary>
+    private void StepFilterPreset(Radios.FlexBase rig, Radios.FilterRequestBank bank, int direction)
+    {
+        void Say(string text) => Radios.ScreenReaderOutput.Speak(text, Radios.VerbosityLevel.Terse, true);
+        var presets = TuningHandlers?.FilterPresets;
+        if (presets == null)
+        {
+            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.filter.no_presets"),
+                Radios.VerbosityLevel.Critical, true);
+            return;
+        }
+        var (low, high) = bank.Pair;
+        long ticket = bank.Request(low, high);
+        _layerPresets.Cycle(rig, presets, rig.Mode ?? "USB", direction,
+            (said, applied) => { bank.Complete(ticket, applied.Low, applied.High); Say(said); },
+            widest => Say(Radios.Lexicon.Get(widest ? "settings.filter.preset_widest" : "settings.filter.preset_narrowest")));
+    }
+
     // ────────────────────────────────────────────────────────────────
     //  The noise layer — JJ key N (ruled by Noel 2026-10-05; "no second
     //  door" 2026-10-10). Built in Sprint 48 Track F (#518) as ten switches;
@@ -6279,8 +6330,7 @@ public class KeyCommands
     //  The four tiers: a plain letter is a radio engine; Ctrl and a letter a
     //  computer engine; Shift and a letter jumps to a slice (LayerSliceJump,
     //  every layer's); Shift with Alt is the rest. No plain Alt chord is
-    //  taken: Alt+A, Alt+F, Alt+R, Alt+brackets and Alt+F4 pass through
-    //  exactly as in every other layer.
+    //  taken: they are refused here as in every other layer, except Alt+F4.
     //
     //  ESCAPE PUTS EVERYTHING BACK through the definition's Snapshot: every
     //  switch, lever, preset applied and favourite changed since the layer
@@ -6375,7 +6425,7 @@ public class KeyCommands
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
             HostKeys = k => LayerSliceJump(k) || keys.Handle(k),
-            ShiftAltKeys = keys.HandleShiftAlt,
+            AltKeys = keys.HandleShiftAlt,
             StatedNameNow = keys.StatedName,
             MeansSomethingOutside = MeansSomethingOutsideTheLayer,
             DescribeNearMiss = key => LayerNearMiss(KeyInventory.NoiseLayerContext, key),
@@ -7081,7 +7131,8 @@ public class KeyCommands
         // are Alt+C and Alt+X.
         public bool Press(Keys chord) => IsLive
             && ((chord & Keys.Alt) != 0
-                ? _owner.DoValueLayerKey(chord, firstRefusalOnly: true) != Radios.ValueLayerKeyResult.PassThrough
+                ? _owner.NamingThePress(chord, () =>
+                    _owner.DoValueLayerKey(chord, firstRefusalOnly: true) != Radios.ValueLayerKeyResult.PassThrough)
                 : _owner.DoCommand(chord, fromDialog: true));
 
         public string? StatedName(Keys chord, string name) => IsLive ? _layer.StatedName(chord, name) : null;
@@ -7283,21 +7334,17 @@ public class KeyCommands
     /// A key acts in place only if this instance's OWN key table has a row for
     /// it, because then <see cref="DoCommand(Keys, bool)"/> runs that row
     /// itself, on whichever route the press came by. That covers the verbosity
-    /// cycle (looked up live, so a remap is honoured) and, in the main table,
-    /// Ctrl+Shift+bracket, the transmit filter's low edge. The WinForms log
-    /// form's instance copies a reduced table with no transmit-filter rows, so
-    /// there Ctrl+Shift+bracket has no row and is refused like the rest
-    /// (#778b round three, Codex B2). No form is named here; the table is the
-    /// answer.
+    /// cycle, looked up live, so a remap is honoured. No form is named here;
+    /// the table is the answer (#778b round three, Codex B2).
     /// </para>
     /// <para>
-    /// Ctrl+Space, Shift+Space and the bare, Shift and Ctrl brackets have no
-    /// row in any table. On Home their handler is <c>MainWindow_PreviewKeyDown</c>,
-    /// steps 2 and 3, which run BEFORE the main window first asks a layer
-    /// anything (step 4); the shell's ProcessCmdKey sees only what WPF left
-    /// unhandled. So on Home, with the radio on and focus in the Home fields,
-    /// those chords key the radio or move the filter without the layer ever
-    /// being asked, and the layer stays open: that is the in-place behaviour.
+    /// Ctrl+Space and Shift+Space have no row in any table. On Home their
+    /// handler is <c>MainWindow_PreviewKeyDown</c> step 3, which runs BEFORE
+    /// the main window first asks a layer anything (step 4); the shell's
+    /// ProcessCmdKey sees only what WPF left unhandled. So on Home, with the
+    /// radio on and focus in the Home fields, those chords key the radio
+    /// without the layer ever being asked, and the layer stays open: that is
+    /// the in-place behaviour.
     /// In a WPF dialog (#778c; Noel, 2026-10-21 06:30) Ctrl+Space and
     /// Shift+Space are taken by <see cref="DialogTransmitKeys"/> in the Window
     /// class handler, ahead of the layer: Ctrl+Space KEYS THE RADIO through
@@ -7316,21 +7363,11 @@ public class KeyCommands
     /// B2), so it is refused out loud instead.
     /// </para>
     /// <para>
-    /// Brackets, per route, as built: on Home with the radio on and not in
-    /// Logging mode, the bare, Shift and Ctrl forms move the filter at step 2
-    /// before any layer is asked; Ctrl+Shift+bracket runs its registry row
-    /// wherever this instance's table has one (the main table, in any window;
-    /// not the log form's copy); the Alt forms pass every layer as Alt chords
-    /// and run their rows; and the bare, Shift and Ctrl forms in a dialog, the
-    /// log form, Logging mode or with the radio off are refused with the layer's
-    /// bracket sentence. Noel ruled on 2026-10-21 06:37 that inside a layer
-    /// brackets belong to the layer; that is the next junkbox wave's own
-    /// track, which first gives the filter layer bracket keys of its own.
-    /// Since Sprint 49 Track E repair round 1 (B2) step 2 offers a bracket to
-    /// a live layer first (<see cref="OfferKeyToLiveLayerFirst"/>): a layer
-    /// that binds it (the noise layer's plain brackets step favourites) takes
-    /// it, and a layer that does not (the audio and filter layers) hands it
-    /// straight back, so for them nothing above changed.
+    /// The brackets are not in-place keys. Inside a layer they are the layer's
+    /// (Noel, 2026-10-21 06:37): the filter layer moves the filter with them,
+    /// the noise layer steps favourites, and a layer that binds none refuses
+    /// them. On Home step 2 gives a bracket to the live layer before it would
+    /// move the filter (<see cref="OfferKeyToLiveLayerFirst"/>).
     /// </para>
     /// <para>
     /// Round two asked the ROUTE (fromDialog) instead. That was true for WPF
@@ -7353,8 +7390,8 @@ public class KeyCommands
 
     /// <summary>
     /// The very short true sentence for an in-place key a layer is asked
-    /// about when nothing here would act on it (#778b): push to talk, the
-    /// transmit lock or a bracket key. Spoken at Chatty after the low refusal
+    /// about when nothing here would act on it (#778b): push to talk or the
+    /// transmit lock. Spoken at Chatty after the low refusal
     /// tone; below Chatty the tone is the whole answer (Noel, 2026-10-19
     /// 20:55: "the tone really should be enough, similar to the DMR radios
     /// that beep when they can't transmit"). When the tone cannot sound
@@ -7375,59 +7412,34 @@ public class KeyCommands
     /// layer they are still reached in the WinForms
     /// log form (no Window class handler, no transmit branch) and on Home when
     /// its own gate has passed on the chord (focus outside the Home fields, or
-    /// the radio powered off). The bracket sentence is reached for the bare,
-    /// Shift and Ctrl forms wherever step 2 does not run: a dialog, the log
-    /// form, Logging mode, the radio off. Ctrl+Shift+bracket is refused only
-    /// where the table has no row for it (the log form); the Alt forms never
-    /// reach it.
+    /// the radio powered off).
     /// </remarks>
     private string? LayerKeyUnavailableHere(Keys k)
     {
         if (InPlaceVerdictFor(k) != InPlaceVerdict.NotFromHere) return null;
-        Keys code = k & Keys.KeyCode;
-        Keys mods = k & Keys.Modifiers;
         // Noel's wording (#778, 2026-10-21): "You can't use <function> here.";
         // "here" rather than "this window", because on the main window it is
         // focus, not the window, that decides.
-        string key = code == Keys.Space
-            ? (mods == Keys.Control ? "audio.value_layer.ptt_not_here" : "audio.value_layer.lock_not_here")
-            : "audio.value_layer.bracket_not_here";
+        string key = (k & Keys.Modifiers) == Keys.Control
+            ? "audio.value_layer.ptt_not_here" : "audio.value_layer.lock_not_here";
         return Radios.Lexicon.Get(key);
     }
 
     /// <summary>
     /// The chords that act in place around a live layer, as the windows
     /// handle them ahead of the key registry: Ctrl+Space (hold to talk; its
-    /// release is a key-UP and never reaches a layer), Shift+Space (the
-    /// transmit lock, which also unlocks), and the bracket filter keys. On
-    /// Home that is <c>MainWindow_PreviewKeyDown</c> steps 2 and 3; in a WPF
-    /// dialog it is <see cref="DialogTransmitKeys"/> for the two Space chords
-    /// (#778c), and nothing for the brackets.
+    /// release is a key-UP and never reaches a layer) and Shift+Space (the
+    /// transmit lock, which also unlocks). On Home that is
+    /// <c>MainWindow_PreviewKeyDown</c> step 3; in a WPF dialog it is
+    /// <see cref="DialogTransmitKeys"/> (#778c).
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The brackets are listed in every form the app binds, not only the
-    /// bare, Shift and Ctrl forms the main window handles itself: Ctrl+Shift
-    /// moves the transmit filter's low edge through the registry, and the
-    /// Alt forms (presets, and the transmit filter's high edge with Ctrl)
-    /// already pass every layer as Alt chords.
-    /// </para>
-    /// <para>
-    /// THE BRACKETS BEING HERE IS NOT NOEL'S RULING, AND THIS REMARK USED TO
-    /// SAY IT WAS. It quoted "Noel's 14:36 words were 'brackets move the
-    /// filter inside a layer'". Those were not his words; they were the
-    /// queue file's paraphrase of them. What he said on 2026-10-19 at 14:36
-    /// was conditional: "brackets would work to change a filter if the
-    /// brackets aren't doing things like the mode ring." On 2026-10-21 at
-    /// 06:37 he ruled the question directly, and the other way: "When you're
-    /// in a layer, brackets shouldn't adjust filters unless you're in a layer
-    /// that could adjust the filters ... a random layer shouldn't do
-    /// filters." That ruling is built by the next junkbox wave's own bracket
-    /// track (ruled 07:40), which first gives the filter layer bracket keys of
-    /// its own, because today it has none (<c>EnterFilterLayer</c>,
-    /// <c>FilterTargetsFor</c>) and removing the brackets from this set first
-    /// would take a working key from the one layer meant to keep it. #778c
-    /// changed nothing about brackets; this remark records only what is.
+    /// The bracket filter keys were here until 2026-12-27 and are gone by
+    /// Noel's ruling of 2026-10-21 06:37: "When you're in a layer, brackets
+    /// shouldn't adjust filters unless you're in a layer that could adjust the
+    /// filters ... a random layer shouldn't do filters." The filter layer binds
+    /// them itself (<see cref="FilterLayerBrackets"/>).
     /// </para>
     /// <para>
     /// Escape while transmitting is not here because it never reaches the
@@ -7440,9 +7452,7 @@ public class KeyCommands
     {
         Keys code = k & Keys.KeyCode;
         Keys mods = k & Keys.Modifiers;
-        if (code == Keys.Space)
-            return mods == Keys.Control || mods == Keys.Shift;
-        return code == Keys.OemOpenBrackets || code == Keys.OemCloseBrackets;
+        return code == Keys.Space && (mods == Keys.Control || mods == Keys.Shift);
     }
 
     /// <summary>

@@ -162,10 +162,10 @@ namespace Radios
         Handled,
 
         /// <summary>
-        /// Not consumed and the layer is STILL LIVE. Alt chords, F1 and the
-        /// keys the host names as acting in place (the verbosity cycle, push
-        /// to talk, the transmit lock, the bracket filter keys) travel on so
-        /// the app keeps working under the layer — the volume-mode precedent.
+        /// Not consumed and the layer is STILL LIVE. Alt+F4 and the keys the
+        /// host names as acting in place (the verbosity cycle, push to talk,
+        /// the transmit lock) travel on so the app keeps working under the
+        /// layer — the volume-mode precedent.
         /// </summary>
         PassThrough,
 
@@ -577,21 +577,23 @@ namespace Radios
         public Func<Keys, bool>? HostKeys;
 
         /// <summary>
-        /// Shift+Alt chords the HOST takes for this layer, asked before the
-        /// engine lets Alt chords pass through; true means handled. Null (every
-        /// shipped layer but the noise layer) leaves the engine exactly as it
-        /// was: every Alt chord passes through. Plain Alt chords are never
-        /// offered here, so the menu bar's Alt keys always reach the menu bar
-        /// (ruled by Noel 2026-10-21 06:29, "keep them"), and nothing with F4
-        /// is offered either, so Alt+F4 and Shift+Alt+F4 always pass.
+        /// Alt chords the HOST takes for this layer; true means handled. Every
+        /// other Alt chord is refused with the layer still open, as F1 is
+        /// (Noel, 2026-10-21 20:50: "yep, I'd drop alt and f1 as well, I don't
+        /// see a need for either"). A chord with F4 is never offered here, so
+        /// Alt+F4 always reaches the window.
         /// </summary>
         /// <remarks>
-        /// Sprint 49 Track E (#518): the noise layer's favourite, defaults,
-        /// preset and Legacy Auto-Notch keys are Shift+Alt chords (Noel,
-        /// 2026-11-07 21:07 to 21:08), so they need a way in that does not
-        /// touch the Alt pass-through for any other chord or any other layer.
+        /// The noise layer's Shift+Alt keys (Noel, 2026-11-07 21:07 to 21:08),
+        /// the filter layer's Alt brackets, and the mode layer's Alt+D.
         /// </remarks>
-        public Func<Keys, bool>? ShiftAltKeys;
+        public Func<Keys, bool>? AltKeys;
+
+        /// <summary>
+        /// Escape asks this first: true means the host let go of something it
+        /// was holding inside the layer, and the layer stays open.
+        /// </summary>
+        public Func<bool>? LetGoFirst;
 
         /// <summary>
         /// For a layer whose switches are the host's (<see cref="HostKeys"/>):
@@ -605,39 +607,36 @@ namespace Radios
         /// The keys that ACT IN PLACE: the host's list of keys that do their
         /// normal job while the layer stays live. Returning true lets the key
         /// travel on unconsumed (<see cref="ValueLayerKeyResult.PassThrough"/>)
-        /// with the layer still open. Alt chords and F1 pass through without
-        /// being asked.
+        /// with the layer still open. Asked about Alt chords and F1 too, so a
+        /// command the operator moved onto one keeps working in here.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Since #778b this is the ONLY way a key other than Enter, Escape,
-        /// the JJ key, Alt and F1 gets past a live layer: everything the layer
+        /// the JJ key and Alt+F4 gets past a live layer: everything the layer
         /// does not bind and the host does not name here is refused and the
         /// layer stays (Noel, 2026-10-19 14:35). The shipped hosts name the
         /// verbosity cycle (looked up from the live registry so a remap is
-        /// honoured), push to talk, the transmit lock and the bracket filter
-        /// keys — the keys the main window handles in branches of its own,
+        /// honoured), push to talk and the transmit lock — keys the main
+        /// window handles in branches of its own,
         /// which the registry never lists and which #778's first round
         /// swallowed (Codex, 2026-10-19, B1). A host that forgot one would
         /// refuse it, out loud; the routing tests in JJFlexWpf.Tests pin the
         /// shipped list through the real dispatcher. Since #778b round three
         /// the shipped hosts answer true only for a key their OWN table has a
-        /// row for (the verbosity cycle, Ctrl+Shift+bracket in the main
-        /// table), because only then does the host's dispatcher act on it. Push
-        /// to talk, the lock and the plain brackets are handled by the main
-        /// window on Home, and the two Space chords by every WPF dialog's
+        /// row for (the verbosity cycle), because only then does the host's
+        /// dispatcher act on it. Push to talk and the lock are handled by the
+        /// main window on Home, and by every WPF dialog's
         /// Window class handler (#778c), BEFORE any layer is asked, so when a
         /// layer is asked about one nothing would act on it, and the host
         /// answers <see cref="DescribeUnavailableHere"/> instead.
         /// </para>
         /// <para>
         /// Asked AFTER every key the layer binds itself, so a layer's own use
-        /// of a key always wins: a layer that binds the brackets gets them,
-        /// even though the host names them here. Noel ruled on 2026-10-21
-        /// 06:37 that inside a layer every bracket chord belongs to the layer
-        /// and only the filter layer moves filters with them; that is the
-        /// next junkbox wave's own track, and this code is as it was before
-        /// the ruling.
+        /// of a key always wins. The brackets are not named here: inside a
+        /// layer they are the layer's, and only the filter layer moves a filter
+        /// with them (Noel, 2026-10-21 06:37: "a random layer shouldn't do
+        /// filters").
         /// </para>
         /// </remarks>
         public Func<Keys, bool>? PassThroughKeys;
@@ -840,18 +839,17 @@ namespace Radios
     /// picked gets the layer's list of letters, unless it is a command
     /// outside the layer (then the layer's own line); a digit says the arrows
     /// change the value; anything else gets the layer's own recovery line.
-    /// Two kinds of key work with the layer still live: Alt chords and F1,
-    /// kept by Noel's ruling of 2026-10-21 06:29, and the keys the host names
+    /// Two kinds of key work with the layer still live: Alt+F4, which is the
+    /// window's, and the keys the host names
     /// as ACTING IN PLACE (<see cref="ValueSubLayerDefinition.PassThroughKeys"/>)
     /// — the verbosity cycle, so the operator can flip words-versus-numbers
-    /// mid-hunt, and, on Home, push to talk, the transmit lock and the
-    /// bracket filter keys, which the main window handles in branches the key
-    /// registry never lists. In a WPF dialog the two Space chords are taken
+    /// mid-hunt, and, on Home, push to talk and the transmit lock, which the
+    /// main window handles in branches the key registry never lists. Every
+    /// other Alt chord, F1 and every bracket the layer does not bind are
+    /// refused (Noel, 2026-10-21 06:37 and 20:50). In a WPF dialog the two Space chords are taken
     /// by the window ahead of this engine and key the radio (#778c), apart
     /// from Shift+Space over an editable text box, which the window leaves to
-    /// the text box and this engine then refuses; the bare, Shift and Ctrl
-    /// brackets in a dialog are refused, Ctrl+Shift+bracket runs where the
-    /// host's table has its row, and the Alt forms pass as Alt chords. A
+    /// the text box and this engine then refuses. A
     /// layer's own use of a key always beats that list.
     /// Confirm never writes; only cancel writes. (Volume mode predated this
     /// pattern and differed — its Escape kept the adjustments and its unknown
@@ -945,6 +943,7 @@ namespace Radios
         private readonly Action? _restore;
         private Slot? _current;
         private string? _group;
+        private bool _digitRefused;
         // Volatile: a write's completion reads it on the command loop (round
         // eight, Codex F3: a completion after Drop must say nothing).
         private volatile bool _live;
@@ -1183,19 +1182,15 @@ namespace Radios
         public ValueLayerKeyResult HandleKey(Keys k) => HandleKey(k, firstRefusalOnly: false);
 
         /// <summary>
-        /// First refusal, for a host that acts on a key itself BEFORE it asks
-        /// the layer: on Home, <c>MainWindow_PreviewKeyDown</c>'s step 2 moves
-        /// the filter on the bracket keys ahead of the registry dispatch where
-        /// the layer is otherwise first asked. The key is run exactly as
+        /// First refusal, for a host with a use of its own for a key the layer
+        /// does not bind: the layer's key list, which works the layer's keys
+        /// and keeps its own for moving about (#158). The key is run exactly as
         /// <see cref="HandleKey(Keys)"/> runs it, up to the point where every
         /// key this layer binds itself has been tried; a key it does not bind
         /// comes back <see cref="ValueLayerKeyResult.PassThrough"/> with
         /// nothing said, nothing refused and the layer as it was, so the host
-        /// acts on it exactly as before. "A layer's own key always wins"
-        /// (Noel, 2026-10-21 14:36) then holds on Home too: the noise layer's
-        /// brackets step favourites there instead of moving the filter (Sprint
-        /// 49 Track E repair round 1, B2), and a layer that binds no bracket
-        /// leaves the filter keys exactly as they were.
+        /// acts on it itself. "A layer's own key always wins" (Noel,
+        /// 2026-10-21 14:36) then holds there too.
         /// </summary>
         public ValueLayerKeyResult OfferFirst(Keys k) => HandleKey(k, firstRefusalOnly: true);
 
@@ -1211,15 +1206,27 @@ namespace Radios
             if (code == Keys.None || code == Keys.Menu || code == Keys.ControlKey || code == Keys.ShiftKey)
                 return ValueLayerKeyResult.PassThrough;
 
-            // System chords travel on with the layer live: Alt combos
-            // (Alt+F4, menu accelerators) and F1 help — the volume-mode rule.
-            // Ruled by Noel 2026-10-21 06:29 ("keep them"): the menu bar and
-            // help keep working inside a layer. Not a question any more.
-            if ((k & Keys.Alt) != 0 && mods == (Keys.Alt | Keys.Shift) && code != Keys.F4
-                && _def.ShiftAltKeys != null && _def.ShiftAltKeys(k))
+            // A 0 straight after a refused digit is part of the same number, so
+            // it is refused like the digit and does not jump to zero (#778).
+            bool afterRefusedDigit = _digitRefused;
+            if (!firstRefusalOnly) _digitRefused = false;
+
+            // Alt chords and F1: the layer's own, then a command the operator
+            // moved onto one that acts in place, then refused, so neither the
+            // menu bar nor help opens over a live layer (Noel, 2026-10-21
+            // 20:50, "I'd drop alt and f1 as well", newer than the "keep them"
+            // of 06:29 that day). Alt+F4 goes on to the window: a layer never
+            // holds anybody in.
+            bool alt = (k & Keys.Alt) != 0;
+            if (alt || code == Keys.F1)
+            {
+                if (alt && code == Keys.F4) return ValueLayerKeyResult.PassThrough;
+                if (alt && _def.AltKeys != null && _def.AltKeys(k)) return ValueLayerKeyResult.Handled;
+                if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
+                if (_def.PassThroughKeys != null && _def.PassThroughKeys(k)) return ValueLayerKeyResult.PassThrough;
+                RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
                 return ValueLayerKeyResult.Handled;
-            if ((k & Keys.Alt) != 0 || code == Keys.F1)
-                return ValueLayerKeyResult.PassThrough;
+            }
 
             // Ctrl+J hands off to a fresh leader chord: confirm silently, the
             // host arms and announces the leader.
@@ -1233,6 +1240,9 @@ namespace Radios
             // "put it back" into "keep it". The one guaranteed exit.
             if (code == Keys.Escape)
             {
+                // Something the host is holding of its own (the filter layer's
+                // held edge) is let go first; the next Escape cancels.
+                if (_def.LetGoFirst?.Invoke() == true) return ValueLayerKeyResult.Handled;
                 Cancel(speak: true);
                 return ValueLayerKeyResult.Closed;
             }
@@ -1299,6 +1309,12 @@ namespace Radios
                 }
                 if (mods == Keys.None)
                 {
+                    if (code == Keys.D0 && afterRefusedDigit)
+                    {
+                        _digitRefused = true;
+                        RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
+                        return ValueLayerKeyResult.Handled;
+                    }
                     if (_current != null) JumpSlot(_current, where);
                     else Refuse(_def.PickTargetHint?.Invoke());
                     return ValueLayerKeyResult.Handled;
@@ -1369,9 +1385,8 @@ namespace Radios
             // WAYS OUT (#778, ruled by Noel 2026-10-19 14:35 — "keep it so
             // that only [the way out] is enter, esc, and the jj key"). Every
             // key the layer has not taken by now is refused and the layer
-            // stays, with two kinds of exception, both of which also keep the
-            // layer: Alt chords and F1 above, untouched pending Noel's answer,
-            // and the host's keys that ACT IN PLACE just below.
+            // stays, except the host's keys that ACT IN PLACE just below, which
+            // also keep the layer, and Alt+F4 above.
             //
             // Why not "travel on to mean what it always means", which is what
             // this tail did until #778b: a key that closes the layer and acts
@@ -1390,9 +1405,8 @@ namespace Radios
             // rest" is safe now only because the keys that work while a layer
             // is open are NAMED by the host, as acting in place, and are asked
             // about here — after every key the layer itself binds, so a
-            // layer's own use of a key always wins (Noel 14:36: the planned
-            // mode layer will take the brackets for next and previous mode),
-            // and before either refusal.
+            // layer's own use of a key always wins (Noel 14:36), and before
+            // either refusal.
             // First refusal ends here: every key the layer binds has been
             // tried, and what is left is the host's to act on (OfferFirst).
             if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
@@ -1416,7 +1430,7 @@ namespace Radios
             // push to talk pressed in the WinForms log form, where no transmit
             // handler is on the route, or on the main window when its handler
             // has already passed on it (focus outside the Home fields, radio
-            // off); a bracket anywhere step 2 does not run. Letting it go
+            // off). Letting it go
             // would hand a transmit chord to whatever control has focus, with
             // the layer still open, while the help promised it keys the radio.
             // So it is refused and the layer stays, and the sentence says the
@@ -1449,12 +1463,24 @@ namespace Radios
             // and says what does work instead.
             if (IsTypedEntryKey(k))
             {
+                _digitRefused = true;
                 RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
                 return ValueLayerKeyResult.Handled;
             }
 
             RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
             return ValueLayerKeyResult.Handled;
+        }
+
+        /// <summary>
+        /// Alt pressed and let go on its own, which Windows turns into a request
+        /// for the menu bar without the layer ever being asked about a key. The
+        /// host's window calls this instead of opening the bar: refused as any
+        /// Alt chord is, layer still open.
+        /// </summary>
+        public void RefuseMenuBar()
+        {
+            if (_live) RefuseAndStay(Keys.Alt | Keys.Menu, ValueLayerRefusal.NowhereToGo);
         }
 
         /// <summary>

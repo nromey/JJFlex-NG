@@ -8,7 +8,7 @@ namespace JJFlexWpf
     /// The noise layer's keys (Sprint 49 Track E, E7): which key does what,
     /// as data, and the one handler that sends each to <see cref="NoiseController"/>.
     /// The layer engine asks this through <c>HostKeys</c> and
-    /// <c>ShiftAltKeys</c>; nothing here re-implements a rule the controller
+    /// <c>AltKeys</c>; nothing here re-implements a rule the controller
     /// owns, so a key and its menu row say the same sentence by construction.
     /// </summary>
     /// <remarks>
@@ -18,8 +18,8 @@ namespace JJFlexWpf
     /// jumps to a slice (the host's, not this class's), and Shift with Alt is
     /// the rest. NO plain Alt chord is claimed: Noel ruled 2026-11-07 21:07 to
     /// 21:08 that the four Alt keys the design proposed move to Shift+Alt, so
-    /// Alt+A (AM), Alt+F (FM), Alt+R and Alt+brackets keep passing through
-    /// exactly as they do in every other layer, Alt+F4 included.
+    /// Alt+A, Alt+F, Alt+R and Alt+brackets are refused here exactly as they
+    /// are in every other layer; Alt+F4 is the window's.
     /// </para>
     /// <para>
     /// <b>T switches the layer's direction</b> (ruled 2026-11-07, question 6:
@@ -153,7 +153,7 @@ namespace JJFlexWpf
             [Keys.G | Keys.Control] = "nvidia_afx",
         };
 
-        /// <summary>The Shift+Alt chords this layer takes. Every other Alt chord passes through.</summary>
+        /// <summary>The Shift+Alt chords this layer takes. Every other Alt chord but Alt+F4 is refused.</summary>
         public static readonly IReadOnlyList<Keys> ShiftAltChords = new[]
         {
             LegacyAutoNotchKey, FavouriteKey, DefaultsKey, NextPresetKey, PreviousPresetKey, LearnRoomKey,
@@ -170,7 +170,7 @@ namespace JJFlexWpf
             _tone = tone;
         }
 
-        /// <summary>Is this a Shift+Alt chord the layer takes? Asked by the engine before its Alt pass-through.</summary>
+        /// <summary>Is this a Shift+Alt chord the layer takes? Asked by the engine before it refuses an Alt chord.</summary>
         public bool HandleShiftAlt(Keys k)
         {
             if (Array.IndexOf((Keys[])ShiftAltChords, k) < 0) return false;
