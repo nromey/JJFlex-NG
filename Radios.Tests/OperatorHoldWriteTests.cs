@@ -360,7 +360,7 @@ namespace Radios.Tests
             // pinned by Every_queued_profile_write_asks_the_hold_at_the_write).
             [("FlexBase.Profiles.cs", "settings.guard.action.profile_load")] = (2, "up front; one step again at the queued write"),
             [("FlexBase.Profiles.cs", "settings.guard.action.profile_save")] = (1, "up front; one step again at the queued write"),
-            [("FlexBase.Profiles.cs", "settings.guard.action.profile_delete")] = (1, "up front; one step again at the queued write"),
+            [("FlexBase.Profiles.cs", "settings.guard.action.profile_delete")] = (2, "before the window's question (#1557, writes nothing); up front; one step again at the queued write"),
             // Not queued: refused up front, then the send is one step with the
             // hold (WriteUnlessHeld); the confirmation wait is outside it.
             [("FlexBase.Profiles.cs", "settings.guard.action.autosave")] = (1, "up front; one step again at the send"),
