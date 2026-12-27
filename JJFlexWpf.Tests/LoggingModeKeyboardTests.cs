@@ -62,10 +62,13 @@ public sealed class LoggingModeKeyboardTests
         Assert.True(QuietRun.Silenced, QuietRun.Describe());
         Assert.True(TestSettingsRoot.Isolated, TestSettingsRoot.Failure);
         var commands = new KeyCommands(new KeyCommandContext(), setDefault: true);
-        Assert.Equal(CommandValues.ToggleLoggingMode,
-            commands.Lookup(Keys.L | Keys.Control | Keys.Shift)?.KeyDef.Id);
+        // The JJ key, then Ctrl+L, since 4.3 (#362): Ctrl+Shift+L is free, and
+        // the command keeps its Hotkey Editor row for whoever wants a direct key.
+        Assert.Null(commands.Lookup(Keys.L | Keys.Control | Keys.Shift));
+        Assert.Equal(Keys.None, commands.Lookup(CommandValues.ToggleLoggingMode)!.KeyDef.Key);
 
-        string source = File.ReadAllText(FindRepoFile("JJFlexWpf", "KeyCommands.cs"));
+        string source = File.ReadAllText(FindRepoFile("JJFlexWpf", "KeyCommands.cs")).Replace("\r\n", "\n");
+        Assert.Contains("case Keys.L | Keys.Control:\n                ToggleLoggingModeHandler();", source);
         int start = source.IndexOf("private void ToggleLoggingModeHandler()", StringComparison.Ordinal);
         int end = source.IndexOf("private void ToggleFreqReadoutHandler()", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);

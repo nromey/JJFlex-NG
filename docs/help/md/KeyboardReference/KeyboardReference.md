@@ -23,7 +23,6 @@ These keys work anywhere inside JJ Flexible, including in dialogs. For a long wh
 - **Ctrl+/** — Open Command Finder (search all commands)
 - **Ctrl+J** — The JJ key (press, release, then press a second key)
 - **Ctrl+Shift+M** — Switch between Classic and Modern tuning mode
-- **Ctrl+Shift+L** — Enter or exit Logging mode
 - **Ctrl+M** — Show or hide the meters panel. This opens and closes the panel and nothing else — it no longer starts or stops your meter tones. The tone switch is Ctrl+J then Ctrl+T
 - **Ctrl+Shift+W** — Open the Audio Workshop
 - **Ctrl+Shift+S** — Speak full status (multi-slice aware)
@@ -84,8 +83,7 @@ The second key follows a grammar, and the grammar is the point: you work out a c
 <!-- DRAFT (#1429) -->
 - **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
 - **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
-
-Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it lands, pressing `M` tells you the memories moved to `Alt+M`.
+- **M** — Enter the mode layer: U is USB, L is LSB, C is CW, A is AM, F is FM, S is SAM, D is digital USB, Shift+D is digital LSB, Alt+D is DSB, the brackets are the previous and next mode, Space says the mode, Escape goes back to the mode you started in
 
 ### Slices — Shift plus the letter
 
@@ -105,6 +103,7 @@ Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it
 - **Ctrl+Q** — Start or stop the QSO signal analyzer — watch the S-meter, then hear what the signal did, QSB and all (see "QSO signal analyzer" below)
 - **Ctrl+S** — Switch the connected radio's S-meter between S-units and dBm. It tells you which one you landed on, and it stays that way for this radio until you change it back — so `Ctrl+S` on its own reads the meter in whichever unit you chose. One S-unit is 6 dB, so "S7" covers a lot of ground; dBm is what you want when you're asking whether that antenna change actually helped. The same setting is **Signal strength unit** on the Per-radio settings tab in Settings, where you can check the selected unit without switching units.
 - **Ctrl+D** — Start or stop a detailed capture of what the app is doing — works with no radio connected, and from inside any dialog. Stopping saves the capture as its own session in Saved Diagnostic Logs
+- **Ctrl+L** — Enter or exit Logging mode
 
 ### Actions — Alt plus the initial
 
@@ -707,13 +706,13 @@ On the Mute field, Space or M toggles mute. It sits after XIT in both Classic an
 
 - **Alt+M** — Next mode (cycles through available modes)
 - **Alt+Shift+M** — Previous mode
-- **Alt+U** — Switch to Upper Side Band (USB)
-- **Alt+L** — Switch to Lower Side Band (LSB)
-- **Alt+C** — Switch to CW mode
-- **Alt+A** — Switch to AM mode
-- **Alt+F** — Switch to FM mode
-- **`Alt+D`** — Switches to Digital USB (DIGU) mode; USB means Upper Side Band.
-- **`Alt+Shift+D`** — Switches to Digital LSB (DIGL) mode; LSB means Lower Side Band.
+- **Alt+Shift+U** — Switch to Upper Side Band (USB)
+- **Alt+Shift+L** — Switch to Lower Side Band (LSB)
+- **Alt+Shift+C** — Switch to CW mode
+- **Alt+Shift+A** — Switch to AM mode
+- **Alt+Shift+F** — Switch to FM mode
+- **Ctrl+J, M, then D** — Switches to Digital USB (DIGU) mode; USB means Upper Side Band.
+- **Ctrl+J, M, then Shift+D** — Switches to Digital LSB (DIGL) mode; LSB means Lower Side Band.
 
 ## Audio Controls
 
@@ -794,7 +793,7 @@ Recordings come from your recordings folder, the same one the Audio Workshop rec
 
 ## Logging Mode
 
-Press `Ctrl+Shift+L` to enter Logging mode, and press it again to leave. The keys below work in Logging mode, whether or not focus is in the logging pane. The field keys open the full log entry form at the named field. Some keys that do something different in Radio mode (like Alt+C and Alt+D) switch to logging functions here.
+Press `Ctrl+J`, then `Ctrl+L` to enter Logging mode, and press it again to leave. The keys below work in Logging mode, whether or not focus is in the logging pane. The field keys open the full log entry form at the named field. Some keys that do something different in Radio mode (like Alt+C and Alt+D) switch to logging functions here.
 
 - **Alt+C** — Open the full log entry form at the Call field
 - **Alt+T** — Open the full log entry form at the His RST field

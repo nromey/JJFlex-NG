@@ -12,13 +12,13 @@ JJ Flexible Radio Access supports all the standard ham radio modes. Here's how t
 
 - `Alt+M` cycles to the next mode in the list of supported FlexRadio modes.
 - `Alt+Shift+M` cycles to the previous mode in that list.
-- `Alt+U` switches to Upper Side Band (USB).
-- `Alt+L` switches to Lower Side Band (LSB).
-- `Alt+C` switches to CW.
-- `Alt+A` switches to AM.
-- `Alt+F` switches to FM.
-- `Alt+D` switches to Digital USB (DIGU).
-- `Alt+Shift+D` switches to Digital LSB (DIGL).
+- `Alt+Shift+U` switches to Upper Side Band (USB).
+- `Alt+Shift+L` switches to Lower Side Band (LSB).
+- `Alt+Shift+C` switches to CW.
+- `Alt+Shift+A` switches to AM.
+- `Alt+Shift+F` switches to FM.
+- `Ctrl+J`, `M`, then `D` switches to Digital USB (DIGU).
+- `Ctrl+J`, `M`, then `Shift+D` switches to Digital LSB (DIGL).
 
 When you change modes, JJ Flexible Radio Access announces the new mode name.
 

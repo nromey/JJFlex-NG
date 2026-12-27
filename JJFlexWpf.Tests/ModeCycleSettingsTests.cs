@@ -49,6 +49,14 @@ public sealed class ModeCycleSettingsTests
             Assert.Contains("not in the cycle", Text(list, 7));
             Assert.DoesNotContain("nabled", Text(list, 7));
 
+            // In words, never the radio's codes (#942).
+            Assert.StartsWith("Digital USB, ", Text(list, 3));
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                Assert.DoesNotContain("DIGU", Text(list, i));
+                Assert.DoesNotContain("DIGL", Text(list, i));
+            }
+
             // Untouched: OK writes nothing, so the setting stays "as shipped".
             Invoke(dialog, "CommitModeCycle");
             Assert.Null(AccessibilityConfig.Current.ModeCycleModes);

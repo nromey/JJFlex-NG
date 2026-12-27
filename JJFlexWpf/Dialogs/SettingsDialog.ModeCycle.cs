@@ -169,7 +169,7 @@ namespace JJFlexWpf.Dialogs
                 : Lexicon.Get(notInMenu.Count == 1
                         ? (onRadio ? "settings.mode_cycle.menu_note_radio_except" : "settings.mode_cycle.menu_note_except")
                         : (onRadio ? "settings.mode_cycle.menu_note_radio_except_many" : "settings.mode_cycle.menu_note_except_many"),
-                    ("modes", JoinModes(notInMenu)));
+                    ("modes", JoinModes(notInMenu.Select(ModeWords.Spoken).ToList())));
         }
 
         /// <summary>"DSB", "DSB and RTTY", "A, B and C".</summary>
@@ -210,7 +210,7 @@ namespace JJFlexWpf.Dialogs
                             inCycle
                                 ? (unavailable ? "settings.mode_cycle.row_in_unavailable" : "settings.mode_cycle.row_in")
                                 : (unavailable ? "settings.mode_cycle.row_out_unavailable" : "settings.mode_cycle.row_out"),
-                            ("mode", m)),
+                            ("mode", ModeWords.Spoken(m))),
                         Tag = m,
                     });
                 }
@@ -291,7 +291,7 @@ namespace JJFlexWpf.Dialogs
             // not read out by itself; say where the mode went.
             ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.mode_cycle.moved",
-                    ("mode", mode), ("position", to + 1), ("count", _modeCycleIn.Count)),
+                    ("mode", ModeWords.Spoken(mode)), ("position", to + 1), ("count", _modeCycleIn.Count)),
                 Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode cycle"));
 

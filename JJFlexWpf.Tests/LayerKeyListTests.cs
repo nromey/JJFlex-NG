@@ -262,6 +262,7 @@ public sealed class LayerKeyListTests : IDisposable
     {
         KeyLayerHelp.LeaderContext, KeyInventory.AudioLayerContext, KeyInventory.FilterLayerContext,
         KeyInventory.NoiseLayerContext, KeyInventory.TuningLayerContext, KeyInventory.BandLayerContext,
+        KeyInventory.ModeLayerContext,
     }.Select(c => new object[] { c });
 
     [Theory]

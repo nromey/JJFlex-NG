@@ -1,0 +1,245 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Windows.Forms;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// The mode layer (JJ key M, #518): each letter asks the radio for its mode by
+/// the window's own road, a mode the radio does not list is refused, the layer
+/// stays open, and Escape puts back the mode the layer opened in.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA thread, and <see cref="TuningDoorTargetTests.Station"/>'s
+/// uninitialized <see cref="MainWindow"/> over the vendored radio on a transport
+/// that writes nowhere. What the reader says and the real radio's timing are the
+/// bench's.
+/// </remarks>
+public sealed class ModeLayerTests : IDisposable
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private readonly TuningDoorTargetTests.Station _station;
+    private readonly VerbosityLevel _verbosityBefore;
+    private readonly string[]? _cycleBefore;
+    private int _loggingAsked;
+
+    public ModeLayerTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+        _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
+        _cycleBefore = AccessibilityConfig.Current.ModeCycleModes;
+        AccessibilityConfig.Current.ModeCycleModes = null;   // the cycle as shipped
+
+        _station = new TuningDoorTargetTests.Station(split: false);
+        typeof(MainWindow).GetField("_radioPowerOn", Any)!.SetValue(_station.Main, true);
+        typeof(FlexBase).GetField("_RXMode", Any)!.SetValue(_station.Rig, "USB");
+        Assert.Equal("USB", _station.Rig.Mode);
+    }
+
+    public void Dispose()
+    {
+        ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
+        AccessibilityConfig.Current.ModeCycleModes = _cycleBefore;
+        try { _station.Dispose(); } catch { }
+    }
+
+    private KeyCommands Commands() => new(new KeyCommandContext
+    {
+        GetRigControl = () => _station.Rig,
+        GetPower = () => true,
+        GetMainWindow = () => _station.Main,
+    }, setDefault: true) { LayerWindowProbe = () => null };
+
+    private KeyCommands Open()
+    {
+        var commands = Commands();
+        Press(commands, Keys.J | Keys.Control);
+        Press(commands, Keys.M);
+        Assert.Equal("mode", Assert.Single(commands.LiveValueLayer!.Targets).Id);
+        return commands;
+    }
+
+    private static void Press(KeyCommands commands, Keys k) => Assert.True(commands.DoCommand(k, fromDialog: false));
+
+    /// <summary>The modes asked of the radio, in order, the slice's own list left as the radio would have it.</summary>
+    private List<string> Asked()
+    {
+        _station.RunQueue();
+        string[] lines;
+        lock (_station.R.Transport.Written) lines = _station.R.Transport.Written.ToArray();
+        return lines.Where(l => l.Contains("|slice set 0 mode=", StringComparison.Ordinal))
+            .Select(l => l.Substring(l.IndexOf("mode=", StringComparison.Ordinal) + 5).Trim().ToUpperInvariant()).ToList();
+    }
+
+    private static string? SpokenAfter(Action press)
+    {
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+        press();
+        string? first = ScreenReaderOutput.RecentMessages.FirstOrDefault();
+        return first == marker ? null : first;
+    }
+
+    [Theory]
+    [InlineData(Keys.L, "LSB")]
+    [InlineData(Keys.C, "CW")]
+    [InlineData(Keys.A, "AM")]
+    [InlineData(Keys.F, "FM")]
+    [InlineData(Keys.S, "SAM")]
+    [InlineData(Keys.D, "DIGU")]
+    [InlineData(Keys.D | Keys.Shift, "DIGL")]
+    [InlineData(Keys.D | Keys.Alt, "DSB")]
+    public void Each_letter_asks_for_its_mode_says_it_in_words_and_the_layer_stays(Keys key, string mode)
+    {
+        var commands = Open();
+        string? said = SpokenAfter(() => Press(commands, key));
+        Assert.Equal(new[] { mode }, Asked());
+        Assert.Equal(ModeWords.Spoken(mode), said);
+        Assert.True(commands.LiveValueLayer!.IsLive);
+
+        // U comes back to where the slice was.
+        Press(commands, Keys.U);
+        Assert.Equal(new[] { mode, "USB" }, Asked());
+    }
+
+    [Fact]
+    public void A_mode_this_radio_does_not_list_is_refused_and_nothing_is_asked()
+    {
+        // The 8600's own list has no DSB.
+        _station.Slices[0].ModeList = "LSB,USB,AM,CW,DIGL,DIGU,SAM,FM,NFM,DFM,RTTY".Split(',').ToList();
+        var radio = _station.R.Radio;
+        ((System.Collections.IList)radio.GetType().GetField("_slices", Any)!.GetValue(radio)!).Add(_station.Slices[0]);
+        typeof(Flex.Smoothlake.FlexLib.Radio).GetField("_clientHandle", Any)!.SetValue(radio, _station.Slices[0].ClientHandle);
+        Assert.DoesNotContain("DSB", ModeCycle.KnownModes(_station.Rig.RadioModeList));
+
+        var commands = Open();
+        string? said = SpokenAfter(() => Press(commands, Keys.D | Keys.Alt));
+        Assert.Empty(Asked());
+        Assert.Equal(Lexicon.Get("settings.mode.not_on_radio", ("mode", "DSB")), said);
+        Assert.True(commands.LiveValueLayer!.IsLive);
+
+        // And Escape has nothing to put back.
+        Press(commands, Keys.Escape);
+        Assert.Empty(Asked());
+    }
+
+    [Fact]
+    public void The_brackets_step_the_mode_cycle()
+    {
+        var commands = Open();
+        Assert.Equal("LSB", SpokenAfter(() => Press(commands, Keys.Oem6)));
+        Assert.Equal(new[] { "LSB" }, Asked());
+        Assert.Equal("USB", SpokenAfter(() => Press(commands, Keys.Oem4)));
+        Assert.Equal(new[] { "LSB", "USB" }, Asked());
+        Assert.True(commands.LiveValueLayer!.IsLive);
+    }
+
+    [Fact]
+    public void Space_says_the_mode_and_changes_nothing()
+    {
+        var commands = Open();
+        Press(commands, Keys.D);
+        Assert.Equal(new[] { "DIGU" }, Asked());
+        Assert.Equal("Digital USB", SpokenAfter(() => Press(commands, Keys.Space)));
+        Assert.Equal(new[] { "DIGU" }, Asked());
+    }
+
+    [Fact]
+    public void Escape_goes_back_to_the_mode_the_layer_opened_in()
+    {
+        var commands = Open();
+        Press(commands, Keys.C);
+        Press(commands, Keys.A);
+        Assert.Equal(Lexicon.Get("settings.mode_layer.restored"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(new[] { "CW", "AM", "USB" }, Asked());
+    }
+
+    [Fact]
+    public void Escape_leaves_a_mode_chosen_somewhere_else_since()
+    {
+        var commands = Open();
+        Press(commands, Keys.C);
+        Assert.Equal(new[] { "CW" }, Asked());
+        typeof(FlexBase).GetField("_RXMode", Any)!.SetValue(_station.Rig, "FM");   // another client, or the front panel
+        Assert.Equal(Lexicon.Get("settings.mode_layer.closed"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(new[] { "CW" }, Asked());
+    }
+
+    [Fact]
+    public void Enter_keeps_the_mode()
+    {
+        var commands = Open();
+        Press(commands, Keys.C);
+        Press(commands, Keys.Return);
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(new[] { "CW" }, Asked());
+    }
+
+    [Theory]
+    [InlineData(Keys.Up)]
+    [InlineData(Keys.Home)]
+    [InlineData(Keys.D0)]
+    [InlineData(Keys.D7)]
+    [InlineData(Keys.Z)]
+    [InlineData(Keys.Z | Keys.Alt)]
+    public void A_key_the_layer_does_not_have_is_refused_in_its_own_words(Keys key)
+    {
+        var commands = Open();
+        string? said = SpokenAfter(() => Press(commands, key));
+        Assert.Contains("Mode layer", said);
+        Assert.Empty(Asked());
+        Assert.True(commands.LiveValueLayer!.IsLive);
+    }
+
+    [Fact]
+    public void Alt_F_names_F_and_sets_nothing()
+    {
+        var commands = Open();
+        string? said = SpokenAfter(() => Press(commands, Keys.F | Keys.Alt));
+        Assert.StartsWith("F: ", said);
+        Assert.Empty(Asked());
+        Assert.True(commands.LiveValueLayer!.IsLive);
+    }
+
+    // ── The direct keys (#362) ──
+
+    [Fact]
+    public void Plain_Alt_and_a_letter_sets_no_mode_and_Alt_Shift_does()
+    {
+        var commands = Commands();
+        foreach (Keys letter in new[] { Keys.U, Keys.L, Keys.C, Keys.A, Keys.F, Keys.D })
+            commands.DoCommand(letter | Keys.Alt, fromDialog: false);
+        commands.DoCommand(Keys.D | Keys.Alt | Keys.Shift, fromDialog: false);
+        Assert.Empty(Asked());
+
+        Press(commands, Keys.F | Keys.Alt | Keys.Shift);
+        Press(commands, Keys.C | Keys.Alt | Keys.Shift);
+        Assert.Equal(new[] { "FM", "CW" }, Asked());
+    }
+
+    [Fact]
+    public void Ctrl_f1_on_the_Mode_field_explains_every_mode_the_radio_has()
+    {
+        string help = ModeHelp.ForField("Mode", new[] { "LSB", "USB", "AM", "CW", "DIGL", "DIGU", "SAM", "FM", "NFM", "DFM", "RTTY" });
+        Assert.StartsWith(KeyInventory.SpeakTextFor("Mode", "Mode"), help);
+        foreach (string mode in new[] { "usb", "lsb", "cw", "am", "sam", "fm", "digu", "digl", "nfm", "dfm", "rtty" })
+            Assert.Contains(Lexicon.Get($"settings.mode_help.{mode}"), help);
+        Assert.DoesNotContain(Lexicon.Get("settings.mode_help.dsb"), help);
+        Assert.DoesNotContain("DIGU", help);
+
+        // With no list reported, the documented nine; and a mode with no
+        // explanation is left out rather than read as a key.
+        Assert.Contains(Lexicon.Get("settings.mode_help.dsb"), ModeHelp.ForField("Mode", null));
+        Assert.Null(ModeHelp.For("NEWMODE"));
+    }
+}

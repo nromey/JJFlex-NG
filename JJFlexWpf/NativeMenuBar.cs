@@ -2749,13 +2749,11 @@ public partial class NativeMenuBar : IDisposable
                 // Add accelerator hints for modes with hotkeys
                 string accel = m switch
                 {
-                    "USB" => "\tAlt+U",
-                    "LSB" => "\tAlt+L",
-                    "CW" => "\tAlt+C",
-                    "AM" => "\tAlt+A",
-                    "FM" => "\tAlt+F",
-                    "DIGU" => "\tAlt+D",
-                    "DIGL" => "\tAlt+Shift+D",
+                    "USB" => "\tAlt+Shift+U",
+                    "LSB" => "\tAlt+Shift+L",
+                    "CW" => "\tAlt+Shift+C",
+                    "AM" => "\tAlt+Shift+A",
+                    "FM" => "\tAlt+Shift+F",
                     _ => ""
                 };
                 // Marked, so the menu can answer "what mode am I in?" (#311).
@@ -2763,7 +2761,8 @@ public partial class NativeMenuBar : IDisposable
                 // no state getter — so no mode row could ever carry MF_CHECKED
                 // and a screen reader had nothing to announce. The operator had
                 // to leave the menu to find out, then come back.
-                AddRadioChecked(modeSub, m + accel, () =>
+                // In words, as every announcement says it (#942): "Digital USB", not "DIGU".
+                AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () =>
                 {
                     if (Rig is not { } rig) { SpeakNoRadio(); return; }
                     if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(rig.RadioModeList), m))

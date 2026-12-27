@@ -145,7 +145,8 @@ public class KeyCommands
 
     // ── Config version — increment when keybindings are reshuffled ──
     // v5 = Sprint 23: unified hotkey dispatch, expander keys, scope cleanup
-    private const int KeyConfigVersion = 5;
+    // v6 = 4.3: the direct mode keys leave plain Alt (#362, _movedDefaults)
+    private const int KeyConfigVersion = 6;
 
     // ────────────────────────────────────────────────────────────────
     //  Key Table — one entry per bindable action
@@ -2297,6 +2298,13 @@ public class KeyCommands
         // against NativeMenuBar by UnboundNoteRoutesTests; KeyManifest writes
         // each Detail into the key list the operator exports, so no task
         // number goes in one.
+        // WORDING PLACEHOLDER (#362): these three, awaiting Codex.
+        [CommandValues.ModeDIGU] = new(UnboundReason.LeaderLayer,
+            "The JJ key, then M, opens the mode layer. Press D for digital USB."),
+        [CommandValues.ModeDIGL] = new(UnboundReason.LeaderLayer,
+            "The JJ key, then M, opens the mode layer. Press Shift+D for digital LSB."),
+        [CommandValues.ToggleLoggingMode] = new(UnboundReason.LeaderLayer,
+            "Ctrl+J, Ctrl+L enters or exits Logging mode."),
         [CommandValues.LogStats] = new(UnboundReason.LeaderLayer,
             "Ctrl+J, Alt+L speaks log statistics. In Logging mode the same command is on the "
             + "Log menu, Log Statistics."),
@@ -2552,13 +2560,16 @@ public class KeyCommands
         // Mode switching
         new(Keys.M | Keys.Alt, CommandValues.ModeNext, KeyScope.Radio),
         new(Keys.M | Keys.Alt | Keys.Shift, CommandValues.ModePrev, KeyScope.Radio),
-        new(Keys.U | Keys.Alt, CommandValues.ModeUSB, KeyScope.Radio),
-        new(Keys.L | Keys.Alt, CommandValues.ModeLSB, KeyScope.Radio),
-        new(Keys.C | Keys.Alt, CommandValues.ModeCW, KeyScope.Radio),
-        new(Keys.A | Keys.Alt, CommandValues.ModeAM, KeyScope.Radio),
-        new(Keys.F | Keys.Alt, CommandValues.ModeFM, KeyScope.Radio),
-        new(Keys.D | Keys.Alt, CommandValues.ModeDIGU, KeyScope.Radio),
-        new(Keys.D | Keys.Alt | Keys.Shift, CommandValues.ModeDIGL, KeyScope.Radio),
+        // Alt+Shift since 4.3, not plain Alt (#362, ruled by Noel 2026-12-27):
+        // Alt and a letter is how Windows opens a menu, so Alt+F set FM on an
+        // operator who wanted the menu bar. The old keys are in _movedDefaults.
+        new(Keys.U | Keys.Alt | Keys.Shift, CommandValues.ModeUSB, KeyScope.Radio),
+        new(Keys.L | Keys.Alt | Keys.Shift, CommandValues.ModeLSB, KeyScope.Radio),
+        new(Keys.C | Keys.Alt | Keys.Shift, CommandValues.ModeCW, KeyScope.Radio),
+        new(Keys.A | Keys.Alt | Keys.Shift, CommandValues.ModeAM, KeyScope.Radio),
+        new(Keys.F | Keys.Alt | Keys.Shift, CommandValues.ModeFM, KeyScope.Radio),
+        new(Keys.None, CommandValues.ModeDIGU, KeyScope.Radio), // unbound: LeaderLayer — Ctrl+J, M, then D
+        new(Keys.None, CommandValues.ModeDIGL, KeyScope.Radio), // unbound: LeaderLayer — Ctrl+J, M, then Shift+D
         new(Keys.Z | Keys.Alt, CommandValues.CWZeroBeat, KeyScope.Radio),
 
         // Routing
@@ -2640,7 +2651,7 @@ public class KeyCommands
 
         // Former hard-wired meta-commands (QB Track H, 2026-08-07) — same
         // chords they always had, now registry-owned and visible.
-        new(Keys.L | Keys.Control | Keys.Shift, CommandValues.ToggleLoggingMode, KeyScope.Global),
+        new(Keys.None, CommandValues.ToggleLoggingMode, KeyScope.Global), // unbound: LeaderLayer — Ctrl+J, Ctrl+L
         new(Keys.F | Keys.Control | Keys.Shift, CommandValues.ToggleFreqReadout, KeyScope.Radio),
         new(Keys.F | Keys.Control | Keys.Alt, CommandValues.SpeakRXFilter, KeyScope.Radio),
 
@@ -2898,6 +2909,7 @@ public class KeyCommands
 
             // v5+: Load saved bindings, then smart-merge changed defaults.
             SetValues(kData.Items!, KeyTypes.AllKeys, false);
+            if (kData.Version < 6) RecordOldDefaults(kData.Items!);
             SmartMergeDefaults(kData.Items!);
             MergeNewDefaults();
 
@@ -3345,6 +3357,34 @@ public class KeyCommands
             Write();
     }
 
+    /// <summary>The defaults version 6 moved, as they were before it (#362).</summary>
+    private static readonly Dictionary<CommandValues, Keys> _movedDefaults = new()
+    {
+        [CommandValues.ModeUSB] = Keys.U | Keys.Alt,
+        [CommandValues.ModeLSB] = Keys.L | Keys.Alt,
+        [CommandValues.ModeCW] = Keys.C | Keys.Alt,
+        [CommandValues.ModeAM] = Keys.A | Keys.Alt,
+        [CommandValues.ModeFM] = Keys.F | Keys.Alt,
+        [CommandValues.ModeDIGU] = Keys.D | Keys.Alt,
+        [CommandValues.ModeDIGL] = Keys.D | Keys.Alt | Keys.Shift,
+        [CommandValues.ToggleLoggingMode] = Keys.L | Keys.Control | Keys.Shift,
+    };
+
+    /// <summary>
+    /// A file from before version 6 may not say what the default was when it was
+    /// written. A key still on the default version 6 moved is then on the old
+    /// default, not the operator's own choice, and moves with it.
+    /// </summary>
+    private static void RecordOldDefaults(KeyDefType[] savedItems)
+    {
+        foreach (var saved in savedItems)
+        {
+            if (saved.SavedDefaultKey == Keys.None
+                && _movedDefaults.TryGetValue(saved.Id, out var old) && saved.Key == old)
+                saved.SavedDefaultKey = old;
+        }
+    }
+
     /// <summary>
     /// Smart-merge changed defaults: for each command in the saved config,
     /// compare the savedDefaultKey to the current default. If the default changed
@@ -3409,7 +3449,10 @@ public class KeyCommands
                     bool keyTakenByAnotherDefault = false;
                     foreach (var otherDef in _defaultKeys)
                     {
-                        if (otherDef.Id != saved.Id && otherDef.Key == saved.Key)
+                        // Only a key two commands cannot share: Alt+D is the log's
+                        // date key and an operator may still have digital USB on it.
+                        if (otherDef.Id != saved.Id && otherDef.Key == saved.Key
+                            && ScopesCollide(otherDef.Scope, currentDefault?.Scope ?? KeyScope.Global))
                         {
                             keyTakenByAnotherDefault = true;
                             break;
@@ -3459,6 +3502,18 @@ public class KeyCommands
                 var kt = Lookup(saved.Id);
                 if (kt != null)
                 {
+                    // The operator put another command on the new key: theirs keeps
+                    // it, and this one has no key until they give it one.
+                    bool operatorHasIt = currentDefault.Key != Keys.None
+                        && FindBindingConflicts(currentDefault.Key, saved.Id)
+                            .Any(c => GetDefaultKey(c.Id)?.Key != currentDefault.Key);
+                    if (operatorHasIt)
+                    {
+                        _context.Trace($"KeyCommands:SmartMerge: {currentDefault.Key} is the operator's own key for another command, so {saved.Id} has none");
+                        kt.KeyDef.Key = Keys.None;
+                        needWrite = true;
+                        continue;
+                    }
                     kt.KeyDef.Key = currentDefault.Key;
                     kt.KeyDef.Scope = currentDefault.Scope;
                     if (currentDefault.Key != Keys.None)
@@ -4667,7 +4722,7 @@ public class KeyCommands
                 EarconPlayer.Warning2Beep();
                 Radios.ScreenReaderOutput.Speak(
                     Radios.Lexicon.Get("settings.cw.no_recording_for_voice",
-                        ("label", label), ("mode", string.IsNullOrEmpty(mode) ? "an unknown mode" : mode)),
+                        ("label", label), ("mode", string.IsNullOrEmpty(mode) ? "an unknown mode" : Radios.ModeWords.Spoken(mode))),
                     Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
                     subject: Radios.Speech.SpeechSubject.MessageKey);
                 break;
@@ -4972,6 +5027,20 @@ public class KeyCommands
                 EnterBandLayer();
                 break;
 
+            // JJ key M — the mode layer (#518; its keys ruled 2026-10-05 and
+            // 2026-12-27). The memories dialog left the letter for Alt+M in
+            // Sprint 48.
+            case Keys.M:
+                EnterModeLayer();
+                break;
+
+            // Ctrl+L = Logging mode, on or off. A switch on its own initial,
+            // here since 4.3 instead of on Ctrl+Shift+L (#362, ruled by Noel
+            // 2026-12-27 13:09). Works with no radio, as logging does.
+            case Keys.L | Keys.Control:
+                ToggleLoggingModeHandler();
+                break;
+
             // Ctrl+D = Diagnostics: start or stop a detailed capture from
             // anywhere, including from inside whatever dialog is misbehaving.
             //
@@ -5034,11 +5103,7 @@ public class KeyCommands
                 break;
 
             // Alt+M = the Flex memories dialog. Opening a dialog is an action
-            // (Sprint 48 Track C; it was plain M). That frees plain M, which
-            // #515 rules for the MODE layer — "JJ key M A for AM, JJ key M S
-            // for SAM", Noel's own example. The layer is not built: its
-            // in-layer letters are his to walk (#518), and until he does,
-            // plain M answers with the near-miss that names this chord.
+            // (Sprint 48 Track C; it was plain M, the mode layer's now).
             case Keys.M | Keys.Alt:
                 if (rig == null) LeaderNoRadio();
                 else _context.DisplayMemory();
@@ -6910,6 +6975,78 @@ public class KeyCommands
         _valueLayer = Radios.ValueSubLayer.Enter(def);
         visit = _valueLayer;
         _layerVisits["band"] = visit;
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    //  The mode layer (JJ key M, #518) — the keys are ModeLayerKeys'
+    // ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Enter the mode layer: a letter asks for its mode and the layer stays
+    /// open until Enter, Escape or the JJ key (Noel, 2026-12-27 11:37).
+    /// </summary>
+    internal void EnterModeLayer()
+    {
+        var rig = _context.GetRigControl();
+        var win = _context.GetMainWindow();
+        if (rig == null || win == null) { LeaderNoRadio(); return; }
+
+        var keys = new ModeLayerKeys(rig, win);
+        bool putBack = false;
+
+        // Nothing here has a level, so the engine's one target is never picked
+        // and every key is the host's, as in the noise layer.
+        var placeholder = new Radios.ValueTarget
+        {
+            Id = "mode",
+            Name = "",
+            Read = () => 0,
+            Apply = _ => { },
+            Number = _ => "",
+        };
+
+        var def = new Radios.ValueSubLayerDefinition
+        {
+            Id = "mode",
+            Selection = Radios.ValueLayerSelection.ByLetter,
+            Targets = new List<Radios.ValueTarget> { placeholder },
+            InitialTarget = -1,
+            DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.mode_layer.entered"),
+            DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.ModeLayerContext),
+            DescribeClosed = () => Radios.Lexicon.Get("settings.mode_layer.closed"),
+            Snapshot = () => () => putBack = keys.PutBack(),
+            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
+                putBack ? "settings.mode_layer.restored"
+                : keys.Changed ? "settings.mode_layer.closed"
+                : "settings.mode_layer.restored_nothing"),
+            // An arrow, Home, End or a digit has nothing to move here.
+            PickTargetHint = () => LayerUnknownKey(KeyInventory.ModeLayerContext, Keys.None, Radios.ValueLayerRefusal.NowhereToGo),
+            PassThroughKeys = ActsInPlaceInsideALayer,
+            DescribeUnavailableHere = LayerKeyUnavailableHere,
+            // Shift+D is a mode here, so the mode keys come before the slice jump.
+            HostKeys = k =>
+            {
+                if (keys.Handle(k)) return true;
+                if (LayerSliceJump(k)) { keys.StartHere(); return true; }
+                return false;
+            },
+            AltKeys = keys.HandleAlt,
+            MeansSomethingOutside = MeansSomethingOutsideTheLayer,
+            DescribeNearMiss = key => LayerNearMiss(KeyInventory.ModeLayerContext, key),
+            DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.ModeLayerContext, key, why),
+            ListCommands = () => TryShowLayerCommandList(KeyInventory.ModeLayerContext),
+            OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.ModeLayerContext),
+            Cues = new Radios.ValueLayerCues
+            {
+                Entered = EarconPlayer.LeaderEnterTone,
+                Closed = EarconPlayer.LeaderCancelTone,
+                Invalid = EarconPlayer.LeaderInvalidTone,
+                Help = EarconPlayer.LeaderHelpTone,
+                Audible = () => EarconPlayer.IsOn(EarconPlayer.EarconCategory.CommandsAndConfirmations),
+            },
+        };
+
+        _valueLayer = Radios.ValueSubLayer.Enter(def);
     }
 
     /// <summary>

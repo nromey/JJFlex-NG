@@ -83,6 +83,19 @@ namespace Radios.Tests
             Assert.Contains("_radioGroupItems.Clear();", source, StringComparison.Ordinal);
         }
 
+        /// <summary>
+        /// #942: a mode row says the mode in words ("Digital USB"), through the
+        /// one place that has them, and never the radio's code.
+        /// </summary>
+        [Fact]
+        public void TheModeRowsAreInWords()
+        {
+            string source = Read(MenuFile);
+            Assert.Contains("AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel,", source, StringComparison.Ordinal);
+            Assert.Equal("Digital USB", ModeWords.Spoken("DIGU"));
+            Assert.Equal("Digital LSB", ModeWords.Spoken("DIGL"));
+        }
+
         private static string Read(string relative)
         {
             string path = Path.Combine(RepoRoot(), relative.Replace('/', Path.DirectorySeparatorChar));

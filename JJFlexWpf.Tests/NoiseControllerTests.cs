@@ -1398,7 +1398,7 @@ public sealed class NoiseControllerTests
         }
 
         // The mode rows: hold the noise answer, then write at the click, then hand the sentence on. No wait before the write.
-        string row = Body("AddRadioChecked(modeSub, m + accel, () =>", "() => string.Equals(Rig?.Mode, m");
+        string row = Body("AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () =>", "() => string.Equals(Rig?.Mode, m");
         int hold = row.IndexOf("_window.Noise.HoldModeAnswer()", StringComparison.Ordinal);
         int write = row.IndexOf("_window.AskRadioForMode(() => rig.Mode = m);", StringComparison.Ordinal);
         int say = row.IndexOf("SayModeAfterMenuClose(", StringComparison.Ordinal);

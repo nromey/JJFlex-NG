@@ -587,11 +587,11 @@ public static class KeyInventory
         new("Leader", "JJ key", "Ctrl+J, B", "Enter the band layer: Up and Down step bands, F3 to F9 and Shift+F3 to Shift+F6 jump to one, C the 60 meter channels, S speaks",
             new[] { "band", "bands", "layer", "jump", "meter", "sixty", "60", "channel", "channels", "leader" }, "Radio", "General")
             { OpensLayer = BandLayerContext },
-        // Plain M is RULED for the mode layer (#515: "JJ key M A for AM, JJ key
-        // M S for SAM") and is free for it since Sprint 48 Track C moved the
-        // memories dialog to Alt+M. No row here until the layer exists: a row
-        // for a chord the switch does not handle fails the consistency test,
-        // and rightly — the inventory advertises what works.
+        // JJ key M, the mode layer (#518, #515: "JJ key M A for AM, JJ key M S
+        // for SAM"). WORDING PLACEHOLDER: awaiting Codex.
+        new("Leader", "JJ key", "Ctrl+J, M", "Enter the mode layer: a letter for each mode, the brackets for the previous and next mode, Space says the mode",
+            new[] { "mode", "modes", "layer", "usb", "lsb", "cw", "am", "fm", "sam", "dsb", "digital", "digu", "digl", "sideband", "leader" }, "Radio", "General")
+            { OpensLayer = ModeLayerContext },
 
         // ── Shift+letter JUMPS TO THAT SLICE ───────────────────────────
         // The Shift tier (#515): Shift+letter is that slice, from anywhere,
@@ -681,6 +681,11 @@ public static class KeyInventory
                     "antenna", "compare", "comparison", "weak", "strong", "leader" },
             "Radio", "General")
             { ListName = Radios.Lexicon.Get("leader.help.name.jj_smeter_units") },
+        // #362, ruled by Noel 2026-12-27 13:09: Logging mode's key, off
+        // Ctrl+Shift+L. The registry row's own words.
+        new("Leader", "JJ key", "Ctrl+J, Ctrl+L", "Enter or exit Logging mode",
+            new[] { "logging", "log", "mode", "enter", "exit", "toggle", "leader" }, "Global", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.jj_logging") },
         // Sprint 30 Track D. A start-or-stop toggle on D for Diagnostics —
         // and the one of the two D toggles (tuning debounce is the other)
         // that has to work from inside a misbehaving dialog.
@@ -1119,6 +1124,7 @@ public static class KeyInventory
     public const string NoiseLayerContext = "NoiseLayer";
     public const string TuningLayerContext = "TuningLayer";
     public const string BandLayerContext = "BandLayer";
+    public const string ModeLayerContext = "ModeLayer";
 
     // Sprint 44 Track N (#524): V, Ctrl+M, Ctrl+A and Ctrl+B are PROVISIONAL
     // letters — Noel has not ruled the map. They sit on keys that were free
@@ -1501,6 +1507,52 @@ public static class KeyInventory
             { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
     };
 
+    // ────────────────────────────────────────────────────────────────
+    //  The mode layer, JJ key M (#518). The keys are Noel's (2026-10-05 and
+    //  2026-12-27); Space is the builder's, because S is a mode here. See
+    //  ModeLayerKeys. What each mode is comes from ModeHelp, not from here.
+    //  WORDING PLACEHOLDER: the descriptions of S, Alt+D, the brackets and
+    //  Space, awaiting Codex; the others are the registry's own.
+    // ────────────────────────────────────────────────────────────────
+    private static readonly FixedKeyEntry[] ModeLayerCommands =
+    {
+        ModeRow("U", "USB", "Switch to USB mode", "upper", "sideband", "ssb", "phone"),
+        ModeRow("L", "LSB", "Switch to LSB mode", "lower", "sideband", "ssb", "phone"),
+        ModeRow("C", "CW", "Switch to CW mode", "morse", "code"),
+        ModeRow("A", "AM", "Switch to AM mode", "amplitude", "modulation"),
+        ModeRow("F", "FM", "Switch to FM mode", "frequency", "modulation", "repeater"),
+        ModeRow("S", "SAM", "Switch to synchronous AM", "synchronous", "amplitude", "modulation"),
+        ModeRow("D", "DIGU", "Switch to digital USB", "digital", "usb", "upper", "ft8", "psk"),
+        ModeRow("Shift+D", "DIGL", "Switch to digital LSB", "digital", "lsb", "lower", "ft8", "psk"),
+        ModeRow("Alt+D", "DSB", "Switch to DSB mode", "double", "sideband"),
+        new(ModeLayerContext, "Mode layer", "[ / ]", "Previous or next mode in your mode cycle",
+            new[] { "mode", "next", "previous", "cycle", "bracket" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.mode_step"), ListGroup = "move" },
+        new(ModeLayerContext, "Mode layer", "Space", "Say the mode of the slice you're on",
+            new[] { "say", "speak", "mode", "status" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.mode_say"), ListGroup = "action" },
+        new(ModeLayerContext, "Mode layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer; Shift+D is digital LSB here",
+            new[] { "slice", "jump", "letter" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.slice_jump"), ExcludedKeys = new[] { "Shift+D" } },
+        new(ModeLayerContext, "Mode layer", "Enter", "Keep the mode you are in and leave the mode layer",
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_keeping") },
+        new(ModeLayerContext, "Mode layer", "Escape", "Go back to the mode you started in and leave the mode layer",
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General")
+            { ListName = Radios.Lexicon.Get("leader.help.name.leave_undoing") },
+        new(ModeLayerContext, "Mode layer", "H", "List the mode layer's keys",
+            new[] { "help", "keys", "list", "what" }, "Radio", "help")
+            { ListName = Radios.Lexicon.Get("leader.help.name.key_list") },
+        new(ModeLayerContext, "Mode layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
+            new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
+            { KeySpoken = "Shift slash", ListName = Radios.Lexicon.Get("leader.help.name.explorer") },
+    };
+
+    private static FixedKeyEntry ModeRow(string key, string mode, string description, params string[] words)
+        => new(ModeLayerContext, "Mode layer", key, description,
+            words.Prepend(mode.ToLowerInvariant()).Prepend("mode").ToArray(), "Radio", "General")
+            { ListName = Radios.ModeWords.Spoken(mode), ListGroup = "mode" };
+
     /// <summary>
     /// The rows of one layer, in presentation order — what H lists and what
     /// the tree explorer describes. A layer whose context is unknown here is
@@ -1870,6 +1922,7 @@ public static class KeyInventory
         foreach (var e in NoiseLayerCommands) yield return e;
         foreach (var e in TuningLayerCommands) yield return e;
         foreach (var e in BandLayerCommands) yield return e;
+        foreach (var e in ModeLayerCommands) yield return e;
         foreach (var e in AudioWorkshopKeys) yield return e;
         foreach (var e in CheckYourAudioKeys) yield return e;
         foreach (var e in CategoryNavigationKeys) yield return e;

@@ -105,7 +105,9 @@ namespace Radios.Tests
         // item lists of base, main, tuning and the merge (58, 49, 56, 47) and
         // found no row lost; with 46, removing one shortcut stayed green. The
         // floor is the real count now, so a lost row goes red.
-        private const int ShortcutFloor = 47;
+        // 45 since 4.3 (#362): digital USB and digital LSB have no direct key,
+        // so their two Mode rows show none. Counted consciously.
+        private const int ShortcutFloor = 45;
 
         /// <summary>
         /// Real disagreements whose right meaning is NOT ruled in the register,
@@ -194,7 +196,7 @@ namespace Radios.Tests
             var keys = KeyBindings.Load();
             foreach (string id in new[]
                      {
-                         "Next Mode\tAlt+M", "Previous Mode\tAlt+Shift+M", "USB\tAlt+U",
+                         "Next Mode\tAlt+M", "Previous Mode\tAlt+Shift+M", "USB\tAlt+Shift+U",
                          "Antenna\tCtrl+Shift+A", "Speak Status\tCtrl+Shift+S", "Status Dialog\tCtrl+Alt+S",
                          "Log Statistics\tCtrl+J, Alt+L",
                          "Speak Current Step\tShift+S",
@@ -206,7 +208,7 @@ namespace Radios.Tests
             }
 
             var planted = ReadMenuShortcuts(@"class M { void B() {
-                AddWired(modeSub, ""Next Mode\tAlt+U"", () => _window.CycleMode(1));
+                AddWired(modeSub, ""Next Mode\tAlt+Shift+U"", () => _window.CycleMode(1));
                 AddCommand(log, ""New Entry\tAlt+Up"", Radios.CommandValues.NewLogEntry);
                 AddWired(x, ""Phantom\tCtrl+Shift+Q"", () => _window.Nothing());
                 AddWired(x, ""Ghost layer\tCtrl+J, N, Z"", () => _window.Nothing());
@@ -222,7 +224,7 @@ namespace Radios.Tests
                 foreach (string modeName in RigCaps.ModeTable)
                 {
                     string m = modeName;
-                    string accel = m switch { ""USB"" => ""\tAlt+L"", _ => """" };
+                    string accel = m switch { ""USB"" => ""\tAlt+Shift+L"", _ => """" };
                     AddRadioChecked(modeSub, m + accel, () => { Rig.Mode = m; }, () => true);
                 }
             } }");
@@ -247,7 +249,7 @@ namespace Radios.Tests
                 foreach (string modeName in RigCaps.ModeTable)
                 {
                     string m = modeName;
-                    string accel = m switch { ""LSB"" => ""\tAlt+L"", _ => """" };
+                    string accel = m switch { ""LSB"" => ""\tAlt+Shift+L"", _ => """" };
                     AddRadioChecked(modeSub, m + accel, () => { Rig.Mode = m; }, () => true);
                 }
             } }");

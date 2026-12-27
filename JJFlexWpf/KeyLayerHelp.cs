@@ -252,9 +252,12 @@ public static class KeyLayerHelp
         return name;
     }
 
-    /// <summary>What Ctrl+F1 says on a row: the noise engine's own explanation, otherwise the row's description.</summary>
+    /// <summary>What Ctrl+F1 says on a row: the noise engine's or the mode's own explanation, otherwise the row's description.</summary>
     internal static string Explain(KeyInventory.FixedKeyEntry entry)
-        => EngineOf(entry) is string id ? NoiseEngineHelp.For(id) : entry.Description;
+        => EngineOf(entry) is string id ? NoiseEngineHelp.For(id)
+            : entry.Context == KeyInventory.ModeLayerContext && ModeLayerKeys.Modes.TryGetValue(ChordOf(entry), out string? mode)
+                ? ModeHelp.For(mode) ?? entry.Description
+            : entry.Description;
 
     private static string? EngineOf(KeyInventory.FixedKeyEntry entry)
         => entry.Context == KeyInventory.NoiseLayerContext
@@ -319,6 +322,7 @@ public static class KeyLayerHelp
         "radio" => Radios.Lexicon.Get("audio.noise_help.group.radio"),
         "spectral" => Radios.Lexicon.Get("audio.noise_help.group.spectral"),
         "neural" => Radios.Lexicon.Get("audio.noise_help.group.neural"),
+        "mode" => Radios.Lexicon.Get("leader.help.group.mode"),
         "adjust" => Radios.Lexicon.Get("leader.help.group.adjust"),
         "switch" => Radios.Lexicon.Get("leader.help.group.switch"),
         "move" => Radios.Lexicon.Get("leader.help.group.move"),

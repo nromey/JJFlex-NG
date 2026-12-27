@@ -1326,6 +1326,7 @@ public partial class MainWindow : UserControl
         var field = FreqOut.GetFocusedField();
         if (field == null) return null;
 
+        if (field.Key == "Mode") return ModeHelp.ForField(field.Label ?? field.Key, RigControl?.RadioModeList);   // #942
         if (field.Key != "Freq")
             return KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key);
 

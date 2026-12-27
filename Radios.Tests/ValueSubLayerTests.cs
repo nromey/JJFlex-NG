@@ -46,7 +46,7 @@ namespace Radios.Tests
         /// fine-step sentence is wired by neither: the tuning layer's Shift
         /// arrows tune, and the band layer has no fine step. That count stays 3.
         /// </summary>
-        private const int ShippedLayerCount = 5;
+        private const int ShippedLayerCount = 6;
 
         private readonly RadioConfigStaticsScope _scope = new(nameof(ValueSubLayerTests));
 
