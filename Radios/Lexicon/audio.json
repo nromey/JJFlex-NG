@@ -2419,7 +2419,7 @@
   "audio.noise_settings.position": {"text": "Position", "delivery": null},
   "audio.noise_settings.move_up_button": {"text": "Move _up", "delivery": null},
   "audio.noise_settings.move_up": {"text": "Move up", "delivery": null},
-  "audio.noise_settings.move_down_button": {"text": "Move _down", "delivery": null},
+  "audio.noise_settings.move_down_button": {"text": "_Move down", "delivery": null},
   "audio.noise_settings.move_down": {"text": "Move down", "delivery": null},
   "audio.noise_settings.rename_button": {"text": "_Rename...", "delivery": null},
   "audio.noise_settings.rename": {"text": "Rename", "delivery": null},
