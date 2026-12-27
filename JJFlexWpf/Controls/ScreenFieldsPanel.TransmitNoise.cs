@@ -456,8 +456,7 @@ public partial class ScreenFieldsPanel
     {
         BuildTransmitClarityRows();
         _txCompressorOn = MakeToggle(Lexicon.Get("audio.dynamics_home.compressor_on"));
-        _txCompressorOn.Checked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetCompressorOn(true, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
-        _txCompressorOn.Unchecked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetCompressorOn(false, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
+        WireAskedToggle(_txCompressorOn, n => n.ToggleCompressor(TxNoiseSource));
         JJFlexHelp.SetText(_txCompressorOn, Lexicon.Get("audio.dynamics_help.compressor_on"));
         TxContent.Children.Add(_txCompressorOn);
 
@@ -490,8 +489,7 @@ public partial class ScreenFieldsPanel
         TxContent.Children.Add(_txHandoff);
 
         _txLimiterOn = MakeToggle(Lexicon.Get("audio.dynamics_home.limiter_on"));
-        _txLimiterOn.Checked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetLimiterOn(true, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
-        _txLimiterOn.Unchecked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetLimiterOn(false, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
+        WireAskedToggle(_txLimiterOn, n => n.ToggleLimiter(TxNoiseSource));
         JJFlexHelp.SetText(_txLimiterOn, Lexicon.Get("audio.dynamics_help.limiter_on"));
         TxContent.Children.Add(_txLimiterOn);
         AddLeverRows(NoiseController.LimiterLevers.Where(l => l.OnHome));
@@ -504,6 +502,28 @@ public partial class ScreenFieldsPanel
         _txDynamicsEdit.Click += (s, e) => FindMainWindow()?.ShowDynamicsEditor();
         TxContent.Children.Add(_txDynamicsEdit);
     }
+
+    /// <summary>
+    /// A press of one of these boxes asks for the other way from the LAST
+    /// REQUEST, as the Transmit menu does (#1531). A switch asked for while
+    /// keyed waits for the unkey and the box goes on showing what is in force,
+    /// so the box's own tick is not where a second press starts from.
+    /// </summary>
+    private void WireAskedToggle(CheckBox box, Action<NoiseController> toggle)
+    {
+        void Pressed(object sender, RoutedEventArgs e)
+        {
+            if (_polling || _txNoiseRebuilding || TxShapingCtl is not { } noise) return;
+            toggle(noise);
+            RefreshTransmitDynamicsValues();
+        }
+        box.Checked += Pressed;
+        box.Unchecked += Pressed;
+    }
+
+    /// <summary>Tests only: the controller the compressor's, the limiter's and JJ Clarity's boxes ask, in a panel that is in no window.</summary>
+    internal NoiseController? TransmitNoiseForTest { get; set; }
+    private NoiseController? TxShapingCtl => TransmitNoiseForTest ?? NoiseCtl;
 
     /// <summary>One flat row per lever, stepped and said through the controller: the compressor's, the limiter's and JJ Clarity's alike.</summary>
     private void AddLeverRows(IEnumerable<DynamicsLever> levers)
@@ -536,8 +556,7 @@ public partial class ScreenFieldsPanel
     private void BuildTransmitClarityRows()
     {
         _txClarityOn = MakeToggle(Lexicon.Get("audio.clarity_home.on"));
-        _txClarityOn.Checked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityOn(true, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
-        _txClarityOn.Unchecked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityOn(false, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
+        WireAskedToggle(_txClarityOn, n => n.ToggleClarity(TxNoiseSource));
         JJFlexHelp.SetText(_txClarityOn, Lexicon.Get("audio.clarity_help.on"));
         TxContent.Children.Add(_txClarityOn);
 
@@ -558,15 +577,13 @@ public partial class ScreenFieldsPanel
         TxContent.Children.Add(_txClarityPreset);
 
         _txClarityHighOn = MakeToggle(Lexicon.Get("audio.clarity_home.high_on"));
-        _txClarityHighOn.Checked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityBandOn(true, true, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
-        _txClarityHighOn.Unchecked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityBandOn(true, false, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
+        WireAskedToggle(_txClarityHighOn, n => n.ToggleClarityBand(true, TxNoiseSource));
         JJFlexHelp.SetText(_txClarityHighOn, Lexicon.Get("audio.clarity_help.high_on"));
         TxContent.Children.Add(_txClarityHighOn);
         AddLeverRows(NoiseController.ClarityLevers.Where(l => l.OnHome && l.Key.StartsWith("high.", StringComparison.Ordinal)));
 
         _txClarityLowOn = MakeToggle(Lexicon.Get("audio.clarity_home.low_on"));
-        _txClarityLowOn.Checked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityBandOn(false, true, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
-        _txClarityLowOn.Unchecked += (s, e) => { if (!_polling && !_txNoiseRebuilding) { NoiseCtl?.SetClarityBandOn(false, false, TxNoiseSource); RefreshTransmitDynamicsValues(); } };
+        WireAskedToggle(_txClarityLowOn, n => n.ToggleClarityBand(false, TxNoiseSource));
         JJFlexHelp.SetText(_txClarityLowOn, Lexicon.Get("audio.clarity_help.low_on"));
         TxContent.Children.Add(_txClarityLowOn);
         AddLeverRows(NoiseController.ClarityLevers.Where(l => l.OnHome && l.Key.StartsWith("low.", StringComparison.Ordinal)));
@@ -598,7 +615,7 @@ public partial class ScreenFieldsPanel
     /// <summary>The compressor's and the limiter's rows' values, from the controller: the switches, the preset in place and the levers. Called by the poll, so it builds no sentence and reads no file.</summary>
     private void RefreshTransmitDynamicsValues()
     {
-        if (NoiseCtl is not { } noise || _txCompressorOn == null) return;
+        if (TxShapingCtl is not { } noise || _txCompressorOn == null) return;
         bool wasPolling = _polling;
         _polling = true;
         try
