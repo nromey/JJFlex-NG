@@ -199,6 +199,33 @@ namespace Radios.Tests
             Assert.DoesNotContain(_ch.Seen, c => c.Ticket == b);
         }
 
+        /// <summary>
+        /// #1546, the arrow step: the key press makes the reader drop the last
+        /// step's sentence, and the new step's comes a moment later or a moment
+        /// earlier. Interrupting, it is said either way.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void An_interrupting_step_is_said_when_its_key_cut_the_last_one(bool readerAnswersFirst)
+        {
+            var p = NewPump();
+            long last = p.Enqueue(_ch, "60 meter Channel 2, 5.3465 megahertz, USB");
+            var call = _ch.WaitForCall();
+            if (readerAnswersFirst)
+            {
+                _ch.CancelFromOutside(call, marksReached: 1);
+                WaitForOutcome(last);
+            }
+            long next = p.Interrupt(_ch, "60 meter Channel 3, 5.3570 megahertz, USB");
+            if (!readerAnswersFirst) WaitForOutcome(last);
+
+            var said = _ch.WaitForCall();
+            Assert.Equal(next, said.Ticket);
+            _ch.Complete(said);
+            Assert.Equal(SpeechOutcomeKind.Completed, WaitForOutcome(next).Outcome.Kind);
+        }
+
         [Fact]
         public void Completion_Does_NOT_WithdrawTheQueue()
         {

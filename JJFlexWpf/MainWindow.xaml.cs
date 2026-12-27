@@ -9543,10 +9543,11 @@ public partial class MainWindow : UserControl
             // A channel stop, or the segment on a mode already permitted
             // there. Unchanged from before #312.
             if (stop.ChannelMode != null) AskRadioForMode(() => RigControl.Mode = stop.ChannelMode);
-            // Queue, not interrupt, exactly as before; keyed so a newer stop
-            // retires an unheard older one rather than both being rescued
-            // after an interrupt.
-            ScreenReaderOutput.Speak(stop.Arrival, Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Terse,
+            // Interrupt, as the band step does (#1546): queued, the sentence
+            // was withdrawn with the one the key press had just cut short, and
+            // about every other channel was never said. Keyed so a newer stop
+            // retires an unheard older one.
+            ScreenReaderOutput.Speak(stop.Arrival, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.SixtyMeterStop);
             return;
         }
@@ -9556,7 +9557,7 @@ public partial class MainWindow : UserControl
         // mode was not changed. "Mode set" is never claimed, because nothing
         // here hears the radio agree.
         AskRadioForMode(() => Radios.SixtyMeterModeDelivery.Deliver(RigControl, stop.Arrival, stop.Correction,
-            Radios.Speech.SpeechIntent.Queue));
+            Radios.Speech.SpeechIntent.Interrupt));
     }
 
     #endregion
