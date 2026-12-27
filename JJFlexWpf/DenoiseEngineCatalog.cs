@@ -335,7 +335,8 @@ namespace JJFlexWpf
                 HelperFactory("nr2", host, offlineWait), HelperProbe("nr2", host),
                 SettingDescriptors: Nr2Mirror);
             yield return new("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", Both,
-                (initial, _) => new SpecbleachEngine(initial, estimator: SpecbleachEngine.EstimatorFrom(initial)),
+                (initial, direction) => new SpecbleachEngine(initial, estimator: SpecbleachEngine.EstimatorFrom(initial),
+                    settleAtStart: direction == DenoiseDirection.Receive), // never on transmit: it dulls the first words (#1555)
                 SpecbleachEngine.Probe, SettingDescriptors: SpecbleachEngine.SettingDescriptors, ReductionSetting: "reduction_db");
             yield return new("spectral_capture", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.spectral_capture", Receive,
                 (_, _) => new SpectralCaptureEngine(), () => Unavailability.None, SettingDescriptors: SpectralCaptureEngine.SettingDescriptors,

@@ -414,6 +414,66 @@ public sealed class SpecbleachEngineTests
         Assert.Equal(512, e.LatencySamples);
     }
 
+    /// <summary>
+    /// #1555: a new engine took more than a second to believe the noise it was
+    /// given, and passed it at full level until then. The start's own burst
+    /// settles the estimator: steady noise is within a few decibels of its
+    /// settled level by about 0.15 seconds, new or just reset, and what was
+    /// fed to it at the start is never heard.
+    /// </summary>
+    [Theory]
+    [InlineData(-30.0)]
+    [InlineData(-50.0)]
+    public void ANewEngineTakesTheNoiseAwayFromItsFirstMoments(double levelDbfs)
+    {
+        double rms = Math.Pow(10, levelDbfs / 20);
+        var noise = WhiteNoise(seconds: 6, rms: rms, seed: 1555);
+        using var e = new SpecbleachEngine(null, LibraryPath(), settleAtStart: true);
+        Assert.True(e.IsAvailable, e.UnavailabilityDetail);
+        double input = Db(rms);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Assert.Equal(1, e.ParameterLoads - pass);      // the start's burst is not a settings change
+            Assert.Equal(0, e.FramesProcessed);            // nor a frame of the operator's
+            var y = Run(e, noise);
+            double settled = Db(Rms(y, 4 * 48000, 2 * 48000));
+            Assert.True(settled < input - 6, $"control: settled at {settled:F1} dBFS, {input:F1} in");
+            for (int at = 7200; at < 48000; at += 2400)    // every 50 ms from 0.15 s to 1 s
+            {
+                double now = Db(Rms(y, at, 2400));
+                Assert.True(now < settled + 4, $"{at / 48.0:F0} ms in: {now:F1} dBFS, settled {settled:F1}, input {input:F1} (pass {pass})");
+            }
+            e.Reset();
+        }
+        // Silence straight after the start is silence: the burst does not come out.
+        var quiet = Run(e, new float[48000]);
+        Assert.True(quiet.Max(v => Math.Abs(v)) < 1e-4f, "the start's burst was heard: peak " + quiet.Max(v => Math.Abs(v)));
+    }
+
+    /// <summary>Receive settles, transmit does not (its first words would be dulled); Brandt's and Martin's estimators are left as they were on both.</summary>
+    [Theory]
+    [InlineData("spp_mmse", true)]
+    [InlineData("brandt", false)]
+    [InlineData("martin", false)]
+    public void OnlyReceiveSettlesAtTheStartAndOnlyWithTheDefaultEstimator(string estimator, bool settles)
+    {
+        var row = new DenoiseEngineCatalog().Find("nr4")!;
+        var initial = new Dictionary<string, EngineSettingValue> { ["noise_estimator"] = new(0, estimator) };
+        using var receive = (SpecbleachEngine)row.Factory!(initial, DenoiseDirection.Receive);
+        using var transmit = (SpecbleachEngine)row.Factory!(initial, DenoiseDirection.Transmit);
+        Assert.Equal(settles, receive.SettlesAtStart);
+        Assert.False(transmit.SettlesAtStart);
+
+        // And where it does not settle, the first second is bit for bit what it was.
+        var kind = SpecbleachEngine.EstimatorFrom(initial);
+        using var asked = new SpecbleachEngine(null, LibraryPath(), kind, settleAtStart: true);
+        using var plain = new SpecbleachEngine(null, LibraryPath(), kind);
+        var noise = WhiteNoise(seconds: 1, rms: 0.03, seed: 7);
+        Assert.Equal(!settles, Run(asked, noise).SequenceEqual(Run(plain, noise)));
+    }
+
+    private static double Db(double rms) => 20 * Math.Log10(Math.Max(1e-12, rms));
+
     // ---- The catalog, the slot and the mode policy ----
 
     [Fact]

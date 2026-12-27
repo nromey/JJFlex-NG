@@ -180,6 +180,15 @@ namespace JJFlexWpf
         private readonly int _frameSamples;
         private readonly SpecbleachNoiseEstimator _estimator;
 
+        /// <summary>
+        /// Whether a start settles the estimator before the first real frame
+        /// (#1555; <see cref="Settle"/>). Asked for on receive only, and only
+        /// ever done with the library's default estimator: Brandt's and
+        /// Martin's believe the burst, and hold speech some 20 dB down for a
+        /// second and more after it (measured 2026-12-27).
+        /// </summary>
+        internal bool SettlesAtStart { get; }
+
         // Written by any thread through TrySetSetting; read by the audio
         // thread at a frame boundary when _dirty says something changed.
         private readonly double[] _pending = new double[8];
@@ -200,13 +209,21 @@ namespace JJFlexWpf
         /// </param>
         /// <param name="lowLatency">True for the library's low-latency mode (the live default); false for its default mode, for the bench.</param>
         /// <param name="frameSamples">The STFT frame, in samples at 48 kHz. 512 for the live engine.</param>
+        /// <param name="settleAtStart">
+        /// True on receive: take steady noise away from the first tenth of a
+        /// second (<see cref="SettlesAtStart"/>). False on transmit, where
+        /// there may be no noise before the first word: speech straight after
+        /// the burst comes out 4 to 12 dB down for its first quarter second.
+        /// </param>
         public SpecbleachEngine(IReadOnlyDictionary<string, EngineSettingValue>? initial = null,
                                 string? libraryPath = null,
                                 SpecbleachNoiseEstimator estimator = SpecbleachNoiseEstimator.SppMmse,
-                                bool lowLatency = true, int frameSamples = DefaultFrameSamples)
+                                bool lowLatency = true, int frameSamples = DefaultFrameSamples,
+                                bool settleAtStart = false)
         {
             _libraryPath = libraryPath;
             _estimator = estimator;
+            SettlesAtStart = settleAtStart && estimator == SpecbleachNoiseEstimator.SppMmse;
             _flags = lowLatency ? LowLatencyFlag : 0u;
             _frameSamples = frameSamples;
             for (int i = 0; i < SettingDescriptors.Count; i++)
@@ -502,9 +519,31 @@ namespace JJFlexWpf
                 return;
             }
 
+            if (SettlesAtStart) Settle(api, state);
             LatencySamples = checked((int)api.GetLatency(state));
             Unavailability = Unavailability.None;
             UnavailabilityDetail = "";
+        }
+
+        /// <summary>
+        /// #1555: a new instance passed steady noise at full level for more
+        /// than a second, up to three, while its estimator made up its mind.
+        /// Twenty milliseconds of loud generated noise and forty of silence
+        /// settle it, and what comes out is thrown away. About a millisecond
+        /// and a half of work, on the thread that builds the engine, and none
+        /// of it counts as a frame of the operator's.
+        /// </summary>
+        private static void Settle(Api api, IntPtr state)
+        {
+            var random = new Random(1555);   // fixed, so every start is the same start
+            var block = new float[Block];
+            var thrownAway = new float[Block];
+            for (int i = 0; i < 6; i++)
+            {
+                for (int s = 0; s < Block; s++)
+                    block[s] = i >= 2 ? 0f : (float)(10 * Math.Sqrt(-2 * Math.Log(1 - random.NextDouble())) * Math.Cos(2 * Math.PI * random.NextDouble())); // 10 rms: +20 dBFS
+                api.Process(state, Block, ref block[0], ref thrownAway[0]);
+            }
         }
 
         private void Unavailable(Unavailability reasonCode, string reason)
