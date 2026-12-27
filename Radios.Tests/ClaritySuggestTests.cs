@@ -607,6 +607,39 @@ public sealed class ClaritySuggestTests
         return x;
     }
 
+    /// <summary>
+    /// A take made with JJ Clarity off, asked about with it on: the starting
+    /// frequencies in use today stay. With it off today they are only stored,
+    /// so the rule's stand, though the stored bands read as on.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 3000f, 63f)]
+    [InlineData(true, 2600f, 85f)]
+    [InlineData(true, 1800f, 35f)]
+    [InlineData(false, 3000f, 63f)]
+    public void A_take_made_with_it_off_keeps_the_starting_frequencies_in_use_today(bool stageOn, float highTune, float mix)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, presenceDb: -8, fullnessDb: -8, pcChain: PcChain("off"));
+            var now = new ClaritySettings(new ClarityBand(true, highTune, 24, mix, ClarityHarmonics.Even),
+                new ClarityBand(true, 120, 9, 30, ClarityHarmonics.Both));
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000,
+                Render: _ => new[] { 0.2f }, StageEnabled: stageOn));
+            Assert.True(result.TryGetGuardedOffer(out var offer));
+            Assert.True(offer.ProposesBrightness);
+            Assert.True(offer.ProposesFullness);
+            var rule = ClarityProposalRule.Propose(result.Spectrum, new ClaritySuggestInput(now, StageEnabled: false).EffectiveCurrent);
+            Assert.NotEqual(highTune, rule.Proposed.High.TuneHz);             // control: the rule would move both
+            Assert.NotEqual(120f, rule.Proposed.Low.TuneHz);
+            Assert.Equal(stageOn ? highTune : rule.Proposed.High.TuneHz, result.Proposal.Proposed.High.TuneHz);
+            Assert.Equal(stageOn ? highTune : rule.Proposed.High.TuneHz, offer.Proposed.High.TuneHz);
+            Assert.Equal(stageOn ? 120f : rule.Proposed.Low.TuneHz, offer.Proposed.Low.TuneHz);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Fact]
     public void The_peak_guard_compares_the_offer_to_Hear_Before_even_when_the_take_was_louder()
     {

@@ -220,6 +220,50 @@ namespace Radios.Tests
             finally { Audio.queues.Remove((int)typeof(Audio).GetField("qKey", Any)!.GetValue(audio)!); }
         }
 
+        /// <summary>
+        /// A first try whose standby delivered and then stopped, seen by the
+        /// worker or on the loop: it did open alongside, so nothing is recorded
+        /// against this device. Still one try per connection.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_standby_that_delivered_and_then_stopped_earns_no_verdict(bool seenByTheWorker)
+        {
+            var audio = new Audio();
+            var cb = (Audio.StreamCB)typeof(Audio).GetProperty("CBData", Any)!.GetValue(audio)!;
+            var fresh = _fresh!;
+            typeof(JJAudioStream).GetField("aud", Any)!.SetValue(fresh, audio);
+            try
+            {
+                Action? worker = null;
+                _base.TxCaptureWorkerForTest = work => worker = work;
+                if (seenByTheWorker) fresh.AfterFirstBuffer = () => cb.Died = true;
+                TxCallbackRate.HelperFrameCostP99Nanos = 1_000_000;
+                Look();
+                worker!();
+                cb.Died = true;
+                _base.TxCaptureWorkerForTest = work => work();
+                Look();
+                Assert.Null(Held);
+                Assert.Same(_running, _channel.PortAudioStream);
+                Assert.Equal(0, _running.Closes);
+                Assert.Equal(1, fresh.Closes);
+                Look();
+                Assert.Equal(1, _opens);                                      // once on this connection
+            }
+            finally { Audio.queues.Remove((int)typeof(Audio).GetField("qKey", Any)!.GetValue(audio)!); }
+        }
+
+        [Fact]
+        public void A_standby_that_never_delivered_is_still_a_refusal_to_run_beside_the_other()
+        {
+            _fresh!.Produces = false;
+            TxCallbackRate.HelperFrameCostP99Nanos = 1_000_000;
+            Look();
+            Assert.True(Held!.CannotOpenAlongside);
+        }
+
         [Theory]
         [InlineData("asked")]
         [InlineData("written")]

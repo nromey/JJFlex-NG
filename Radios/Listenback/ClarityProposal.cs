@@ -64,19 +64,25 @@ public sealed record ClarityProposal(
     public ClaritySettings LeftAs { get => _leftAs ?? Current; private init => _leftAs = value; }
     private readonly ClaritySettings _leftAs;
 
-    /// <summary>This proposal with every band it proposes nothing for left as <paramref name="now"/> has it.</summary>
-    public ClarityProposal LeavingTheRestAs(ClaritySettings now) => this with
+    /// <summary>
+    /// This proposal with every band it proposes nothing for left as
+    /// <paramref name="now"/> has it. <paramref name="live"/> is the same
+    /// settings as they act now, every band off with the stage off
+    /// (<see cref="ClaritySuggestInput.EffectiveCurrent"/>).
+    /// </summary>
+    public ClarityProposal LeavingTheRestAs(ClaritySettings now, ClaritySettings live) => this with
     {
         LeftAs = now,
         Proposed = new ClaritySettings(
-            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High) : now.High,
-            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low) : now.Low),
+            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High, live.High) : now.High,
+            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low, live.Low) : now.Low),
     };
 
     // The take supplies the amount to aim for. The operator supplies the
-    // sound. Keep the rule's initial tune when the take had no active band.
-    private static ClarityBand Offer(ClarityBand measured, ClarityBand proposed, ClarityBand now) =>
-        now.WithEnabled(true).WithTune(measured.AddsNothing ? proposed.TuneHz : now.TuneHz)
+    // sound. Keep the rule's initial tune only when the band added nothing in
+    // the take and adds nothing today; a tune in use today is the operator's.
+    private static ClarityBand Offer(ClarityBand measured, ClarityBand proposed, ClarityBand now, ClarityBand live) =>
+        now.WithEnabled(true).WithTune(measured.AddsNothing && live.AddsNothing ? proposed.TuneHz : now.TuneHz)
             .WithMix(proposed.MixPercent);
 
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;

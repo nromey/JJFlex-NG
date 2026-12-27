@@ -305,6 +305,7 @@ namespace Radios
             public JJAudioStream Beside;         // Try and Fallback: the running stream it is to replace, make before break (repair 1)
             public bool StartFailed;             // Try and Fallback: it opened but would not start, or started and produced nothing
             public string StartFailedWhy = "";
+            public bool StoppedAfterDelivering;  // StartFailed, but it did deliver beside the running one first: no verdict on this device
             public int State;   // 0 opening, 1 opened and waiting for the loop, 2 taken by the loop, 3 abandoned
             public bool Fallback => Kind == TxOpenKind.Fallback;
         }
@@ -484,6 +485,7 @@ namespace Radios
                 if (!producing || standing.InputStopped)
                 {
                     job.StartFailed = true;
+                    job.StoppedAfterDelivering = producing;
                     job.StartFailedWhy = producing ? "it stopped delivering audio" : "it started but delivered no audio within " + TxStandbyProducingMs + " ms";
                     opened = null;
                     if (!JJPortaudio.Audio.RunOnServer(job.Server, null, () => { try { standing.Close(); } catch { } }))
@@ -655,6 +657,7 @@ namespace Radios
                 CloseTxStreamOffLoop(fresh, job.Server);
                 fresh = null;
                 job.StartFailed = true;
+                job.StoppedAfterDelivering = true;
                 job.StartFailedWhy = "it stopped delivering audio before the hand-over";
             }
             if (fresh == null && !job.Fallback && _txTryPassHeld)
@@ -682,6 +685,16 @@ namespace Radios
                         + " (" + job.OpenMs + " ms); the microphone carries on at " + TxCallbackRate.Fast
                         + " untouched, asked again in " + TxTryFallbackRetryMs / 1000 + " seconds", TraceLevel.Error);
                     _txTryNextCheckTick = Environment.TickCount64 + TxTryFallbackRetryMs;
+                    return;
+                }
+                if (job.StoppedAfterDelivering)
+                {
+                    // It ran beside the other stream and then stopped, so it is
+                    // no evidence that this device cannot run two at once.
+                    // Nothing is recorded; the next connection may try again.
+                    Tracing.TraceLine("TxCallbackRate: (" + _txTryReason + "): the faster stream delivered audio beside the running one, then " + job.StartFailedWhy
+                        + " (" + job.OpenMs + " ms, off the receive loop); the microphone carried on at " + _txCallbackRateThisStream
+                        + " untouched; nothing recorded, and not tried again on this connection", TraceLevel.Warning);
                     return;
                 }
                 var failedCapture = ExpectedTxCapture(OpusTxSampleRateSetting);
@@ -958,7 +971,10 @@ namespace Radios
                                     // key-down's withdrawal can still win the race.
                                     fresh.ForceTakeOver();
                                     forced = fresh.HasTakenOver;
-                                    abandoned = !forced;
+                                    // Asked of the outcome itself: the running
+                                    // stream may have said "took over" and not
+                                    // yet named this one, which is completed too.
+                                    abandoned = fresh.WithdrawTakeOver();
                                     break;
                                 }
                                 System.Threading.Thread.Sleep(1);

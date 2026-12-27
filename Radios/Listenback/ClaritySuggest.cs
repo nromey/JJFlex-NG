@@ -216,7 +216,7 @@ public static class ClaritySuggest
     {
         if (!spectrum.Available) return Refused(Map(spectrum.Refusal), source, radio, spectrum);
         var now = input.Current ?? ClaritySettings.Default;
-        var proposal = ClarityProposalRule.Propose(spectrum, input.Basis).LeavingTheRestAs(now);
+        var proposal = ClarityProposalRule.Propose(spectrum, input.Basis).LeavingTheRestAs(now, input.EffectiveCurrent);
         ClarityGuardResult guard = null;
         ClarityProposal solved = null;
         ClarityLiftPrediction prediction = null;

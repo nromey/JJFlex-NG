@@ -333,6 +333,45 @@ public sealed class TxSplitRepairTwoTests
         Assert.Equal(1, old.Closes);
     }
 
+    /// <summary>
+    /// The bound runs out at the instant the running stream's callback has said
+    /// "took over" and not yet named the new stream. The hand-over can no longer
+    /// be withdrawn, so the new stream is the microphone and must not be closed.
+    /// Control: a new stream that stopped delivering is refused, as before.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_hand_over_decided_but_not_yet_named_when_the_bound_runs_out_is_a_completed_one(bool standbyStopped)
+    {
+        const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic;
+        using var x = new Rig();
+        Audio running = new(), standby = new();
+        int Key(Audio a) => (int)typeof(Audio).GetField("qKey", Any)!.GetValue(a)!;
+        Audio.StreamCB Cb(Audio a) => (Audio.StreamCB)typeof(Audio).GetProperty("CBData", Any)!.GetValue(a)!;
+        try
+        {
+            var gate = new TxChainGate();
+            Cb(running).TxPipeline.Gate = gate; Cb(standby).TxPipeline.Gate = gate;
+            var old = new HandFake(); var fresh = new JJAudioStream();
+            typeof(JJAudioStream).GetField("aud", Any)!.SetValue(fresh, standby);
+            Assert.True(standby.StandBeside(running));
+            var channel = RepairTwoChannel(x, old);
+            x.B.TxCaptureWorkerForTest = _ => { };             // the closes, not run
+            var handover = Cb(standby).Handover; var freshCb = Cb(standby);
+            if (standbyStopped) freshCb.Died = true;
+            else Volatile.Write(ref handover.State, Audio.TxCaptureHandover.TookOver);
+            var args = new object?[] { fresh, old, TxCallbackRate.Fast, "test", 0L, null };
+            var result = Call(x.B, "SwapTxCaptureStreamAdmitted", args)!.ToString();
+            Assert.Equal(standbyStopped ? "Refused" : "Swapped", result);
+            Assert.Same(standbyStopped ? old : fresh, channel.PortAudioStream);
+            if (standbyStopped) { Assert.Contains("stopped delivering", (string)args[5]!); return; }
+            Volatile.Write(ref handover.Active, freshCb);      // the callback names it, a moment later
+            Assert.True(channel.PortAudioStream.HasTakenOver);
+        }
+        finally { foreach (var a in new[] { running, standby }) Audio.queues.Remove(Key(a)); }
+    }
+
     [Fact]
     public void A_key_down_during_the_trys_hand_over_abandons_it_closes_the_new_stream_and_asks_again_later()
     {
