@@ -472,7 +472,7 @@ namespace Radios.Tests
         {
             string field = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "Controls", "ValueFieldControl.xaml.cs"));
             Assert.Contains("public bool SpeaksOnlyTheAppliedResult { get; set; }", field, StringComparison.Ordinal);
-            Assert.True(CountOf(field, "if (!SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);") == 2, "single steps and held keys");
+            Assert.True(CountOf(field, "if (HostTookTheChange() && !SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);") == 2, "single steps and held keys");
             Assert.Contains("if (!SpeaksOnlyTheAppliedResult)", field, StringComparison.Ordinal);
 
             foreach (var rel in new[] { new[] { "JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs" }, new[] { "JJFlexWpf", "Dialogs", "AudioWorkshopDialog.TxAudio.cs" } })

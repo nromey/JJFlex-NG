@@ -206,6 +206,30 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     /// </summary>
     public bool SpeaksOnlyTheAppliedResult { get; set; }
 
+    private bool _changeRefused;
+
+    /// <summary>
+    /// Called by a host from inside its <see cref="ValueChanged"/> handler when
+    /// the change it was just handed was refused and the reason has been said
+    /// (#1530): the field shows <paramref name="actual"/> again and says
+    /// nothing about this change, now or later. A value still waiting to be
+    /// spoken from the press before goes too: it would land on the reason.
+    /// </summary>
+    public void ShowRefusedChange(int actual)
+    {
+        _changeRefused = true;
+        ScreenReaderOutput.RetireLatest(ValueSubject);
+        Value = actual;
+    }
+
+    /// <summary>Hand the operator's change to the host. False when the host refused it.</summary>
+    private bool HostTookTheChange()
+    {
+        _changeRefused = false;
+        ValueChanged?.Invoke(this, _value);
+        return !_changeRefused;
+    }
+
     /// <summary>
     /// For a <see cref="SpeaksOnlyTheAppliedResult"/> field: what a press
     /// against the end says, given whether it is the minimum. The host says
@@ -778,20 +802,31 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
                 break;
             default:
                 _value = value;
-                // A field whose host speaks the applied result is not renamed
-                // here: renaming a focused control is itself announced.
-                if (SpeaksOnlyTheAppliedResult) UpdateVisual();
-                else UpdateDisplay();
-
-                if (!_suppressEvents)
+                // Renamed only once the host has taken it: renaming a focused
+                // control is itself announced, and a refused number must not
+                // be (#1530). A field whose host speaks the applied result is
+                // not renamed at all.
+                UpdateVisual();
+                if (_suppressEvents)
                 {
-                    ValueChanged?.Invoke(this, _value);
+                    if (!SpeaksOnlyTheAppliedResult) UpdateDisplay();
+                }
+                else
+                {
                     // The committed value covers every digit that built it: a
                     // queued "1" and "5" are worthless once "Tune Power 15" has
                     // been handed over, and the arbiter will not re-speak them.
+                    // Before the host is asked: its refusal interrupts, and the
+                    // arbiter would replay the digits after it.
+                    EndEntryEchoes("the entry ending as " + FormatValue(_value));
+                    if (!HostTookTheChange())
+                    {
+                        entry = TypedEntry.Refused;
+                        break;
+                    }
+                    if (!SpeaksOnlyTheAppliedResult) UpdateDisplay();
                     string spoken = Lexicon.Get("audio.field.spoken_value",
                         ("label", _label), ("value", FormatValue(_value)), ("unit", UnitSuffix));
-                    EndEntryEchoes("the entry ending as '" + spoken + "'");
                     if (!SpeaksOnlyTheAppliedResult)
                         ScreenReaderOutput.Speak(
                             spoken,
@@ -842,8 +877,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
         if (!_suppressEvents)
         {
-            ValueChanged?.Invoke(this, _value);
-            if (!SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);
+            if (HostTookTheChange() && !SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);
         }
     }
 
@@ -861,8 +895,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
         if (!_suppressEvents)
         {
-            ValueChanged?.Invoke(this, _value);
-            if (!SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);
+            if (HostTookTheChange() && !SpeaksOnlyTheAppliedResult) AnnounceValue(atLimit: false);
         }
     }
 
