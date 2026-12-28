@@ -1,7 +1,7 @@
 """Run the test suites side by side, one process a group, one total at the end.
 
     python tools/run-tests/run-tests.py                  every group
-    python tools/run-tests/run-tests.py speech keys      only those groups
+    python tools/run-tests/run-tests.py fix-tool smartlink      only those groups
     python tools/run-tests/run-tests.py --list           name the groups and stop
 
 README.md beside this file has the rest. Returns 0 only when every test that
@@ -22,13 +22,15 @@ import traceback
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
+sys.dont_write_bytecode = True  # no cache folder in the source tree
+from test_times import seconds  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECTS = ("Radios.Tests", "JJFlexWpf.Tests")
 LIST_NAME = "test-groups.txt"
 KINDS = ("beside", "alone", "never")
 DEFAULT_AT_ONCE = 12
 
-BELOW_NORMAL = 0x00004000
 NO_WINDOW = 0x08000000
 
 # A person's word, never a script's: these are taken out of what the tests see.
@@ -73,7 +75,6 @@ def tie_children_to_this_process():
     k.SetInformationJobObject.argtypes = [vp, ctypes.c_int, vp, u32]
     k.AssignProcessToJobObject.argtypes = [vp, vp]
     k.GetCurrentProcess.restype = vp
-    k.SetPriorityClass.argtypes = [vp, u32]
     k.SetErrorMode.argtypes = [u32]
 
     job = k.CreateJobObjectW(None, None)
@@ -84,8 +85,8 @@ def tie_children_to_this_process():
             or not k.AssignProcessToJobObject(job, k.GetCurrentProcess())):
         raise Refused("Windows would not tie the test processes to this one (error %d), so they "
                       "could be left running. Nothing was started." % ctypes.get_last_error())
-    # Below-normal priority and no crash boxes, both inherited by the children.
-    k.SetPriorityClass(k.GetCurrentProcess(), BELOW_NORMAL)
+    # No crash boxes, inherited by the children. The priority is left as it is: what
+    # keeps the computer usable is how many run at once (--at-once).
     k.SetErrorMode(0x0001 | 0x0002)
     return job  # never closed here: the end of this process closes it
 
@@ -208,6 +209,7 @@ class Outcome:
         self.group, self.problems, self.failures = group, [], []
         self.passed = self.skipped = self.ran = 0  # ran: listed tests that ran, a repeat not counted
         self.seconds = 0.0
+        self.times = collections.Counter()  # seconds in each test
 
 
 def read_results(path, outcome):
@@ -221,6 +223,7 @@ def read_results(path, outcome):
     ran = set()
     for r in root.iter(ns + "UnitTestResult"):
         ran.add(r.get("testId"))
+        outcome.times[r.get("testName")] += seconds(r.get("duration"))
         verdict = r.get("outcome")
         if verdict == "Passed":
             outcome.passed += 1
@@ -251,7 +254,7 @@ def run_group(group, dll, counts, results, minutes):
         p = subprocess.Popen(["dotnet", "vstest", dll, "--Settings:" + settings,
                               "--logger:trx;LogFileName=results.trx", "--ResultsDirectory:" + folder],
                              cwd=ROOT, env=child_environment(), stdin=subprocess.DEVNULL, stdout=log,
-                             stderr=subprocess.STDOUT, creationflags=NO_WINDOW | BELOW_NORMAL)
+                             stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         try:
             code = p.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:
@@ -387,11 +390,17 @@ def run(args):
     for g in () if args.groups else never:
         say("Not run, %s (%s), %d tests: %s." % (g.title, g.about, g.expected,
                                                ", ".join(c.rpartition(".")[2] for c in g.classes)))
+    slowest = sum((o.times for o in outcomes), collections.Counter()).most_common(args.slowest)
+    if slowest:
+        say("The %s:" % (plural(len(slowest), "slowest test") if len(slowest) > 1 else "slowest test"))
+        for name, took in slowest:
+            say("%.1f seconds: %s" % (took, name))
+        say()
     if ran != expected:
         broken += 1
         say("PROBLEM: %d listed tests ran and %d should have." % (ran, expected))
-    minutes, seconds = divmod(round(time.monotonic() - started), 60)
-    took = "%s %s" % (plural(minutes, "minute"), plural(seconds, "second"))
+    minutes, rest = divmod(round(time.monotonic() - started), 60)
+    took = "%s %s" % (plural(minutes, "minute"), plural(rest, "second"))
     tail = ", %d skipped" % skipped if skipped else ""
     if failed or broken:
         for o in outcomes:
@@ -417,6 +426,7 @@ def main():
     a.add_argument("--list", action="store_true", help="name the groups and stop")
     a.add_argument("--configuration", default="Debug")
     a.add_argument("--minutes", type=int, default=30, help="stop a group still running after this long (default %(default)s)")
+    a.add_argument("--slowest", type=int, default=10, help="how many of the slowest tests to name at the end (default %(default)s)")
     a.add_argument("--results", help="an empty folder to keep every results file in")
     args = a.parse_args()
     if args.at_once < 1:
