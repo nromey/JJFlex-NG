@@ -28,8 +28,8 @@ internal interface ILayerDesktop
     bool IsWindow(IntPtr window);
     bool IsHung(IntPtr window);
 
-    /// <summary>Bring a window of ours forward over whatever is there, attached to that program's input meanwhile.</summary>
-    void RaiseAttached(IntPtr window);
+    /// <summary>Bring a window of ours forward over whatever is there, attached to that program's input meanwhile, if it is still wanted once attached.</summary>
+    void RaiseAttached(IntPtr window, Func<bool> stillWanted);
 
     bool SetForeground(IntPtr window);
 
@@ -79,9 +79,9 @@ internal sealed class LayerForeground
     }
 
     /// <summary>Windows brought it forward a moment after the attempt: WPF's half again.</summary>
-    internal void FocusIfInFront(ILayerSurface window)
+    internal void FocusIfInFront(ILayerSurface window, Func<bool> stillWanted)
     {
-        if (window.Handle != IntPtr.Zero && _desktop.ForegroundWindow == window.Handle) window.TakeFocus();
+        if (window.Handle != IntPtr.Zero && _desktop.ForegroundWindow == window.Handle && stillWanted()) window.TakeFocus();
     }
 
     /// <summary>One attempt, on a window that is already shown.</summary>
@@ -95,7 +95,7 @@ internal sealed class LayerForeground
             if (!stillWanted()) return LayerForward.NotYet;
             try
             {
-                _desktop.RaiseAttached(window.Handle);
+                _desktop.RaiseAttached(window.Handle, stillWanted);
             }
             catch (Exception ex)
             {
@@ -137,7 +137,7 @@ internal sealed class LayerForeground
         public IntPtr FocusWindow => GetFocus();
         bool ILayerDesktop.IsWindow(IntPtr window) => IsWindow(window);
         public bool IsHung(IntPtr window) => IsHungAppWindow(window);
-        public void RaiseAttached(IntPtr window) => Radios.WindowActivation.RaiseOver(window);
+        public void RaiseAttached(IntPtr window, Func<bool> stillWanted) => Radios.WindowActivation.RaiseOver(window, stillWanted);
         public bool SetForeground(IntPtr window) => SetForegroundWindow(window);
 
         public bool OwnsOpenWindow(IntPtr window)

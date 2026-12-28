@@ -372,6 +372,45 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void AKeptEscapeIsAskedAboutOnlyOnceTheKillHasTheLock()
+        {
+            // The stop waits at Gate while its check ends and the next begins.
+            object gate = typeof(TransmitKillSwitch).GetField("Gate",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            var stop = new System.Threading.Thread(() => TransmitKillSwitch.Request(TransmitKillSwitch.Source.EscapeKept));
+            try
+            {
+                using (TransmitKillSwitch.Arm(rig, "a box send", escapeStops: false))
+                {
+                    IDisposable next;
+                    lock (gate)
+                    {
+                        using (TransmitKillSwitch.Arm(rig, "one stage"))
+                        {
+                            TransmitKillSwitch.EscapeKeptFromWindows();
+                            stop.Start();
+                            Assert.True(System.Threading.SpinWait.SpinUntil(
+                                () => (stop.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000),
+                                "precondition: the stop never waited at Gate");
+                        }
+                        next = TransmitKillSwitch.Arm(rig, "the next stage");
+                    }
+                    using (next)
+                    {
+                        Assert.True(stop.Join(5000));
+                        Assert.False(TransmitKillSwitch.KillRequested);
+
+                        TransmitKillSwitch.EscapeKeptFromWindows();   // positive control
+                        TransmitKillSwitch.Request(TransmitKillSwitch.Source.EscapeKept);
+                        Assert.True(TransmitKillSwitch.KillRequested);
+                    }
+                }
+            }
+            finally { try { rig.Dispose(); } catch { } }
+        }
+
+        [Fact]
         public void ArmingWithNoRadioArmsNothing()
         {
             using (TransmitKillSwitch.Arm(null, "a check with no radio"))

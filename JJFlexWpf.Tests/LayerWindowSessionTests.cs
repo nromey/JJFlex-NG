@@ -34,12 +34,15 @@ public sealed class LayerWindowSessionTests : IDisposable
         public readonly List<string> Did = new();
         public readonly List<string> Named = new();
         public readonly HashSet<IntPtr> Hung = new();
-        public Action? OnShow, OnRaise;
+        public Action? OnShow, OnAttach, OnRaise;
         public Func<int, bool>? OnHungLook;
         public int HungLooks, FocusTries;
         public bool RaiseWorks = true, FocusArrives = true, OwnsOne, BackThrows;
 
-        public IntPtr ForegroundWindow { get; set; } = Logger;
+        /// <summary>Runs before each look at the foreground, which may be a slow one.</summary>
+        public Action? OnForegroundLook;
+        private IntPtr _front = Logger;
+        public IntPtr ForegroundWindow { get { OnForegroundLook?.Invoke(); return _front; } set => _front = value; }
         public IntPtr FocusWindow => ForegroundWindow;
         public bool ElementHasFocus => FocusArrives && ForegroundWindow == Layer;
         public IntPtr Handle => Layer;
@@ -51,7 +54,8 @@ public sealed class LayerWindowSessionTests : IDisposable
         public bool IsWindow(IntPtr w) => true;
         public bool IsHung(IntPtr w) => OnHungLook?.Invoke(++HungLooks) ?? Hung.Contains(w);
         public bool OwnsOpenWindow(IntPtr w) => OwnsOne;
-        public void RaiseAttached(IntPtr w) { Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; OnRaise?.Invoke(); }
+        /// <summary>As RaiseOver does it: attached first, then asked, then raised.</summary>
+        public void RaiseAttached(IntPtr w, Func<bool> stillWanted) { OnAttach?.Invoke(); if (!stillWanted()) return; Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; OnRaise?.Invoke(); }
         public bool SetForeground(IntPtr w) { Did.Add("back to " + w); if (BackThrows) throw new InvalidOperationException("test"); Leave(w); return true; }
         public void TakeFocus() => FocusTries++;
         public void ShowForKeys() { Did.Add("show"); OnShow?.Invoke(); }
@@ -357,6 +361,7 @@ public sealed class LayerWindowSessionTests : IDisposable
 
     [Theory]
     [InlineData("hung look")]
+    [InlineData("attaching")]
     [InlineData("raise")]
     [InlineData("next look")]
     public void Escape_while_the_window_is_being_brought_forward_goes_no_further(string during)
@@ -367,6 +372,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         else
         {
             _stage.RaiseWorks = false;
+            if (during == "attaching") _stage.OnAttach = () => posted = EscapeAtTheHook();
             if (during == "raise") _stage.OnRaise = () => posted = EscapeAtTheHook();
         }
         var said = SaidDuring(() =>
@@ -388,8 +394,34 @@ public sealed class LayerWindowSessionTests : IDisposable
         Assert.Empty(said);
         Assert.Empty(_ticking);
         Assert.Equal(during == "next look" ? 2 : 0, _stage.FocusTries);
-        Assert.Equal(during != "hung look", _stage.Did.Contains("raise"));
+        Assert.Equal(during is "raise" or "next look", _stage.Did.Contains("raise"));
         Assert.Equal(Logger, _stage.ForegroundWindow);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_window_Windows_brings_forward_too_late_is_not_focused_and_goes_at_once(bool calledOff)
+    {
+        _stage.RaiseWorks = _stage.FocusArrives = false;
+        var said = SaidDuring(() =>
+        {
+            OpenAudioLayer();
+            Assert.Equal(1, _stage.FocusTries);
+            int looks = 0;
+            _stage.OnForegroundLook = () =>
+            {
+                if (++looks != 2) return;   // the first is whether it has the keyboard
+                if (calledOff) EscapeAtTheHook();
+                else _now += SystemWideKeyBridge.BridgeMs;
+                _stage.ForegroundWindow = Layer;
+            };
+            Tick();
+            Assert.True(looks >= 2);
+        });
+        Assert.Equal(1, _stage.FocusTries);
+        AssertOver("show", "raise", "back to 20", "close");
+        Assert.Equal(calledOff ? 0 : 1, said.Count);
     }
 
     [Theory]

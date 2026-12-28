@@ -81,7 +81,7 @@ public sealed class LayerWindowRealizedTests
         public nint FocusWindow => Front;
         public bool IsWindow(nint w) => true;
         public bool IsHung(nint w) => false;
-        public void RaiseAttached(nint w) => Front = w;
+        public void RaiseAttached(nint w, Func<bool> stillWanted) => Front = w;
         public bool SetForeground(nint w) { Front = Back = w; return true; }
         public bool OwnsOpenWindow(nint w) => LayerForeground.RealDesktop.OwnsOpenWindow(w);
     }
@@ -107,6 +107,11 @@ public sealed class LayerWindowRealizedTests
         var edge = DialogTransmitKeys.PttEdge;
         var keysDown = SystemWideKeys.KeysDownNow;
         SystemWideKeys.KeysDownNow = Array.Empty<uint>;   // never the keyboard at the desk
+        // The first window of a cold test process can take longer than the
+        // half second a layer has to open, so no time passes in here.
+        var clock = SystemWideKeys.BridgeClockMs;
+        long stopped = clock();
+        SystemWideKeys.BridgeClockMs = () => stopped;
         try
         {
             SystemWideKeys.HoldKeysForLayerWindow();
@@ -123,6 +128,7 @@ public sealed class LayerWindowRealizedTests
         {
             DialogTransmitKeys.PttEdge = edge;
             SystemWideKeys.KeysDownNow = keysDown;
+            SystemWideKeys.BridgeClockMs = clock;
             Decider.Reset();
             SpeechStateReset.Now();
         }
