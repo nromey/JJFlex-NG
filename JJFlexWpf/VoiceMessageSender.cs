@@ -598,6 +598,9 @@ internal static class VoiceMessageSender
             return;
         }
         PieceHolds holds = PieceHolds.Take(rig, Name(info));
+        // From before the recording starts, and with VOX on it may key the radio
+        // from there, to the send being watched, no line waits on the log (#1567).
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
         VoiceMessageSend? send;
         try { send = VoiceMessageSend.Begin(new FlexBaseVoiceMessageRig(rig, loaded.Mono, loaded.SampleRate, loaded.Name), label, ClockMs()); }
         catch
@@ -1146,13 +1149,24 @@ internal static class VoiceMessageSender
             info.VoxPause = null;
             return false;
         }
-        var send = VoiceMessageSend.BeginKeyed(info.Owned, Name(info), ClockMs(), options);
-        if (send == null)
+        void NotBegun()
         {
-            info.Owned.Dispose();
+            info.Owned?.Dispose();
             info.Owned = null;
             pause.Dispose();
             info.VoxPause = null;
+        }
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as in BeginAndLaunch
+        VoiceMessageSend? send;
+        try { send = VoiceMessageSend.BeginKeyed(info.Owned, Name(info), ClockMs(), options); }
+        catch
+        {
+            NotBegun();
+            throw;
+        }
+        if (send == null)
+        {
+            NotBegun();
             KeepPausedPlace(info);
             return false;
         }

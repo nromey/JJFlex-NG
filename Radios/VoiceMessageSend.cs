@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Diagnostics;
+using JJTrace;
 
 namespace Radios
 {
@@ -470,9 +472,51 @@ namespace Radios
             // place of the microphone at key-down is already the recording. A
             // source that starts on the key is not engaged here: started
             // unkeyed, the radio's playback goes to the speakers.
-            if (!options.StartSourceWhenKeyed && !rig.TryFileStart(false)) return null;
-            rig.Transmit = true;
+            bool started = !options.StartSourceWhenKeyed;
+            if (started && !StartSource(rig, vox: false)) return null;
+            try { rig.Transmit = true; }
+            catch
+            {
+                Undo(rig, started, ourKey: true);
+                throw;
+            }
             return send;
+        }
+
+        /// <summary>
+        /// Start the recording. An error once it has started stops it again before
+        /// the error goes on (#1567): the caller has no send to stop, and with VOX on
+        /// a recording left flowing keys the radio. One already playing before this
+        /// is not this send's to stop.
+        /// </summary>
+        private static bool StartSource(IVoiceMessageRig rig, bool vox)
+        {
+            bool before = rig.FilePlaying;
+            try { return rig.TryFileStart(vox); }
+            catch
+            {
+                if (!before && rig.FilePlaying) Undo(rig, started: true, ourKey: false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// A send that failed while it was beginning: its recording stopped, then its
+        /// own key let go, each whatever the other does, as <see cref="Finish"/> ends one.
+        /// </summary>
+        private static void Undo(IVoiceMessageRig rig, bool started, bool ourKey)
+        {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
+            try { if (started) rig.FileStop(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("VoiceMessageSend: a send that failed as it began could not stop its recording: " + ex.Message, TraceLevel.Error);
+            }
+            try { if (ourKey) rig.Transmit = false; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("VoiceMessageSend: a send that failed as it began could not let its key go: " + ex.Message, TraceLevel.Error);
+            }
         }
 
         /// <summary>
@@ -489,9 +533,14 @@ namespace Radios
             if (rig == null) throw new ArgumentNullException(nameof(rig));
             bool already = rig.Transmit;
             bool vox = !already && rig.VoxOn;
-            if (!rig.TryFileStart(vox)) return null;
+            if (!StartSource(rig, vox)) return null;
             bool key = !already && !vox;
-            if (key) rig.Transmit = true;
+            try { if (key) rig.Transmit = true; }
+            catch
+            {
+                Undo(rig, started: true, ourKey: true);
+                throw;
+            }
             return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: key, viaVox: vox);
         }
 

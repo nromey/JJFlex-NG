@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Threading;
+using Flex.Smoothlake.FlexLib;
 using JJFlexWpf.Dialogs;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
@@ -67,7 +68,8 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
         public bool FileReachedEnd { get; set; }
         public double FileSeconds => 60.0;
         public bool VoxOn => false;
-        public void FileStart() { Calls.Add("start"); FilePlaying = true; }
+        public Action? Started;
+        public void FileStart() { Calls.Add("start"); FilePlaying = true; Started?.Invoke(); }
         public void FileStartForVox() => FileStart();
         public Exception? StopThrows;
         public void FileStop()
@@ -97,10 +99,10 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
         return info;
     }
 
-    private async Task KeyABoxSend(Action handOff, FlexBase? on = null)
+    private Task KeyABoxSend(Action handOff, FlexBase? on = null) => KeyABoxSend(on ?? _rig, Info(on ?? _rig, handOff));
+
+    private async Task KeyABoxSend(FlexBase rig, object info)
     {
-        FlexBase rig = on ?? _rig;
-        object info = Info(rig, handOff);
         var begin = Sender.GetMethod("BeginBoxAsync", Any);
         Assert.True(begin != null, "production road VoiceMessageSender.BeginBoxAsync is missing");
         await (Task)begin!.Invoke(null, new object?[]
@@ -254,6 +256,85 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
             finally { VoiceMessageSender.Stop(); }
             return Task.CompletedTask;
         });
+
+    /// <summary>A USB transmit slice with VOX on: a recording that flows to the radio may key it.</summary>
+    private static void VoxOnAUsbTransmitSlice(ReportingRadio r)
+    {
+        const uint ours = 0x1A2B3C4D;
+        static void Set(object of, string field, object value)
+        {
+            var f = of.GetType().GetField(field, Any);
+            Assert.True(f != null, field + " is not where this test reaches it");
+            f!.SetValue(of, value);
+        }
+        var slice = (Slice)Activator.CreateInstance(typeof(Slice), Any, null, new object[] { r.Radio }, null)!;
+        typeof(Slice).GetProperty(nameof(Slice.Index))!.GetSetMethod(true)!.Invoke(slice, new object[] { 0 });
+        typeof(Slice).GetProperty(nameof(Slice.ClientHandle))!.GetSetMethod(true)!.Invoke(slice, new object[] { ours });
+        Set(slice, "_demodMode", "USB");
+        Set(slice, "_isTransmitSlice", true);
+        Set(r.Rig, "clientHandle", ours);
+        var mine = (List<Slice>)typeof(FlexBase).GetField("mySlices", Any)!.GetValue(r.Rig)!;
+        lock (mine) mine.Add(slice);
+        Set(r.Rig, "_TXVFO", 0);
+        Set(r.Radio, "_simpleVOXEnable", true);
+        Assert.Equal(FlexBase.OffOnValues.on, r.Rig.Vox);
+    }
+
+    /// <summary>
+    /// Codex's probe: the first line of all is the recording's own start, and with
+    /// VOX on the recording is flowing to the radio by then. That line, too, never
+    /// stands between the recording and the send being watched.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_log_that_throws_as_the_recording_starts_leaves_a_plain_send_watched(bool vox) =>
+        WithTheLogRefusing("TxFileStart: ", () =>
+        {
+            using var r = new ReportingRadio();
+            if (vox) VoxOnAUsbTransmitSlice(r);
+            KeyAPlainSend(r, () => { });
+            try
+            {
+                Assert.Equal(vox, r.Rig.TxFileFlowsWhileReceiving);
+                Assert.True(((VoiceMessageSend?)Static("_send").GetValue(null))?.ViaVox == vox, "the recording is going out and nothing is watching it");
+                Assert.True(Timed, "the send has no timer");
+            }
+            finally { VoiceMessageSender.Stop(); }
+            Assert.False(r.Rig.TxFilePlaying);
+            return Task.CompletedTask;
+        });
+
+    [Fact]
+    public Task A_log_that_throws_as_the_recording_starts_leaves_a_box_send_running() =>
+        WithTheLogRefusing("the test's recording starts", async () =>
+        {
+            _recording.Started = () => JJTrace.Tracing.TraceLine("the test's recording starts", TraceLevel.Info);
+            await KeyABoxSend(() => { });
+            TheSendRunsAndItsEndComes();
+        });
+
+    /// <summary>A box send that fails as it begins: the recording is stopped, and all the send held is given back.</summary>
+    [Fact]
+    public async Task A_box_send_that_fails_as_it_begins_gives_back_all_it_held()
+    {
+        object info = Info(_rig, () => Assert.Fail("handed off"));
+        bool armed = false;
+        _recording.Started = () =>
+        {
+            armed = TransmitKillSwitch.Armed;
+            throw new InvalidOperationException("on purpose");
+        };
+        Assert.False(TransmitKillSwitch.Armed);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => KeyABoxSend(_rig, info));
+        Assert.Equal("on purpose", error.Message);
+        Assert.True(armed, "control: the kill switch watched this send");
+        Assert.Equal(new[] { "start", "stop" }, _recording.Calls);
+        Assert.Null(info.GetType().GetField("VoxPause", Any)!.GetValue(info));
+        Assert.Null(info.GetType().GetField("Owned", Any)!.GetValue(info));
+        Assert.False(TransmitKillSwitch.Armed);
+        Assert.False(VoiceMessageSender.InFlight);
+    }
 
     /// <summary>The controller asked for in the last step throws: the send is recorded and timed already.</summary>
     [Fact]

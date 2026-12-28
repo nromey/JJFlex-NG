@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Radios;
 using Xunit;
 
@@ -39,16 +41,57 @@ namespace Radios.Tests
             public bool Transmit
             {
                 get => RadioSaysTransmitting;
-                set { _transmit = value; Calls.Add(value ? "Transmit=true" : "Transmit=false"); }
+                set { _transmit = value; Did(value ? "Transmit=true" : "Transmit=false"); }
             }
             public bool LastTransmitAsk => _transmit;
             public bool FilePlaying { get; set; }
             public bool FileReachedEnd { get; set; }
             public double FileSeconds { get; set; } = 8.0;
-            public void FileStart() { Calls.Add("FileStart"); FilePlaying = true; }
-            public void FileStartForVox() { Calls.Add("FileStartForVox"); FilePlaying = true; }
-            public void FileStop() { Calls.Add("FileStop"); FilePlaying = false; }
+            public void FileStart() { FilePlaying = true; Did("FileStart"); }
+            public void FileStartForVox() { FilePlaying = true; Did("FileStartForVox"); }
+            public void FileStop() { FilePlaying = false; Did("FileStop"); }
             public bool VoxOn { get; set; }
+
+            /// <summary>These calls do what they do, and then throw.</summary>
+            public string[] Throw = Array.Empty<string>();
+            private void Did(string call)
+            {
+                Calls.Add(call);
+                if (Throw.Contains(call)) throw new InvalidOperationException(call);
+            }
+        }
+
+        /// <summary>
+        /// #1567: a send that fails as it begins leaves nothing going out and
+        /// nothing keyed. The caller gets the error and no send, so nobody else
+        /// could stop it, and with VOX on the recording alone keys the radio.
+        /// </summary>
+        [Theory]
+        [InlineData("plain", "FileStart", "FileStart FileStop")]
+        [InlineData("plain", "Transmit=true", "FileStart Transmit=true FileStop Transmit=false")]
+        [InlineData("plain", "Transmit=true FileStop", "FileStart Transmit=true FileStop Transmit=false")]
+        [InlineData("plain", "Transmit=true Transmit=false", "FileStart Transmit=true FileStop Transmit=false")]
+        [InlineData("vox", "FileStartForVox", "FileStartForVox FileStop")]
+        [InlineData("vox", "FileStartForVox FileStop", "FileStartForVox FileStop")]
+        [InlineData("joined", "FileStart", "FileStart FileStop")]
+        [InlineData("another recording playing", "FileStart", "FileStart")]
+        [InlineData("box", "FileStart", "FileStart FileStop")]
+        [InlineData("box", "Transmit=true", "FileStart Transmit=true FileStop Transmit=false")]
+        [InlineData("box, started once keyed", "Transmit=true", "Transmit=true Transmit=false")]
+        public void ASendThatFailsAsItBeginsStopsItsRecordingAndLetsItsOwnKeyGo(string road, string throws, string calls)
+        {
+            var rig = new FakeRig
+            {
+                Throw = throws.Split(' '),
+                VoxOn = road == "vox",
+                RadioSaysTransmitting = road == "joined",
+                FilePlaying = road == "another recording playing",
+            };
+            var error = Assert.Throws<InvalidOperationException>(() => road.StartsWith("box")
+                ? VoiceMessageSend.BeginKeyed(rig, "CQ", 0, new KeyedSendOptions { StartSourceWhenKeyed = road != "box" })
+                : VoiceMessageSend.Begin(rig, "CQ", 0));
+            Assert.Equal(throws.Split(' ')[0], error.Message);          // the first error, not one from the undoing
+            Assert.Equal(calls.Split(' '), rig.Calls);
         }
 
         [Fact]
