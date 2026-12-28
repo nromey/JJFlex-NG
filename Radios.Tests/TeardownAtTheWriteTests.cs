@@ -188,6 +188,9 @@ namespace Radios.Tests
             Assert.DoesNotContain("mic input MIC", Writes("mic input"));
 
             Interlock("READY");                            // control: receive writes it
+            // The one withheld above is owed, and receive pays it from the queue's thread.
+            // Until it is out it can land inside the next put-back, which then stands down (#1561).
+            WaitFor(() => Writes("mic input").Contains("mic input MIC"), "the owed put-back");
             PutBackMic(Swap("BAL"));
             Assert.Contains("mic input BAL", Writes("mic input"));
         }
