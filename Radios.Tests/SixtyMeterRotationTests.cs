@@ -407,13 +407,13 @@ namespace Radios.Tests
         [Fact]
         public void A_correct_60m_memory_is_not_moved()
         {
+            // One place per band since #1543: each save replaces the last.
             var memory = new BandMemory();
             memory.SetFrequency(Bands.BandNames.m60, "USB", 5_330_500);
-            memory.SetFrequency(Bands.BandNames.m60, "CW", 5_348_000);
-            memory.SetFrequency(Bands.BandNames.m60, "DIGU", 5_357_000);
-
             Assert.Equal(5_330_500UL, memory.GetFrequency(Bands.BandNames.m60, "USB"));
+            memory.SetFrequency(Bands.BandNames.m60, "CW", 5_348_000);
             Assert.Equal(5_348_000UL, memory.GetFrequency(Bands.BandNames.m60, "CW"));
+            memory.SetFrequency(Bands.BandNames.m60, "DIGU", 5_357_000);
             Assert.Equal(5_357_000UL, memory.GetFrequency(Bands.BandNames.m60, "DIGU"));
             // And another band's memory is untouched by any of this.
             memory.SetFrequency(Bands.BandNames.m40, "USB", 7_150_000);

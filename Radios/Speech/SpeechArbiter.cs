@@ -1210,6 +1210,9 @@ namespace Radios.Speech
         /// waiting for the turn has had it and the turn is free.
         /// </summary>
         /// <remarks>
+        /// <para>A channel stop describes only the instant of the step. If
+        /// blocked, skip it. Parking the text could put an old location after
+        /// a band change or ahead of a newer refusal (#1546).</para>
         /// <para><b>Why it exists.</b> A value layer's refusal, when its tone
         /// cannot sound, is spoken at every verbosity, Off included, so it is
         /// tagged Critical. Critical is a verbosity level, not a priority: an
@@ -1243,8 +1246,20 @@ namespace Radios.Speech
             lock (_lock)
             {
                 var now = _clock.UtcNow;
-                if (_yieldingToSafety.Count == 0 && _alarmPending.Count == 0
-                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now))
+                bool free = _yieldingToSafety.Count == 0 && _alarmPending.Count == 0
+                    && !AnyProtectedAwaitingTurnLocked() && !_safety.IsBusy(now);
+                if (subject == SpeechSubject.SixtyMeterStop)
+                {
+                    string? blocker = free ? ChannelBlockerLocked(now)
+                        : _safety.Current?.ToString() ?? "speech waiting for the safety turn";
+                    if (blocker == null)
+                        EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
+                    else
+                        Tracing.TraceLine($"SpeechArbiter: channel step '{Clip(message)}' skipped, blocked by {blocker}",
+                            TraceLevel.Info);
+                    return;
+                }
+                if (free && (subject == SpeechSubject.TransmitKeyRefused || !TransmitRefusalSoundingLocked(now)))
                 {
                     EmitLocked(message, interrupt: true, SpeechIntent.Interrupt, level, origin, subject);
                     return;
@@ -1275,10 +1290,47 @@ namespace Radios.Speech
 
                 Tracing.TraceLine(
                     $"SpeechArbiter: '{Clip(message)}' waits behind the safety turn rather than cutting it"
-                    + (_safety.Current != null ? $" ({_safety.Current})" : " (an alarm or a safety retry is waiting for it)")
+                    + (_safety.Current != null ? $" ({_safety.Current})"
+                        : TransmitRefusalSoundingLocked(now) ? " (a transmit refusal is being said)"
+                        : " (an alarm or a safety retry is waiting for it)")
                     + (subject != null ? $" [subject '{subject}']" : string.Empty), TraceLevel.Info);
                 ArmAlarmTimerLocked(now);
             }
+        }
+
+        /// <summary>
+        /// Queued speech, including a refusal released after an alarm or
+        /// recovered after a cut, already has a ticket or a stacked estimate
+        /// in the ledger. Only an interrupt needs separate accounting.
+        /// An urgent sentence is left out: the safety turn holds a step while
+        /// it is being said, and a reader that cannot report completion leaves
+        /// its entry pending for good (#611), which silenced every later step.
+        /// </summary>
+        /// <returns>What a channel step must not cut, for the trace, or null.</returns>
+        private string? ChannelBlockerLocked(DateTime now)
+        {
+            if (_refusalUntilUtc != DateTime.MinValue && (_refusalTicket != 0 || now < _refusalUntilUtc))
+                return $"the sentence being said [subject '{_refusalSubject}']";
+            var queued = _believedQueued.Find(e => !e.Protected && e.State == Owed.Pending && e.EstFinishUtc > now
+                && SpeechSubject.ProtectFromChannelStep(e.Subject));
+            return queued == null ? null : $"'{Clip(queued.Message)}' [subject '{queued.Subject}']";
+        }
+
+        private string? _refusalSubject;
+        private long _refusalTicket;
+        private DateTime _refusalUntilUtc = DateTime.MinValue;
+
+        // Only a key refusal delays the value layer, just as before.
+        private bool TransmitRefusalSoundingLocked(DateTime now) =>
+            _refusalSubject == SpeechSubject.TransmitKeyRefused && now < _refusalUntilUtc;
+
+        /// <summary>The refusal ended, or something else took the reader: what waited for it goes next.</summary>
+        private void EndTransmitRefusalLocked(DateTime now)
+        {
+            if (_refusalUntilUtc == DateTime.MinValue) return;
+            _refusalUntilUtc = DateTime.MinValue;
+            if (_refusalSubject == SpeechSubject.TransmitKeyRefused && _yieldingToSafety.Count > 0)
+                ArmAlarmTimerLocked(now);
         }
 
         private sealed class YieldingUtterance
@@ -2252,6 +2304,9 @@ namespace Radios.Speech
         private void ArmAlarmTimerLocked(DateTime now)
         {
             DateTime? ends = _safety.EndsAtUtc;
+            // Only what yields waits for a refusal; an alarm or a safety retry does not.
+            if (ends == null && _alarmPending.Count == 0 && !AnyProtectedAwaitingTurnLocked()
+                && TransmitRefusalSoundingLocked(now)) ends = _refusalUntilUtc;
             int due = ends == null ? 50 : Math.Max(50, (int)(ends.Value - now).TotalMilliseconds + 50);
             _alarmTimer?.Dispose();
             int generation = ++_alarmGeneration;
@@ -2403,7 +2458,7 @@ namespace Radios.Speech
                 // discard it.
                 if (_alarmPending.Count == 0 && !AnyProtectedAwaitingTurnLocked() && _yieldingToSafety.Count > 0)
                 {
-                    if (_safety.IsBusy(now)) ArmAlarmTimerLocked(now);
+                    if (_safety.IsBusy(now) || TransmitRefusalSoundingLocked(now)) ArmAlarmTimerLocked(now);
                     else ReleaseYieldingLocked(now);
                 }
                 else if (AnyTurnWaiterLocked()) ArmAlarmTimerLocked(now);
@@ -2667,6 +2722,7 @@ namespace Radios.Speech
 
                 KeepProtectedLocked("the operator silenced speech");
                 _readerBusyUntilUtc = DateTime.MinValue;
+                _refusalUntilUtc = DateTime.MinValue;
                 EndHoldLocked("the operator silenced speech", keepProtected: true);
 
                 // Alarms waiting their turn, and the one bounded retry, go
@@ -2860,6 +2916,13 @@ namespace Radios.Speech
             _safety.NoteOrdinaryInterruptCutTheReader(now);
             _interruptsReached++;
             _lastInterruptReachedUtc = now;
+            EndTransmitRefusalLocked(now);
+            if (SpeechSubject.ProtectFromChannelStep(subject))
+            {
+                _refusalSubject = subject;
+                _refusalTicket = sounding.Tracked ? sounding.Ticket : 0;
+                _refusalUntilUtc = now.AddMilliseconds(sounding.Tracked ? SalvageCapMs : EstimateLocked(message));
+            }
 
             // The interrupt flushed the reader. Everything believed unspoken
             // is gone from its queue and must be re-queued, in order, behind
@@ -4108,6 +4171,8 @@ namespace Radios.Speech
                 // the CURRENT turn's own ticket may end the current turn.
                 OnSafetyOutcomeLocked(ticket, outcome, now);
 
+                if (ticket != 0 && ticket == _refusalTicket) EndTransmitRefusalLocked(now);
+
                 // And the alarm's own accounting, by ticket, whether or not
                 // that ticket owned the turn (blocker 2).
                 OnAlarmOutcomeLocked(ticket, outcome, now);
@@ -4586,6 +4651,9 @@ namespace Radios.Speech
             foreach (var entry in _pending.Values) entry.Timer?.Dispose();
             _pending.Clear();
             _composedOutcomes.Clear();
+
+            // The urgent warning or the discard cut a refusal being said.
+            _refusalUntilUtc = DateTime.MinValue;
 
             // Forget what was last spoken as well, so the next value after
             // an urgent warning always speaks rather than being suppressed

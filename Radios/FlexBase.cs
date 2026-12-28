@@ -15354,22 +15354,6 @@ namespace Radios
             q.Enqueue(new cwText(cwBufferState.stop), "StopCW");
         }
 
-        public void CWZeroBeat()
-        {
-            ulong freq = 0;
-            freq = FilterObj.ZeroBeatFreq();
-            Tracing.TraceLine("CWZeroBeatFreq:" + freq.ToString(), TraceLevel.Info);
-            if (freq != 0)
-            {
-                RITData r = RIT;
-                if (r.Active)
-                {
-                    r.Value = (int)((long)freq - (long)RXFrequency);
-                    RIT = r;
-                }
-                else RXFrequency = freq;
-            }
-        }
         #endregion
 
         #region parms

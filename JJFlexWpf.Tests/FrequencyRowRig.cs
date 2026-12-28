@@ -151,9 +151,13 @@ internal sealed class FrequencyRowRig
         }
     }
 
+    /// <summary>A key down with no window behind it, for a handler called directly.</summary>
+    public static KeyEventArgs KeyDown(Key key) =>
+        new(Keyboard.PrimaryDevice, new NoSource(), 0, key) { RoutedEvent = Keyboard.KeyDownEvent };
+
     public void Press(Key key, bool repeat = false)
     {
-        var e = new KeyEventArgs(Keyboard.PrimaryDevice, new NoSource(), 0, key) { RoutedEvent = Keyboard.KeyDownEvent };
+        var e = KeyDown(key);
         if (repeat)
             typeof(KeyEventArgs).GetField("_isRepeat", BindingFlags.NonPublic | BindingFlags.Instance)?.SetValue(e, true);
         PreviewKeyDown.Invoke(Row, new object[] { Row, e });

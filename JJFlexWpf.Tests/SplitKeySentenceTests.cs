@@ -120,7 +120,8 @@ public sealed class SplitKeySentenceTests : IDisposable
         var said = Said(_handlers.ToggleSplitAndAnnounce);
         Assert.Equal(new[] { false }, _asked);
         Assert.Equal(0, _rig.TXVFO);
-        Assert.Equal(new[] { Lexicon.Get("settings.split.off") }, said);
+        Assert.Equal(new[] { SliceSentence.SplitKey(_rig) }, said);
+        Assert.StartsWith(Lexicon.Get("settings.split.off"), said[0]);
     }
 
     /// <summary>Positive control: an ordinary P still toggles, and the sentence is the state read back.</summary>
@@ -128,9 +129,9 @@ public sealed class SplitKeySentenceTests : IDisposable
     public void Control_with_two_slices_P_toggles_and_says_the_state_read_back()
     {
         Slices(2, rx: 0, tx: 0);
-        Assert.Equal(new[] { Lexicon.Get("settings.split.on") }, Said(_handlers.ToggleSplitAndAnnounce));
+        Assert.StartsWith("Split on. ", Assert.Single(Said(_handlers.ToggleSplitAndAnnounce)));
         Assert.True(_rig.IsSplit);
-        Assert.Equal(new[] { Lexicon.Get("settings.split.off") }, Said(_handlers.ToggleSplitAndAnnounce));
+        Assert.StartsWith("Split off. ", Assert.Single(Said(_handlers.ToggleSplitAndAnnounce)));
         Assert.Equal(new[] { true, false }, _asked);
     }
 
@@ -141,7 +142,7 @@ public sealed class SplitKeySentenceTests : IDisposable
     /// on <see cref="ReportingRadio"/>'s fake command transport with two
     /// vendor slices (A, index 1, the transmit slice; B, index 2) and a real
     /// open <see cref="CheckPowerClaim"/>: no designation bytes go out while it
-    /// holds, and once it is released the same S says "Split on" and sends
+    /// holds, and once it is released the same S says split on and sends
     /// B's designation.
     /// </summary>
     [Fact]
@@ -192,7 +193,7 @@ public sealed class SplitKeySentenceTests : IDisposable
         finally { rig.ReleaseCheckPowerClaim(claim); }
 
         Assert.False(rig.CheckHoldsTransmitter);
-        Assert.Equal(new[] { Lexicon.Get("settings.split.on") }, Said(() => handlers.SetSplitAndAnnounce(true)));
+        Assert.StartsWith("Split on. ", Assert.Single(Said(() => handlers.SetSplitAndAnnounce(true))));
         Assert.Equal(1, rig.TXVFO);
         Assert.True(rig.IsSplit);
         r.RunQueued();
@@ -212,7 +213,7 @@ public sealed class SplitKeySentenceTests : IDisposable
         int end = source.IndexOf("\n    }", start, StringComparison.Ordinal);
         string adjust = source.Substring(start, end - start);
         Assert.Contains("SetSplitAndAnnounce(true)", adjust, StringComparison.Ordinal);
-        Assert.DoesNotContain("settings.split.on", adjust, StringComparison.Ordinal);
+        Assert.DoesNotContain("settings.split.o", adjust, StringComparison.Ordinal);
         Assert.DoesNotContain("SetSplitVFOs", adjust, StringComparison.Ordinal);
     }
 }

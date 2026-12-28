@@ -281,8 +281,10 @@ namespace Radios.Speech
         /// <summary>
         /// What a split key answered (#1468 repair 1): the split state read
         /// back after the request, or why the request changed nothing (only
-        /// one slice, no transmit slice, transmit unavailable here). The newest
-        /// answer covers an unheard older one.
+        /// one slice, no transmit slice, transmit unavailable here); and which
+        /// slice is active or transmits after any key or menu row that changes
+        /// one, split said with it (#1547). The newest answer covers an
+        /// unheard older one.
         /// </summary>
         public const string Split = "split";
 
@@ -407,6 +409,12 @@ namespace Radios.Speech
         /// settle moment, never by a call site of its own (#510).
         /// </summary>
         public const string ConnectLead = "connect-lead";
+
+        /// <summary>
+        /// What Alt+Z did in CW (#890). It is said up to three seconds after
+        /// the key, so a second press replaces the first one's answer.
+        /// </summary>
+        public const string ZeroBeat = "zero-beat";
 
         /// <summary>
         /// How a connect attempt the operator stopped ended: "Connection
@@ -842,6 +850,19 @@ namespace Radios.Speech
         /// the newer stop covers an unheard older one.
         /// </summary>
         public const string SixtyMeterStop = "sixty-meter-stop";
+
+        /// <summary>
+        /// Ordinary transmit refusals and warnings that a channel step must
+        /// leave whole, whether queued or interrupting. Urgent speech already
+        /// owns the safety turn. Verbosity cannot tell these apart from a step.
+        /// <see cref="TransmitHold"/> is left out: a step causes those sentences
+        /// itself, and a cut one is queued speech, said again after the step.
+        /// </summary>
+        internal static bool ProtectFromChannelStep(string? subject) =>
+            (subject != ScanStartRefused && subject?.EndsWith("-refused", System.StringComparison.Ordinal) == true)
+            || subject is TuneNotKeyed or TuneAlreadyTuning or TuneStillOn or TuneKeyStranded or TuneKeyStrandedUnkeyed
+                or TransmitUnconfirmed or TransmitRadioEnded or RadioStillTransmitting or TransmitDroppedWithConnection
+                or VoxPausedAfterCut;
 
         /// <summary>
         /// The transmit holds saying what they did (the power caps, Dummy Load

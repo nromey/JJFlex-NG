@@ -1128,8 +1128,37 @@ public class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.zerobeat.requires_cw"), Radios.VerbosityLevel.Critical, true);
             return;
         }
-        rig.CWZeroBeat();
-        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.zerobeat.done"), Radios.VerbosityLevel.Terse, true);
+        _ = ZeroBeatAndSay(rig);
+    }
+
+    /// <summary>
+    /// Zero beat, then say what the radio answered and the frequency read back
+    /// shows (#890): never "Zerobeat" for one that found nothing, and never
+    /// that it did not move because nothing was heard.
+    /// </summary>
+    private async Task ZeroBeatAndSay(FlexBase rig)
+    {
+        try
+        {
+            var (outcome, hz) = await rig.ZeroBeat();
+            if (outcome == ZeroBeatOutcome.NotAdmitted) TuningHandlers?.SayTuneRefused("zero beat");
+            string? key = outcome switch
+            {
+                ZeroBeatOutcome.Moved => "settings.zerobeat.moved",
+                ZeroBeatOutcome.NoChangeReported => "settings.zerobeat.no_change_reported",
+                ZeroBeatOutcome.Refused => "settings.zerobeat.refused",
+                ZeroBeatOutcome.NothingFound => "settings.zerobeat.nothing_found",
+                _ => null,
+            };
+            if (key == null) return;
+            string where = TuningHandlers?.FormatFreqForSpeech(hz) ?? "";
+            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(key, ("frequency", where)),
+                Radios.VerbosityLevel.Terse, true, subject: Radios.Speech.SpeechSubject.ZeroBeat);
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroBeatAndSay: " + ex, System.Diagnostics.TraceLevel.Error);
+        }
     }
 
     #endregion
@@ -1704,17 +1733,18 @@ public class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
             return;
         }
+        bool wasSplit = rig.IsSplit;
         if (rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = rig.VFOToLetter(rig.RXVFO);
             Radios.ScreenReaderOutput.Speak(
-                removed == 1
+                SliceSentence.Released(rig, removed == 1
                     ? Radios.Lexicon.Get("settings.slice.released_extras_one",
                         ("removed", removed), ("keptLetter", keptLetter))
                     : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)),
+                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
                 Radios.VerbosityLevel.Terse, true);
         }
     }
@@ -5380,8 +5410,8 @@ public class KeyCommands
             EarconPlayer.ConfirmTone();
             // Announce the TRUE letter read back from the slice itself.
             Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get("settings.slice.active", ("letter", rig.VFOToLetter(vfo))),
-                Radios.VerbosityLevel.Terse, true);
+                SliceSentence.Active(rig), Radios.VerbosityLevel.Terse, true,
+                subject: Radios.Speech.SpeechSubject.Split);
             return;
         }
 

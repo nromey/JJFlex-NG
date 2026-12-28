@@ -113,7 +113,7 @@ public class FreqOutHandlers
     /// First press from split: save current TX into _priorSplitTxSliceIndex, set
     /// TX = RX, announce "Slice X transceive."
     /// Second press from transceive (with valid prior): restore TX to the
-    /// saved slice, announce "Split, RX slice X, TX slice Y." Clear prior.
+    /// saved slice, announce split with both sides. Clear prior.
     /// Press from transceive with no prior (or invalid prior): just
     /// re-announce "Slice X transceive" (matches today's no-op-but-safe
     /// behavior).
@@ -125,6 +125,7 @@ public class FreqOutHandlers
         if (!Rig.ValidVFO(rx)) return;
         int tx = Rig.TXVFO;
         bool currentlyTransceive = (tx == rx);
+        bool wasSplit = Rig.IsSplit;
 
         // Resolve the saved IDENTITY to a current position; the saved slice
         // may have moved (or been released) since the split was saved.
@@ -137,11 +138,7 @@ public class FreqOutHandlers
         {
             // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
             if (Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = restored)) return;
-            string rxLetter = Rig.VFOToLetter(rx);
-            string txLetter = Rig.VFOToLetter(restored);
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.split_rx_tx", ("rxLetter", rxLetter), ("txLetter", txLetter)),
-                VerbosityLevel.Terse, true);
+            SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), interrupt: true);
             _priorSplitTxSliceIndex = null;
         }
         else
@@ -152,11 +149,14 @@ public class FreqOutHandlers
                 _priorSplitTxSliceIndex = Rig.VFOToSliceIndex(tx);
             // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
             if (Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = rx)) return;
-            string letter = Rig.VFOToLetter(rx);
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.transceive", ("letter", letter)), VerbosityLevel.Terse, true);
+            SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), interrupt: true);
         }
     }
+
+    /// <summary>Says a <see cref="SliceSentence"/> (#1547); the door says whether it cuts in or waits.</summary>
+    private static void SaySlice(string sentence, bool interrupt) =>
+        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse, interrupt,
+            subject: Radios.Speech.SpeechSubject.Split);
 
     /// <summary>
     /// Toggle frequency readout on/off (Ctrl+Shift+F global hotkey).
@@ -856,7 +856,7 @@ public class FreqOutHandlers
     /// Format a frequency in Hz to a spoken string, respecting the units preference.
     /// Hz: "14.250.000", kHz: "14,225 kilohertz", MHz: "14.225 megahertz"
     /// </summary>
-    private string FormatFreqForSpeech(ulong freqHz)
+    internal string FormatFreqForSpeech(ulong freqHz)
     {
         switch (FrequencyUnits)
         {
@@ -1531,10 +1531,9 @@ public class FreqOutHandlers
             string freqSuffix = freqMhz > 0
                 ? Lexicon.Get("settings.slice.freq_suffix", ("freq", freqMhz.ToString("F3")), ("mode", Radios.ModeWords.Spoken(mode)))
                 : "";
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.with_detail",
-                    ("letter", letter), ("freqSuffix", freqSuffix), ("ownerSuffix", ownerSuffix)),
-                VerbosityLevel.Terse);
+            string arrived = Lexicon.Get("settings.slice.with_detail",
+                ("letter", letter), ("freqSuffix", freqSuffix), ("ownerSuffix", ownerSuffix));
+            SaySlice(Rig.IsSplit ? SliceSentence.WithSplit(Rig, arrived + ".") : arrived, interrupt: false);
         }
         else
         {
@@ -1559,9 +1558,7 @@ public class FreqOutHandlers
         {
             Rig.RXVFO = target;
             // Announce the TRUE letter read back from the slice itself.
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.active", ("letter", Rig.VFOToLetter(target))),
-                VerbosityLevel.Terse, true);
+            SaySlice(SliceSentence.Active(Rig), interrupt: true);
         }
         else if (radioIndex >= Rig.TotalMaxSlices)
         {
@@ -1622,10 +1619,9 @@ public class FreqOutHandlers
                 if (Rig.CanTransmit && Rig.ValidVFO(vfo))
                 {
                     // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                    bool wasSplit = Rig.IsSplit;
                     if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
-                            VerbosityLevel.Terse);
+                        SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: false);
                 }
                 e.Handled = true;
                 break;
@@ -1635,12 +1631,11 @@ public class FreqOutHandlers
                 // Transceive: set both RX and TX to current slice (formerly X)
                 if (Rig.ValidVFO(vfo))
                 {
+                    bool wasSplit = Rig.IsSplit;
                     Rig.RXVFO = vfo;
                     // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
                     if (!(Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo)))
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.slice.transceive", ("letter", Rig.VFOToLetter(vfo))),
-                            VerbosityLevel.Terse);
+                        SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), interrupt: false);
                 }
                 e.Handled = true;
                 break;
@@ -1737,9 +1732,7 @@ public class FreqOutHandlers
                     if (Rig.ValidVFO(target))
                     {
                         Rig.RXVFO = target;
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.slice.active", ("letter", Rig.VFOToLetter(target))),
-                            VerbosityLevel.Terse);
+                        SaySlice(SliceSentence.Active(Rig), interrupt: false);
                     }
                     else if (target < 8)
                     {
@@ -1941,10 +1934,9 @@ public class FreqOutHandlers
                     if (Rig.CanTransmit && Rig.ValidVFO(vfo))
                     {
                         // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                        bool wasSplit = Rig.IsSplit;
                         if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
-                            Radios.ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
-                                VerbosityLevel.Terse, true);
+                            SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: true);
                     }
                     e.Handled = true;
                 }
@@ -1956,12 +1948,11 @@ public class FreqOutHandlers
                     // just a different key, same semantic.
                     if (Rig.ValidVFO(vfo))
                     {
+                        bool wasSplit = Rig.IsSplit;
                         Rig.RXVFO = vfo;
                         // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
                         if (!(Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo)))
-                            Radios.ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.slice.transceive", ("letter", Rig.VFOToLetter(vfo))),
-                                VerbosityLevel.Terse, true);
+                            SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), interrupt: true);
                     }
                     e.Handled = true;
                 }
@@ -2011,7 +2002,7 @@ public class FreqOutHandlers
     /// the Split field's Space/Up/Down and by <c>P</c> on the frequency field
     /// in both tuning modes (#344). One implementation on purpose: two homes
     /// for one idea is this project's dominant defect, and split's wording
-    /// lives in settings.split.on / settings.split.off and nowhere else.
+    /// is <see cref="SliceSentence"/>'s and nowhere else (#1547).
     /// </summary>
     /// <remarks>
     /// <b>Which way a toggle asks</b> (#1468 repair 1): the opposite of what
@@ -2038,7 +2029,8 @@ public class FreqOutHandlers
     /// <para>When the rig refused and said why itself (an Audio Check holds
     /// the transmitter), nothing more is said.</para>
     /// <para>Otherwise the state is read back. When it is what was asked, it
-    /// is said ("Split on", "Split off"). When it is not, the reason is said
+    /// is said with the slices and their frequencies (#1547,
+    /// <see cref="SliceSentence.SplitKey"/>). When it is not, the reason is said
     /// with the tone of the state it is in: transmit is not available on this
     /// connection, no transmit slice is set (the operator's own No Transmit
     /// Slice, left alone), or only one slice is active (nothing to split
@@ -2055,7 +2047,7 @@ public class FreqOutHandlers
         bool now = GetSplitVFOs();
         string? why = now == requested || rig == null ? null : SplitRefusalSentence(rig, requested);
         ToggleFeedback.Announce("Split", now, speak: SpeakSplit,
-            sentence: why ?? Lexicon.Get(now ? "settings.split.on" : "settings.split.off"));
+            sentence: why ?? (rig != null ? SliceSentence.SplitKey(rig) : Lexicon.Get("settings.split.off")));
 
         static bool Do(Action a) { a(); return false; }
     }
@@ -2070,8 +2062,7 @@ public class FreqOutHandlers
         return null;
     }
 
-    private static void SpeakSplit(string said) =>
-        Radios.ScreenReaderOutput.Speak(said, VerbosityLevel.Terse, interrupt: true, subject: Radios.Speech.SpeechSubject.Split);
+    private static void SpeakSplit(string said) => SaySlice(said, interrupt: true);
 
     /// <summary>
     /// Split field handler — toggle split mode.
@@ -2469,10 +2460,9 @@ public class FreqOutHandlers
             if (Rig.ValidVFO(vfo))
             {
                 // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                bool wasSplit = Rig.IsSplit;
                 if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
-                        VerbosityLevel.Terse, true);
+                    SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: true);
             }
             e.Handled = true;
             return;
@@ -2517,9 +2507,9 @@ public class FreqOutHandlers
             if (target >= 0)
             {
                 // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                bool wasSplit = Rig.IsSplit;
                 if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = target))
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.slice.transmit", ("letter", ch)), VerbosityLevel.Terse, true);
+                    SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: true);
             }
             else
             {
@@ -2566,10 +2556,9 @@ public class FreqOutHandlers
         if (!Rig.ValidVFO(next)) return;
 
         // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+        bool wasSplit = Rig.IsSplit;
         if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = next)) return;
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(next))),
-            VerbosityLevel.Terse, true);
+        SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: true);
     }
 
     #endregion
@@ -3103,6 +3092,7 @@ public class FreqOutHandlers
         }
         if (switchTo < 0) return;
 
+        bool wasSplit = Rig.IsSplit;
         // Move TX away from the slice being removed if needed
         if (Rig.CanTransmit && toRemove == Rig.TXVFO)
             Rig.TXVFO = switchTo;
@@ -3110,8 +3100,8 @@ public class FreqOutHandlers
         if (Rig.RemoveSlice(toRemove))
         {
             Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.released",
-                    ("letter", removedLetter), ("count", countBefore - 1)),
+                SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
+                    ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
                 VerbosityLevel.Terse, true);
         }
         else
@@ -3132,17 +3122,18 @@ public class FreqOutHandlers
                 Lexicon.Get("settings.slice.only_one_active"), VerbosityLevel.Terse, interrupt: true);
             return;
         }
+        bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
             Radios.ScreenReaderOutput.Speak(
-                removed == 1
+                SliceSentence.Released(Rig, removed == 1
                     ? Lexicon.Get("settings.slice.released_extras_one",
                         ("removed", removed), ("keptLetter", keptLetter))
                     : Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)),
+                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
                 VerbosityLevel.Terse, interrupt: true);
         }
     }
@@ -4189,13 +4180,14 @@ public class FreqOutHandlers
             ("band", BandDisplayName(band)));
 
     /// <summary>
-    /// Band memory — remembers last frequency per band per mode.
+    /// Band memory — remembers the last place on each band, frequency and
+    /// mode together (#1543).
     /// Loaded when radio connects, saved when band changes.
     /// </summary>
     public BandMemory? BandMem { get; set; }
 
     /// <summary>
-    /// When true, band jumps save/recall frequency per band+mode.
+    /// When true, band jumps save and recall the last place on each band.
     /// When false, band jumps always go to band center.
     /// </summary>
     public bool BandMemoryEnabled { get; set; } = true;
@@ -4316,8 +4308,9 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Jump to a specific band. Uses band memory to restore last frequency
-    /// for the current mode on that band.
+    /// Jump to a specific band: back to the last place on it, in the mode used
+    /// there (#1543, ruled by Noel 2026-12-27), or the band's default place with
+    /// nothing remembered.
     /// </summary>
     /// <param name="targetBand">The band.</param>
     /// <param name="target">Which slice moves (#1429 repair round): the shown
@@ -4330,12 +4323,19 @@ public class FreqOutHandlers
         // Save current frequency to band memory before jumping
         if (BandMemoryEnabled) SaveCurrentToBandMemory(target);
 
-        string mode = Rig.Mode ?? "USB";
+        string mode = Rig.ModeTunedBy(target) ?? "USB";
+        // The mode remembered with the band's place, put back after the tune.
+        // A mode this radio does not have is left alone (band memory is the
+        // operator's, not one radio's).
+        string? remembered = null;
         ulong targetFreq;
 
         if (BandMemoryEnabled && BandMem != null)
         {
-            targetFreq = BandMem.GetFrequency(targetBand, mode);
+            remembered = BandMem.Spot(targetBand)?.Mode;
+            if (string.IsNullOrWhiteSpace(remembered) || !ModeCycle.Contains(ModeCycle.KnownModes(Rig.RadioModeList), remembered))
+                remembered = null;
+            targetFreq = BandMem.GetFrequency(targetBand, remembered ?? mode);
         }
         else
         {
@@ -4361,7 +4361,14 @@ public class FreqOutHandlers
         // Catches stale band memory, including the centre-frequency USB dials
         // the old channel stops saved, and leaves a correct dial alone.
         if (targetBand == Bands.BandNames.m60)
-            targetFreq = SixtyMeterChannels.SnapToDial(License?.Country ?? "US", targetFreq, mode);
+        {
+            string country = License?.Country ?? "US";
+            targetFreq = SixtyMeterChannels.SnapToDial(country, targetFreq, remembered ?? mode);
+            // 60 m keeps its own mode rules: a remembered mode the place does
+            // not allow becomes the one it needs.
+            if (remembered != null)
+                remembered = SixtyMeterChannels.GetModeCorrection(country, targetFreq, remembered)?.RequiredMode ?? remembered;
+        }
 
         // Only an admitted tune names its arrival, moves the band memory or
         // asks 60 m for its mode, the rule SayTypedTuneAnswer states: a band
@@ -4395,12 +4402,19 @@ public class FreqOutHandlers
         var jump = BandJumpOutcome(bandName, freqStr,
             targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode,
             BandWordComesFirst(targetBand));
-        if (jump.Correction != null && Rig != null)
+        if (jump.Correction != null && Rig != null && (remembered == null || remembered == jump.Correction.RequiredMode))
         {
-            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt));
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction,
+                Radios.Speech.SpeechIntent.Interrupt, target));
         }
         else
+        {
+            // Asked behind the tune, so it comes after the radio's own choice
+            // of mode for the band, whose report arrives later still.
+            if (remembered != null && Rig is { } rig) _window.AskRadioForMode(() => rig.RequestModeForTune(remembered, target));
             Radios.ScreenReaderOutput.Speak(jump.Arrival, VerbosityLevel.Terse, interrupt: true);
+        }
+        _bandArrival = (targetFreq, _window.ModeChoices);
         EarconPlayer.BandBoundaryBeep();
 
         // Save band memory
@@ -4507,17 +4521,26 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Save the current frequency to band memory for the current band+mode.
+    /// Where the last band jump landed, and how many modes had been chosen by
+    /// then. Still there with no mode chosen since, the operator has only passed
+    /// through: a place the jump chose, in a mode the radio may not have
+    /// reported yet, is not a place he left (#1543).
+    /// </summary>
+    private (ulong Hz, int ModeChoices)? _bandArrival;
+
+    /// <summary>
+    /// Save the current frequency and mode as the last place on its band.
     /// </summary>
     private void SaveCurrentToBandMemory(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (BandMem == null || Rig == null || GetRXFrequency == null) return;
 
         if (FrequencyOf(target) is not ulong freq) return;
+        if (_bandArrival == (freq, _window.ModeChoices)) return;
         var bandInfo = Bands.Query(freq);
         if (bandInfo == null) return;
 
-        string mode = Rig.Mode ?? "USB";
+        string mode = Rig.ModeTunedBy(target) ?? "USB";
         BandMem.SetFrequency(bandInfo.Band, mode, freq);
     }
 

@@ -208,7 +208,16 @@ namespace Radios
             public BriefingUtterance Utterance { get; }
             public object Attempt { get; }
             public bool WindowGone { get; set; }
+
+            /// <summary>Run once the ending has been said; goes with it when it is dropped or replaced (#1550).</summary>
+            public Action? Behind;
+
+            /// <summary>Home's arrival, said in the same hearing (<see cref="HoldArrivalForReturn"/>). Null when none waits.</summary>
+            public string? Arrival { get; set; }
         }
+
+        /// <summary>Home's arrival has waited behind a cancelled connect's ending (#1550). The launch greeting is over then.</summary>
+        private bool _arrivalWaited;
         private readonly List<ConnectFact> _facts = new();
         private readonly List<string> _reference = new();
 
@@ -621,6 +630,62 @@ namespace Radios
         }
 
         /// <summary>
+        /// Home's arrival joins the cancelled connect's ending still waiting
+        /// for the operator to come back, so the return is one hearing: how
+        /// the connect ended, then where they are (#1550). The caller has
+        /// found another program in front. Asked twice, the newer arrival is
+        /// kept. It is said at the ending's own level, speech set to Off
+        /// included: on its own the cancelled connect would not say where they are.
+        /// </summary>
+        /// <param name="behind">Run when the two have been said, for what belongs
+        /// behind Home's arrival; never, when this ending is dropped instead.</param>
+        /// <returns>False, with nothing kept, when no ending is waiting: the
+        /// caller then says the arrival itself.</returns>
+        public bool HoldArrivalForReturn(string arrival, Action? behind = null)
+        {
+            lock (_gate)
+            {
+                if (_carried == null) return false;
+                _carried.Arrival = arrival;
+                _carried.Behind = behind ?? _carried.Behind;
+                _arrivalWaited = true;
+            }
+            Tracing.TraceLine("ConnectBriefing: another program is in front - Home's arrival waits, joined to the cancelled connect's sentence",
+                System.Diagnostics.TraceLevel.Info);
+            return true;
+        }
+
+        /// <summary>
+        /// The welcome can arrive before the cancellation. Move that hold to
+        /// the same ending as a later welcome before the flow releases it.
+        /// </summary>
+        public void HoldPendingArrivalForReturn(Action behind)
+        {
+            lock (_gate)
+            {
+                if (_heldArrival is { } arrival && HoldArrivalForReturn(arrival.Text, behind))
+                    _heldArrival = null;
+            }
+        }
+
+        /// <summary>
+        /// Whether a launch greeting that was cut may still be said again:
+        /// not while a cancelled connect's ending waits with another program
+        /// in front, and not once Home's arrival has waited with it (#1550).
+        /// </summary>
+        /// <param name="inFront">Whether a window of ours holds the foreground.</param>
+        internal bool GreetingStillWanted(Func<bool> inFront)
+        {
+            bool carrying;
+            lock (_gate)
+            {
+                if (_arrivalWaited) return false;
+                carrying = _carried != null;
+            }
+            return !carrying || inFront();
+        }
+
+        /// <summary>
         /// The shell's landing says the carried ending now. Only when its
         /// window is gone; once: true only when this call said it. The caller
         /// is the guarded landing, which has already checked the foreground
@@ -635,9 +700,12 @@ namespace Radios
                 if (_carried != null && _carried.WindowGone) carried = TakeCarriedLocked();
             }
             if (carried == null) return false;
-            Tracing.TraceLine($"ConnectBriefing: saying the carried '{carried.Utterance.Text}' {by}",
+            var said = carried.Utterance;
+            if (carried.Arrival != null) said = said with { Text = $"{said.Text}. {carried.Arrival}." };
+            Tracing.TraceLine($"ConnectBriefing: saying the carried '{said.Text}' {by}",
                 System.Diagnostics.TraceLevel.Info);
-            EmitAsserting(carried.Utterance);
+            EmitAsserting(said);
+            carried.Behind?.Invoke();
             return true;
         }
 

@@ -112,12 +112,12 @@ public sealed class ReplayedArrivalLandingTests : IDisposable
     /// </summary>
     private void ParkProductionArrival()
     {
-        var m = typeof(MainWindow).GetMethod("RequestWelcomeArrival", BindingFlags.Static | BindingFlags.NonPublic);
+        var m = typeof(MainWindow).GetMethod("RequestWelcomeArrival", Any);
         Assert.True(m != null, "production entry MainWindow.RequestWelcomeArrival is missing");
         Assert.False(ConnectBriefing.Current.InFlight,
             "Refusing: a connect flight is open on the process briefing, so the arrival would be held, not spoken");
         string text = ArrivalText;
-        Put("_pendingArrival", (Func<bool>)(() => (bool)m!.Invoke(null, new object?[] { text, null })!));
+        Put("_pendingArrival", (Func<bool>)(() => (bool)m!.Invoke(_main, new object?[] { text, null })!));
     }
 
     /// <summary>The recorded speech events since <see cref="Listen"/>, after the salvage window.</summary>

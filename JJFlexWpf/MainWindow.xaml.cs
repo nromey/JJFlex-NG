@@ -716,9 +716,7 @@ public partial class MainWindow : UserControl
         // the first announcement that does survive, so the notice rides
         // directly behind it — and inherits the advisory-parking policy for
         // free rather than inventing a second one.
-        string? runningNotice = null;
-        try { runningNotice = Radios.RunningCostRegister.DescribeNotableForSpeech(); }
-        catch { /* never let a diagnostics read cost somebody their arrival announcement */ }
+        string? runningNotice = ReadRunningNotice();
 
         // #1306: the no-callsign reminder is decided here, once per launch.
         // When it takes the turn now, Home's focus grab and arrival wait
@@ -760,27 +758,54 @@ public partial class MainWindow : UserControl
     /// Home's arrival at the welcome, and the running-instrumentation notice
     /// behind it. True only when the where-you-are sentence was admitted for
     /// speech now (<see cref="Radios.ConnectBriefing.RequestHomeArrival"/>):
-    /// not when it is held for a connect settle, and not when the operator's
-    /// verbosity setting keeps it back.
+    /// not when it is held for a connect settle, not when it waits for the
+    /// operator to come back from another program (#1550), and not when the
+    /// operator's verbosity setting keeps it back.
     /// </summary>
-    private static bool RequestWelcomeArrival(string message, string? runningNotice)
+    private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
-        var briefing = Radios.ConnectBriefing.Current;
-        bool admitted = briefing.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
-        if (runningNotice != null)
-        {
-            // Critical because the operator did not ask and cannot see it.
-            // Brief at connect because "Recording is on." is the part that
-            // changes what they do next; the rest is reference.
-            briefing.Note(new Radios.ConnectFact(
-                Radios.ConnectFactKind.RunningInstrumentation,
-                runningNotice,
-                Radios.Lexicon.Get("logging.running.startup_brief"),
-                Radios.VerbosityLevel.Critical,
-                Radios.Speech.SpeechSubject.RunningInstrumentation));
-        }
+        // Read again when it is said: the recording may have ended or begun by then.
+        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn)) return false;
+        bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
+        NoteRunningInstrumentation(runningNotice);
         return admitted;
     }
+
+    private static void NoteInstrumentationOnReturn() => NoteRunningInstrumentation(ReadRunningNotice());
+
+    private static string? ReadRunningNotice()
+    {
+        try { return Radios.RunningCostRegister.DescribeNotableForSpeech(); }
+        catch { return null; /* never let a diagnostics read cost somebody their arrival announcement */ }
+    }
+
+    private static void NoteRunningInstrumentation(string? runningNotice)
+    {
+        if (runningNotice == null) return;
+        // Critical because the operator did not ask and cannot see it.
+        // Brief at connect because "Recording is on." is the part that
+        // changes what they do next; the rest is reference.
+        Radios.ConnectBriefing.Current.Note(new Radios.ConnectFact(
+            Radios.ConnectFactKind.RunningInstrumentation,
+            runningNotice,
+            Radios.Lexicon.Get("logging.running.startup_brief"),
+            Radios.VerbosityLevel.Critical,
+            Radios.Speech.SpeechSubject.RunningInstrumentation));
+    }
+
+    /// <summary>
+    /// Home's where-you-are sentence after a connect cancelled with another
+    /// program now in front: nothing is said over that program, and the
+    /// sentence joins the cancelled one for the return (#1550). False, and the
+    /// caller says it, in every other case.
+    /// </summary>
+    private bool ArrivalWaitsForReturn(string sentence, Action? behind = null) =>
+        AwayWithACancelledConnect() && Radios.ConnectBriefing.Current.HoldArrivalForReturn(sentence, behind);
+
+    /// <summary>A cancelled connect's sentence waits, and another program is in front.</summary>
+    private bool AwayWithACancelledConnect() =>
+        Radios.ConnectBriefing.Current.CarriedState != Radios.ConnectBriefing.CarriedEndingState.None
+        && ForegroundForTheCarriedSentence() == Radios.CarriedLanding.Front.Elsewhere;
 
     /// <summary>
     /// Sprint 22 Phase 8: Speak radio status after connect. Delayed 1.5s to let
@@ -2419,6 +2444,10 @@ public partial class MainWindow : UserControl
         _connectQuiet.Close();
         Tracing.TraceLine("ConnectQuiet: finish - no power-on, running the return-to-app landing",
             TraceLevel.Info);
+        // The welcome may already be waiting for this flow to finish. While
+        // away, give it to the cancellation before either landing can speak.
+        if (AwayWithACancelledConnect())
+            Radios.ConnectBriefing.Current.HoldPendingArrivalForReturn(NoteInstrumentationOnReturn);
         // #1453: a cancelled connect's sentence, through the guarded landing
         // and ahead of the held arrival it releases.
         SayCarriedAtConfirmedLanding("by the flow's landing");
@@ -2797,6 +2826,15 @@ public partial class MainWindow : UserControl
                 TakeArrivalJustReplayed();   // spent by this landing, though it says nothing
                 return;
             }
+
+            // A connect cancelled with another program now in front (#1550):
+            // the operator stays there. No focus, no foreground and no words;
+            // the welcome's own arrival, so the return says the same whichever
+            // way the connect was started, waits for them to come back.
+            if (RigControl == null && AwayWithACancelledConnect()
+                && (TakeArrivalJustReplayed()
+                    || ArrivalWaitsForReturn(Radios.Lexicon.Get("connect.home.arrival_no_radio"))))
+                return;
 
             // The failsafe's rescue announcement, spoken only once the guard
             // above has passed: a landing that proceeds after a forced scope
@@ -9543,10 +9581,12 @@ public partial class MainWindow : UserControl
             // A channel stop, or the segment on a mode already permitted
             // there. Unchanged from before #312.
             if (stop.ChannelMode != null) AskRadioForMode(() => RigControl.Mode = stop.ChannelMode);
-            // Queue, not interrupt, exactly as before; keyed so a newer stop
-            // retires an unheard older one rather than both being rescued
-            // after an interrupt.
-            ScreenReaderOutput.Speak(stop.Arrival, Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Terse,
+            // Interrupt, as the band step does (#1546): queued, the sentence
+            // was withdrawn with the one the key press had just cut short, and
+            // about every other channel was never said. Keyed so a newer stop
+            // retires an unheard older one. A transmit warning or refusal is
+            // not cut. A blocked stop is skipped because it can go stale.
+            ScreenReaderOutput.SpeakYieldingToSafety(stop.Arrival, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.SixtyMeterStop);
             return;
         }
@@ -9556,7 +9596,7 @@ public partial class MainWindow : UserControl
         // mode was not changed. "Mode set" is never claimed, because nothing
         // here hears the radio agree.
         AskRadioForMode(() => Radios.SixtyMeterModeDelivery.Deliver(RigControl, stop.Arrival, stop.Correction,
-            Radios.Speech.SpeechIntent.Queue));
+            Radios.Speech.SpeechIntent.Interrupt));
     }
 
     #endregion

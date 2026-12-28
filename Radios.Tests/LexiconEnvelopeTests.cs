@@ -4193,6 +4193,19 @@ namespace Radios.Tests
                 "settings.offset.size_digit_limit",
                 "settings.offset.size_entry_required",
                 "settings.offset.write_unavailable",
+                // 4.3 repair 3 (2026-12-27), #1547: which slice is active and which
+                // transmits, with split. Ruled shapes, for Codex to settle.
+                "settings.slice.active_at",
+                "settings.slice.at_frequency",
+                "settings.slice.split_transmit_on",
+                "settings.slice.transceive_at",
+                "settings.slice.transmit_at",
+                // #890: what Alt+Z did in CW.
+                "settings.zerobeat.moved",
+                "settings.zerobeat.no_change_reported",
+                "settings.zerobeat.nothing_found",
+                "settings.zerobeat.refused",
+                "settings.split.on_both_sides",
                 // Junk box batch 34 (2026-12-15), #1364: a CW message key that
                 // would send nothing says so instead of "Sending". DRAFT.
                 "settings.cw.not_sent_break_in_off",
@@ -5021,7 +5034,12 @@ namespace Radios.Tests
             // classified from the start.
             // One fewer (2955 to 2954): FlexLib 4.3.19 track B repair 5 reworded
             // and classified settings.firmware.transfer_fault.
-            Assert.Equal(2954, unclassified);
+            // Five fewer (2954 to 2949): #1547 retired settings.slice.active,
+            // split_rx_tx, transceive and transmit, and settings.split.on, for
+            // sentences that carry the frequency and are classified from the start.
+            // One fewer (2949 to 2948): #890 retired settings.zerobeat.done, said
+            // whether or not anything was found.
+            Assert.Equal(2948, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

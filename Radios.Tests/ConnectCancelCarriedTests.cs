@@ -140,6 +140,39 @@ namespace Radios.Tests
             Assert.True(b.IsCarrying, "it waits for the guarded landing");
         }
 
+        /// <summary>#1550: with another program in front, Home's arrival waits and
+        /// the return is one utterance; nothing waits when nothing is carried.</summary>
+        [Fact]
+        public void An_arrival_held_for_the_return_is_said_in_the_cancels_own_utterance()
+        {
+            var b = New();
+            Assert.False(b.HoldArrivalForReturn("Home"), "nothing carried: the caller says it");
+            Assert.True(b.GreetingStillWanted(() => false), "an ordinary start keeps its greeting wherever the operator is");
+
+            CancelledAndGone(b);
+            Assert.True(b.GreetingStillWanted(() => true), "cancelled with a window of ours in front: as before");
+            Assert.False(b.GreetingStillWanted(() => false));
+            Assert.True(b.HoldArrivalForReturn("Home"));
+            Assert.Empty(_spoken);
+
+            Assert.True(b.SayCarriedAtLanding("the return"));
+            Assert.Equal(new[] { Cancelled + ". Home." }, Texts);
+            Assert.Equal(SpeechSubject.ConnectCancelled, _spoken[0].Subject);
+            Assert.False(b.GreetingStillWanted(() => true), "the greeting is over once the arrival has waited");
+        }
+
+        /// <summary>#1550: a new connect ends the waiting arrival with its ending.</summary>
+        [Fact]
+        public void A_new_door_drops_a_held_arrival_with_the_ending()
+        {
+            var b = New();
+            CancelledAndGone(b);
+            Assert.True(b.HoldArrivalForReturn("Home"));
+            b.DropCarried("a new door");
+            Assert.False(b.SayCarriedAtLanding("a later landing"));
+            Assert.Empty(_spoken);
+        }
+
         /// <summary>Codex, 136035d11: the Connecting window's thread can publish
         /// late, after a newer attempt has begun; that ending describes nothing
         /// the operator is in now.</summary>

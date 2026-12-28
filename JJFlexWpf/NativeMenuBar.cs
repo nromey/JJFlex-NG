@@ -1452,16 +1452,17 @@ public partial class NativeMenuBar : IDisposable
         if (Rig == null) { SpeakNoRadio(); return; }
         int before = Rig.MyNumSlices;
         if (before <= 1) { SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.only_one_active")); return; }
+        bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
             EarconPlayer.MuteAllOnTone();
             int removed = before - 1;
             string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
-            SpeakAfterMenuClose(removed == 1
+            SpeakAfterMenuClose(SliceSentence.Released(Rig, removed == 1
                 ? Radios.Lexicon.Get("settings.slice.released_extras_one",
                     ("removed", removed), ("keptLetter", keptLetter))
                 : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                    ("removed", removed), ("keptLetter", keptLetter)));
+                    ("removed", removed), ("keptLetter", keptLetter)), wasSplit));
         }
     }
 
@@ -1651,9 +1652,10 @@ public partial class NativeMenuBar : IDisposable
             // #1177 (rulings repair 1): the radio refuses to release the active
             // or the transmit slice, so move them off it first, exactly as
             // Release Active Slice does; until now this row only said it failed.
+            bool wasSplit = rig.IsSplit;
             MoveOffBeforeRelease(rig, toRemove);
             SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                ? Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1))
+                ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1)), wasSplit)
                 : Radios.Lexicon.Get("settings.slice.release_failed"), rig, noiseAnswer);
         });
     }
@@ -2612,7 +2614,7 @@ public partial class NativeMenuBar : IDisposable
                         // sentence once the menu has closed, as the mode rows do (#1117).
                         var noiseAnswer = _window.Noise.HoldModeAnswer();
                         rig.RXVFO = sliceNum;
-                        string sentence = Radios.Lexicon.Get("settings.slice.active", ("letter", rig.VFOToLetter(sliceNum)));
+                        string sentence = SliceSentence.Active(rig);
                         _window.Dispatcher.BeginInvoke(() => MenuModeSentence.SayWhenTheMenuHasClosed(
                             sentence,
                             stillCurrent: () => ReferenceEquals(Rig, rig) && rig.RXVFO == sliceNum,
@@ -2676,9 +2678,11 @@ public partial class NativeMenuBar : IDisposable
                         // click and joined to "Slice B released", as the Selection
                         // rows do; it was said before that sentence and again after.
                         var noiseAnswer = _window.Noise.HoldModeAnswer();
+                        bool wasSplit = rig.IsSplit;
                         MoveOffBeforeRelease(rig, toRemove);
                         SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                            ? Radios.Lexicon.Get("settings.slice.released", ("letter", removedLetter), ("count", countBefore - 1))
+                            ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
+                                ("letter", removedLetter), ("count", countBefore - 1)), wasSplit)
                             : Radios.Lexicon.Get("settings.slice.cannot_release_this"), rig, noiseAnswer);
                     }
                 });
@@ -2702,14 +2706,14 @@ public partial class NativeMenuBar : IDisposable
                         () =>
                         {
                             if (Rig == null || !Rig.ValidVFO(sliceNum)) { SpeakNoRadio(); return; }
+                            bool wasSplit = Rig.IsSplit;
                             if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = sliceNum))
                             {
                                 // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
                                 SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
                                 return;
                             }
-                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.transmit",
-                                ("letter", Rig.VFOToLetter(sliceNum))));
+                            SpeakAfterMenuClose(SliceSentence.Transmit(Rig, wasSplit), subject: Radios.Speech.SpeechSubject.Split);
                         },
                         () => Rig?.TXVFO == sliceNum);
                 }
