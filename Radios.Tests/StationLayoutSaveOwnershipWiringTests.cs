@@ -330,9 +330,9 @@ namespace Radios.Tests
             string assembled = template.Replace("{action}", action);
             Assert.Contains("{action}", template);
             Assert.Contains(verb, assembled);
-            // Ruled 2026-10-19 (Q4, Q5): the full application name, and the
-            // tab called what NVDA reads for it.
-            Assert.Contains("JJ Flexible Radio Access", assembled);
+            // Ruled 2026-12-27 (#851): the short name. Ruled 2026-10-19 (Q5):
+            // the tab called what NVDA reads for it.
+            Assert.Contains("JJ Flexible", assembled);
             Assert.Contains("Settings, under Per-radio settings", assembled);
             Assert.DoesNotContain("under Radios", assembled);
             Assert.DoesNotContain("replace", assembled);

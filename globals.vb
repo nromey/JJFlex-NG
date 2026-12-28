@@ -1318,7 +1318,7 @@ Module globals
             ' the setting is quietly back where it was.
             Radios.OperationFailure.Report(Radios.FailureKind.SettingNotSaved,
                 "Your diagnostic settings could not be saved",
-                "The change is in effect right now, but it will not be there the next time you start JJ Flexible Radio Access. " &
+                "The change is in effect right now, but it will not be there the next time you start JJ Flexible. " &
                 "Something stopped the settings file from being written.")
         End If
 
@@ -1418,7 +1418,7 @@ Module globals
         If Not DiagnosticsSettings.Save(BaseConfigDir) Then
             Radios.OperationFailure.Report(Radios.FailureKind.SettingNotSaved,
                 "Your crash report setting could not be saved",
-                "The change is in effect right now, but it will not be there the next time you start JJ Flexible Radio Access. " &
+                "The change is in effect right now, but it will not be there the next time you start JJ Flexible. " &
                 "Something stopped the settings file from being written.")
         End If
         Tracing.TraceLine("CrashRetention: unresolved reports past their grace = " &
@@ -1435,7 +1435,7 @@ Module globals
         If Not DiagnosticsSettings.Save(BaseConfigDir) Then
             Radios.OperationFailure.Report(Radios.FailureKind.SettingNotSaved,
                 "Your spoken transcript setting could not be saved",
-                "The change is in effect right now, but it will not be there the next time you start JJ Flexible Radio Access. " &
+                "The change is in effect right now, but it will not be there the next time you start JJ Flexible. " &
                 "Something stopped the settings file from being written.")
         End If
         Try
@@ -1452,7 +1452,7 @@ Module globals
         If Not DiagnosticsSettings.Save(BaseConfigDir) Then
             Radios.OperationFailure.Report(Radios.FailureKind.SettingNotSaved,
                 "Your meter stream setting could not be saved",
-                "The change is in effect right now, but it will not be there the next time you start JJ Flexible Radio Access. " &
+                "The change is in effect right now, but it will not be there the next time you start JJ Flexible. " &
                 "Something stopped the settings file from being written.")
         End If
         Try
@@ -5527,7 +5527,7 @@ Module globals
                     Radios.OperationFailure.Report(
                         Radios.FailureKind.ConnectFailed,
                         $"The connection to {failedName} failed",
-                        "JJ Flexible Radio Access recorded the whole connection attempt. Sending that " &
+                        "JJ Flexible recorded the whole connection attempt. Sending that " &
                         "record is the fastest way to find out why.")
                 End If
 
@@ -6801,7 +6801,7 @@ RadioConnected:
             If Not String.IsNullOrWhiteSpace(radioName) Then
                 Radios.ScreenReaderOutput.SpeakAndWait("Disconnecting from " & radioName & ", goodbye")
             Else
-                Radios.ScreenReaderOutput.SpeakAndWait("Closing JJ Flexible Radio Access, goodbye")
+                Radios.ScreenReaderOutput.SpeakAndWait("Closing JJ Flexible, goodbye")
             End If
         Catch ex As Exception
             ' Never let the farewell stop the exit.

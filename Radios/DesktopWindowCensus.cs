@@ -603,7 +603,7 @@ namespace Radios
                 : Lexicon.Get("leader.windows.title", ("count", count));
 
         /// <summary>
-        /// "3. Select Radio. JJ Flexible Radio Access, this program. Has the
+        /// "3. Select Radio. JJ Flexible, this program. Has the
         /// keyboard, a dialog blocking the rest of its program."
         /// </summary>
         public static string Row(DesktopWindowRecord w, int index)

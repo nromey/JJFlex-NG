@@ -125,7 +125,7 @@ namespace Radios
             // sentences keep H17's rate and H18's window, which the approved
             // draft predates, so those sentences are DRAFT. No aligned
             // columns: an aligned block is a table.
-            "lines that begin 'txMeters: state=' are JJ Flexible Access's transmit readings. One is written"
+            "lines that begin 'txMeters: state=' are JJ Flexible's transmit readings. One is written"
             + " when a meter reading arrives while the radio is transmitting or tuning, at most once a second"
             + " while transmitting and at most four times a second while tuning. Every value on the line comes"
             + " from the current transmission or tune, which starts when the radio reports that it is"

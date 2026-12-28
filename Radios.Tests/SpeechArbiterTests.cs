@@ -829,7 +829,7 @@ namespace Radios.Tests
 
         /// <summary>The launch greeting, ahead of the discovery narration at every start.</summary>
         private const string Greeting =
-            "JJ Flexible Radio Access. Press F1 on any control for help, "
+            "JJ Flexible. Press F1 on any control for help, "
             + "or Control slash to find a command.";
 
         /// <summary>The 300-character courtesy the old bound gave thirty seconds, verbatim from the day.</summary>

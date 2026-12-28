@@ -122,7 +122,7 @@ public sealed class ProfileWindowTests : IDisposable
     {
         var asked = new List<string>();
         var was = NativeMenuBar.ConfirmProfileDelete;
-        NativeMenuBar.ConfirmProfileDelete = name => { asked.Add(name); return answer; };
+        NativeMenuBar.ConfirmProfileDelete = (name, kind) => { asked.Add($"{kind} {name}"); return answer; };
         try
         {
             var (error, said) = Press(c => c.OnDelete(new Profile_t("Contest", type, false)));
@@ -159,7 +159,7 @@ public sealed class ProfileWindowTests : IDisposable
         OurRadio();
         var row = new Profile_t("Contest", Radios.ProfileTypes.global, false);
         var was = NativeMenuBar.ConfirmProfileDelete;
-        NativeMenuBar.ConfirmProfileDelete = _ =>
+        NativeMenuBar.ConfirmProfileDelete = (_, _) =>
         {
             if (change == "current") typeof(Radio).GetField("_profileGlobalSelection", Any)!.SetValue(_r.Radio, "Contest");
             if (change == "gone") RadioHas("_profileGlobalList", "Default");
@@ -185,7 +185,7 @@ public sealed class ProfileWindowTests : IDisposable
         OurRadio();
         var was = NativeMenuBar.ConfirmProfileDelete;
         if (atWriter) _r.Transport.AtTheGate = _ => Declare(RadioOwnership.SomeoneElses);
-        NativeMenuBar.ConfirmProfileDelete = _ =>
+        NativeMenuBar.ConfirmProfileDelete = (_, _) =>
         {
             if (!atWriter) Declare(RadioOwnership.SomeoneElses);
             return true;
@@ -254,12 +254,31 @@ public sealed class ProfileWindowTests : IDisposable
 
     private const string Serial = "1557-1557-1557-1557";
 
+    /// <summary>#1557: one name in two kinds must not sound the same in the question.</summary>
+    [Theory]
+    [InlineData(Radios.ProfileTypes.global, "settings.restore_export.not_put_back.kind_global")]
+    [InlineData(Radios.ProfileTypes.tx, "settings.restore_export.not_put_back.kind_tx")]
+    [InlineData(Radios.ProfileTypes.mic, "settings.restore_export.not_put_back.kind_mic")]
+    public void The_delete_question_names_the_kind_of_the_profile_that_was_picked(Radios.ProfileTypes type, string kindKey)
+    {
+        OurRadio();
+        RadioHas("_profileTXList", "Contest");
+        RadioHas("_profileMICList", "Contest");
+        var (_, _, asked) = Delete(answer: false, type);
+        Assert.Equal(new[] { $"{type} Contest" }, asked);
+
+        string body = NativeMenuBar.ProfileDeleteBody("Contest", type);
+        Assert.Equal(Lexicon.Get("settings.profile.delete_body_with_kind", ("kind", Lexicon.Get(kindKey)), ("profile", "Contest")), body);
+        Assert.Contains(Lexicon.Get(kindKey) + " profile named Contest", body);
+        Assert.DoesNotContain("{", body);
+    }
+
     [Fact]
     public void Deleting_a_profile_answered_no_sends_nothing_and_says_nothing()
     {
         OurRadio();
         var (error, said, asked) = Delete(answer: false);
-        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Equal(new[] { "global Contest" }, asked);
         Assert.Null(error);
         Assert.Empty(said);
         Assert.Empty(Sent("profile global"));
@@ -270,7 +289,7 @@ public sealed class ProfileWindowTests : IDisposable
     {
         OurRadio();
         var (error, said, asked) = Delete(answer: true);
-        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Equal(new[] { "global Contest" }, asked);
         Assert.Null(error);
         Assert.Equal(new[] { Lexicon.Get("settings.profile.deleted", ("profile", "Contest")) }, said);
         Assert.Equal(new[] { "profile global delete \"Contest\"" }, Sent("profile global"));
@@ -281,7 +300,7 @@ public sealed class ProfileWindowTests : IDisposable
     {
         OurRadio(dropsIt: false);
         var (error, said, asked) = Delete(answer: true);
-        Assert.Equal(new[] { "Contest" }, asked);
+        Assert.Equal(new[] { "global Contest" }, asked);
         Assert.Equal(Lexicon.Get("settings.profile.delete_failed", ("profile", "Contest")), error);
         Assert.Empty(said);
     }

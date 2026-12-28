@@ -477,6 +477,7 @@ Radios.Tests.ProfileIntentMenuTests : station-connect
 Radios.Tests.ProfileStewardshipProductionInputTests : station-connect
 Radios.Tests.ProfileStewardshipTests : station-connect
 Radios.Tests.ProfileStewardshipWiringTests : station-connect
+Radios.Tests.ProgramNameTests : help-and-words
 Radios.Tests.ProseToolExamplesTests : help-and-words
 Radios.Tests.ProvisionalReceiptStandsAloneTests : transmit-audio
 Radios.Tests.PttConfigTests : transmit-safety

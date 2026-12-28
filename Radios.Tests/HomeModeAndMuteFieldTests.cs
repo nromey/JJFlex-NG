@@ -66,7 +66,7 @@ namespace Radios.Tests
         public void The_Mode_field_shows_the_mode_and_changes_it_through_CycleMode()
         {
             string main = Source("JJFlexWpf/MainWindow.xaml.cs");
-            Assert.Contains("FreqOut.Write(\"Mode\", RigControl.Mode", main);
+            Assert.Contains("FreqOut.Write(\"Mode\", RigControl.ReceiveSliceMode ?? \"\");", main);
 
             string handler = Body(Source("JJFlexWpf/FreqOutHandlers.cs"),
                 "public void AdjustMode(FrequencyDisplay.DisplayField field, KeyEventArgs e)");

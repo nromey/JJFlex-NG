@@ -82,7 +82,7 @@ namespace Radios
             return state switch
             {
                 Radio.WanRadioRegistrationState.Undefined =>
-                    "Not started. JJ Flexible Radio Access cannot tell from here whether this radio is already registered — if it shows up in your SmartLink radio list, it is.",
+                    "Not started. JJ Flexible cannot tell from here whether this radio is already registered — if it shows up in your SmartLink radio list, it is.",
                 Radio.WanRadioRegistrationState.WaitingOnSmartLinkConnection =>
                     "The radio is contacting SmartLink.",
                 Radio.WanRadioRegistrationState.WaitingForPTT =>
@@ -162,9 +162,9 @@ namespace Radios
                 // missing is a decision, and re-signing-in does not make one.
                 check.BlockReason = AccountManager.Accounts.Count == 0
                     ? "No SmartLink account is signed in. Sign in to SmartLink first — the radio is registered to an account, " +
-                      "and JJ Flexible Radio Access needs to know which one."
+                      "and JJ Flexible needs to know which one."
                     : "Several SmartLink accounts are saved and none is set as the default. Open Manage SmartLink Accounts " +
-                      "and choose a default account — the radio is registered to an account, and JJ Flexible Radio Access needs to know " +
+                      "and choose a default account — the radio is registered to an account, and JJ Flexible needs to know " +
                       "which one to check against.";
                 return check;
             }
@@ -1083,7 +1083,7 @@ namespace Radios
             if (punch)
             {
                 cls = ConnectFailureClass.TransportFailed;
-                spoken = "JJ Flexible Radio Access could not establish a SmartLink hole-punched connection to the radio.";
+                spoken = "JJ Flexible could not establish a SmartLink hole-punched connection to the radio.";
                 if (probe?.ProbeCompleted == true && probe.NatSupportsHolePunch == false)
                 {
                     // The same sentence as the session overlay's, read from its one home.

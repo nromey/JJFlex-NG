@@ -5264,7 +5264,7 @@ public partial class MainWindow : UserControl
         ModeControl.UpdateDisplayFunction = () =>
         {
             RefreshModeComboList();
-            return RigControl.Mode;
+            return RigControl.ReceiveSliceMode;   // the slice a choice here changes (#1568)
         };
         ModeControl.UpdateRigFunction = (v) =>
         {
@@ -5734,9 +5734,9 @@ public partial class MainWindow : UserControl
             // announced when arrow up/down adjusts it, not on focus landing.
             FreqOut.SetFieldLabel("SliceOps", $"Slice operations: slice {RigControl.ActiveSliceLetter} controls");
 
-            // Mode — the active slice's mode (#753). The title bar below says
-            // it too; this is the field an operator arrows to.
-            FreqOut.Write("Mode", RigControl.Mode ?? "");
+            // Mode — the active slice's mode (#753), on split while
+            // transmitting too (#1568). This is the field an operator arrows to.
+            FreqOut.Write("Mode", RigControl.ReceiveSliceMode ?? "");
 
             // Mute — current active slice mute state (GetVFOAudio true = audio on = not muted)
             FreqOut.Write("Mute", RigControl.GetVFOAudio(RigControl.RXVFO) ? " " : "M");
@@ -7854,7 +7854,7 @@ public partial class MainWindow : UserControl
         pane.IsRadioPowered = () => RigControl is { IsConnected: true } rig && rig.Power;
         pane.GetRXFrequency = () => RigControl?.RXFrequency ?? 0UL;
         pane.GetTXFrequency = () => RigControl?.TXFrequency ?? 0UL;
-        pane.GetMode = () => RigControl?.Mode;
+        pane.GetMode = () => RigControl?.ReceiveSliceMode;
         pane.GetBandName = hz => HamBands.Bands.Query(hz)?.Name;
         pane.FormatFrequency = hz =>
             OpenParms?.FormatFreq?.Invoke(hz) ?? (hz / 1_000_000.0).ToString("F6", invariant);
@@ -9645,6 +9645,7 @@ public partial class MainWindow : UserControl
     public string? CycleModeQuietly(int direction, Action<string>? sayRefusal = null)
     {
         if (RigControl == null || !_radioPowerOn) return null;
+        if (NoModeToSay(RigControl) is { } noMode) { Refuse(noMode); return null; }
 
         var saved = Radios.ModeCycle.FromSaved(Radios.AccessibilityConfig.Current.ModeCycleModes);
         var radioModes = RigControl.RadioModeList;
@@ -9653,7 +9654,9 @@ public partial class MainWindow : UserControl
         // cycle itself is untouched (see ModeCycle.OnRadio).
         var cycle = Radios.ModeCycle.OnRadio(saved, radioModes);
         var allModes = Radios.ModeCycle.KnownModes(radioModes);
-        string currentMode = RigControl.Mode ?? "";
+        // The receive slice's own mode, the one a request changes: on split, Mode
+        // is the transmit slice's while transmitting (#1568).
+        string currentMode = RigControl.ReceiveSliceMode ?? "";
         string? newMode = Radios.ModeCycle.Next(cycle, allModes, currentMode, direction);
 
         if (newMode == null)
@@ -9681,6 +9684,13 @@ public partial class MainWindow : UserControl
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
         }
     }
+
+    /// <summary>
+    /// What to say when you have no slice, so there is no mode to say or to step
+    /// from; null when you have one.
+    /// </summary>
+    internal static string? NoModeToSay(FlexBase rig) =>
+        rig.ReceiveSliceMode == null ? Radios.Lexicon.Get("settings.mode_layer.no_slice") : null;
 
     private bool TryChooseMode(string mode, Action<string>? sayRefusal = null)
     {
@@ -9797,9 +9807,7 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        string currentMode = RigControl.Mode ?? "";
-        if (!RigControl.Transmit && RigControl.RXSliceIdentity != null
-            && string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
+        if (!RigControl.Transmit && string.Equals(RigControl.ReceiveSliceMode, mode, StringComparison.OrdinalIgnoreCase))
         {
             Radios.ScreenReaderOutput.Speak(
                 Radios.Lexicon.Get("connect.home.already_in_mode", ("mode", Radios.ModeWords.Spoken(mode))),

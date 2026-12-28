@@ -710,11 +710,11 @@ namespace Radios.Tests
         [Fact]
         public void The_two_part_endings_are_the_approved_sentences_and_promise_no_particular_part()
         {
-            Assert.Equal("JJ Flexible Access Capture Note: this part of your capture ends here because a problem report"
+            Assert.Equal("JJ Flexible Capture Note: this part of your capture ends here because a problem report"
                 + " took a snapshot of it. The capture has not stopped. It continues in the next numbered part: if this"
                 + " is part 001, the next is 002, and so on.", TraceSelfDescription.CheckpointClosing(1));
             Assert.Equal(TraceSelfDescription.CheckpointClosing(1), TraceSelfDescription.CheckpointClosing(7));
-            Assert.Equal("JJ Flexible Access Capture Note: this part of your capture ends here because it reached its"
+            Assert.Equal("JJ Flexible Capture Note: this part of your capture ends here because it reached its"
                 + " size limit, so a long recording is split into smaller, more manageable files. The capture has not"
                 + " stopped. It continues in the next numbered part: if this is part 001, the next is 002, and so on.",
                 TraceSelfDescription.SizeLimitClosing());

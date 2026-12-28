@@ -802,9 +802,9 @@ namespace Radios.Tests
 
             Assert.Equal("1 client connected:", ClientRowPhrase.Summary(new[] { ours }, informationUnavailable: false));
             Assert.Equal("2 clients connected:", ClientRowPhrase.Summary(new[] { ours, confirmed }, informationUnavailable: false));
-            Assert.Equal("These are the clients reported to JJ Flexible Radio Access. Some entries have not been confirmed by the radio.",
+            Assert.Equal("These are the clients reported to JJ Flexible. Some entries have not been confirmed by the radio.",
                 ClientRowPhrase.Summary(new[] { ours, reported }, informationUnavailable: false));
-            Assert.Equal("Client information isn't available yet. Other operators may still be connected using SmartSDR, JJ Flexible Radio Access, or another Flex client.",
+            Assert.Equal("Client information isn't available yet. Other operators may still be connected using SmartSDR, JJ Flexible, or another Flex client.",
                 ClientRowPhrase.Summary(Array.Empty<ClientRow>(), informationUnavailable: true));
 
             Assert.True(ClientRowPhrase.MayDisconnect(confirmed));
