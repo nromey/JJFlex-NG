@@ -14,8 +14,9 @@ namespace JJFlexWpf.Tests;
 /// A settings file that could not be read is never lost to the defaults (#1445).
 /// </summary>
 /// <remarks>
-/// Three states. Damaged (it opened and is no settings file): kept under another
-/// name, then replaced, and told once at start. Locked (it would not open): never
+/// Three states. Damaged (it opened and is no settings file): the load that finds it
+/// keeps it under another name and puts the settings in use in its place, and it is
+/// told once at start; when that fails it is treated as a locked one. Locked (it would not open): never
 /// written over by settings loaded while it was locked, by any road. Missing: a
 /// first run. Real files in a temporary folder and real locks; no window, no sound.
 /// </remarks>
@@ -31,10 +32,13 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         NoiseReductionPerChannelTests.AssertWindowless();
         Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
         Directory.CreateDirectory(_dir);
+        AudioOutputConfig.TakeDamagedFileToTell();   // nothing left over from another class
     }
 
     public void Dispose()
     {
+        BeforeReplace(null);
+        AudioOutputConfig.TakeDamagedFileToTell();
         AudioOutputConfig.BetweenReadAndWriteForTests = null;
         AudioOutputConfig.EngineHoldsSavedConfig = _engineHeld;
         AudioOutputConfig.RadioProcessorOffWithCompressorInForce = _processorOff;
@@ -65,6 +69,19 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         return half;
     }
 
+    /// <summary>Run just before a finished save is swapped into place; a throw there is a failed replacement.</summary>
+    private static void BeforeReplace(Action<string>? hook) =>
+        typeof(AtomicFile).GetField("BeforeReplaceForTests", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, hook);
+
+    /// <summary>A load of the damaged file whose replacement failed.</summary>
+    private AudioOutputConfig LoadedAndNotReplaced()
+    {
+        bool reached = false;
+        BeforeReplace(_ => { reached = true; throw new IOException("cut short (test)"); });
+        try { return AudioOutputConfig.Load(_dir); }
+        finally { BeforeReplace(null); Assert.True(reached); }
+    }
+
     private static T WhileLocked<T>(string path, Func<T> act)
     {
         using var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
@@ -84,37 +101,121 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_damaged_file_is_kept_and_the_save_goes_on(bool throughSettings)
+    public void A_damaged_file_is_kept_and_replaced_by_the_load_that_finds_it(bool throughSettings)
     {
         byte[] damaged = CutShort();
         var config = AudioOutputConfig.Load(_dir);
-        Assert.True(config.StandsInForSavedFile);
-        config.CwSpeedWpm = 31;
 
-        if (throughSettings) AudioOutputConfig.PersistUserScope(config, _dir);
-        else config.Save(_dir);
-
+        // Before anything saved: the bytes kept, a good file in place, ordinary settings.
         Assert.Equal(damaged, File.ReadAllBytes(Assert.Single(Kept)));
-        Assert.Equal(31, AudioOutputConfig.Load(_dir).CwSpeedWpm);
+        Assert.False(config.StandsInForSavedFile);
+        Assert.False(AudioOutputConfig.Load(_dir).StandsInForSavedFile);
+        Assert.Single(Kept);
 
-        // And the same settings go on saving: the file there now is theirs.
-        config.CwSpeedWpm = 32;
-        if (throughSettings) AudioOutputConfig.PersistUserScope(config, _dir);
-        else config.Save(_dir);
-        Assert.Equal(32, AudioOutputConfig.Load(_dir).CwSpeedWpm);
+        config.CwSpeedWpm = 31;
+        Assert.True(throughSettings ? AudioOutputConfig.PersistUserScope(config, _dir) : config.Save(_dir));
+        Assert.Equal(31, AudioOutputConfig.Load(_dir).CwSpeedWpm);
         Assert.Single(Kept);
     }
 
     [Fact]
-    public void A_file_with_one_value_that_makes_no_sense_is_damaged_too()
+    public void A_file_with_one_value_that_makes_no_sense_is_damaged_too_and_its_favourites_are_kept()
     {
         SeedOperatorsFile();
+        AudioOutputConfig.WriteNoiseFavourites(_dir, Array.Empty<NoiseFavourite>(), new[] { new NoiseFavourite { EngineId = "nr2" } });
         string text = File.ReadAllText(Canonical).Replace("<CwSpeedWpm>23<", "<CwSpeedWpm>fast<");
         File.WriteAllText(Canonical, text);
+
         var config = AudioOutputConfig.Load(_dir);
-        Assert.True(config.StandsInForSavedFile);
-        config.Save(_dir);
+
         Assert.Equal(text, File.ReadAllText(Assert.Single(Kept)));
+        Assert.Equal("nr2", Assert.Single(config.NoiseFavourites).EngineId);
+        Assert.Equal("nr2", Assert.Single(AudioOutputConfig.Load(_dir).NoiseFavourites).EngineId);
+    }
+
+    /// <summary>
+    /// The settings of an earlier load that could not replace the file stand in for it
+    /// for good: once a later load has replaced it and a choice was saved, they may not
+    /// write over that choice.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_stale_copy_from_before_the_repair_never_overwrites_a_newer_choice(bool throughSettings)
+    {
+        CutShort();
+        var stale = LoadedAndNotReplaced();
+        Assert.True(stale.StandsInForSavedFile);
+
+        var newer = AudioOutputConfig.Load(_dir);
+        newer.PcOutputVolumeDb = 6;
+        newer.CwSpeedWpm = 23;
+        Assert.True(newer.Save(_dir));
+
+        stale.CwSpeedWpm = 31;
+        Assert.False(throughSettings ? AudioOutputConfig.PersistUserScope(stale, _dir) : stale.Save(_dir));
+
+        var there = AudioOutputConfig.Load(_dir);
+        Assert.Equal((6, 23), (there.PcOutputVolumeDb, there.CwSpeedWpm));
+        Assert.Single(Kept);
+    }
+
+    /// <summary>Kept or replaced, but not both: as for a locked file, and nothing is said.</summary>
+    [Fact]
+    public void A_damaged_file_that_could_not_be_replaced_is_left_alone_and_nothing_is_said()
+    {
+        byte[] damaged = CutShort();
+        var config = LoadedAndNotReplaced();
+
+        Assert.True(config.StandsInForSavedFile);
+        Assert.Equal(damaged, File.ReadAllBytes(Canonical));
+        Assert.Empty(Kept);
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+
+        // And by their own save, now that writing works again, neither.
+        config.CwSpeedWpm = 31;
+        Assert.False(config.Save(_dir));
+        Assert.False(AudioOutputConfig.PersistUserScope(config, _dir));
+        Assert.Equal(damaged, File.ReadAllBytes(Canonical));
+        Assert.Empty(Kept);
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+
+        // The next load does both, and that is told.
+        Assert.False(AudioOutputConfig.Load(_dir).StandsInForSavedFile);
+        Assert.Equal(damaged, File.ReadAllBytes(Assert.Single(Kept)));
+        Assert.Single(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+    }
+
+    /// <summary>The older copy is damaged and the only one: it stays where it is, which is what keeps it.</summary>
+    [Fact]
+    public void A_damaged_older_copy_with_no_newer_file_stays_and_a_good_file_is_written()
+    {
+        byte[] damaged = CutShort();
+        Directory.CreateDirectory(Path.GetDirectoryName(Older)!);
+        File.Move(Canonical, Older);
+
+        Assert.False(AudioOutputConfig.Load(_dir).StandsInForSavedFile);
+
+        Assert.Equal(damaged, File.ReadAllBytes(Older));
+        Assert.Empty(Kept);
+        Assert.True(File.Exists(Canonical));
+        Assert.Equal(new[] { Lexicon.Get("connect.startup.audio_settings_damaged_defaults") }, SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+        AudioOutputConfig.Load(_dir);
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+    }
+
+    /// <summary>Another program put a good file there after it was read as damaged.</summary>
+    [Fact]
+    public void A_file_repaired_by_someone_else_in_the_meantime_is_not_written_over()
+    {
+        SeedOperatorsFile();
+        byte[] mine = File.ReadAllBytes(Canonical);
+        var saved = typeof(AudioOutputConfig).GetNestedType("SavedFile", BindingFlags.NonPublic)!;
+        object damaged = Enum.Parse(saved, "Damaged");
+        object? wrote = typeof(AudioOutputConfig).GetMethod("WriteTo", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(new AudioOutputConfig(), new object?[] { _dir, false, false, damaged });
+        Assert.Equal(false, wrote);
+        Assert.Equal(mine, File.ReadAllBytes(Canonical));
     }
 
     [Fact]
@@ -126,13 +227,13 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         config.Save(_dir);
         Assert.Equal(31, AudioOutputConfig.Load(_dir).CwSpeedWpm);
         Assert.Empty(Kept);
-        Assert.Null(AudioOutputConfig.TakeDamagedFileToTell(_dir));
+        Assert.Null(AudioOutputConfig.TakeDamagedFileToTell());
     }
 
     // ---- the older copy ----
 
     [Fact]
-    public void An_older_copy_stands_in_for_a_newer_damaged_file_and_the_damaged_one_is_kept()
+    public void An_older_copy_takes_the_place_of_a_newer_damaged_file_and_the_damaged_one_is_kept()
     {
         byte[] damaged = CutShort();
         WriteOlderCopy(new AudioOutputConfig { CwSpeedWpm = 17 });
@@ -140,10 +241,8 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
 
         var config = AudioOutputConfig.Load(_dir);
         Assert.Equal(17, config.CwSpeedWpm);
-        Assert.True(config.StandsInForSavedFile);
-        Assert.Equal(damaged, File.ReadAllBytes(Canonical));   // loading replaced nothing
+        Assert.False(config.StandsInForSavedFile);
 
-        config.Save(_dir);
         Assert.Equal(damaged, File.ReadAllBytes(Assert.Single(Kept)));
         Assert.Equal(17, AudioOutputConfig.Load(_dir).CwSpeedWpm);
         Assert.Equal(older, File.ReadAllText(Older));          // an older version of the program still finds its own
@@ -157,11 +256,16 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         File.Delete(marker);
         WriteOlderCopy(new AudioOutputConfig { RNNoiseStrength = 0.8f });   // the value the move moves, and would save
 
-        AudioOutputConfig.Load(_dir);
+        LoadedAndNotReplaced();
 
         Assert.Equal(damaged, File.ReadAllBytes(Canonical));
         Assert.Empty(Kept);
         Assert.False(File.Exists(marker));
+
+        // Once it is replaced, the settings are ordinary and the move is made.
+        Assert.Equal(0.9f, AudioOutputConfig.Load(_dir).RNNoiseStrength);
+        Assert.True(File.Exists(marker));
+        File.Delete(marker);
 
         // The same with the operator's file only locked: moved once it can be read.
         File.Delete(Older);
@@ -367,23 +471,25 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
     {
         var config = SeedOperatorsFile();
         byte[] mine = File.ReadAllBytes(Canonical);
-        var hook = typeof(AtomicFile).GetField("BeforeReplaceForTests", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool reached = false;
-        hook.SetValue(null, (Action<string>)(_ => { reached = true; throw new IOException("cut short (test)"); }));
-        try
-        {
-            config.CwSpeedWpm = 31;
-            config.Save(_dir);
-            Assert.True(reached);
-            Assert.Equal(mine, File.ReadAllBytes(Canonical));
+        BeforeReplace(_ => { reached = true; throw new IOException("cut short (test)"); });
+        config.CwSpeedWpm = 31;
+        Assert.False(config.Save(_dir));
+        Assert.True(reached);
+        Assert.Equal(mine, File.ReadAllBytes(Canonical));
 
-            // And a damaged file whose replacement failed is still in its place, once.
-            byte[] damaged = CutShortNow(mine);
-            AudioOutputConfig.Load(_dir).Save(_dir);
-            Assert.Equal(damaged, File.ReadAllBytes(Canonical));
-            Assert.Empty(Kept);
-        }
-        finally { hook.SetValue(null, null); }
+        // And a file damaged since it was loaded is still in its place, once.
+        byte[] damaged = CutShortNow(mine);
+        Assert.False(config.Save(_dir));
+        Assert.Equal(damaged, File.ReadAllBytes(Canonical));
+        Assert.Empty(Kept);
+        BeforeReplace(null);
+
+        // The operator's own settings, loaded before it: they save, and the bytes are kept.
+        Assert.True(config.Save(_dir));
+        Assert.Equal(damaged, File.ReadAllBytes(Assert.Single(Kept)));
+        Assert.Equal((6, 31), (AudioOutputConfig.Load(_dir).PcOutputVolumeDb, AudioOutputConfig.Load(_dir).CwSpeedWpm));
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));   // neither the defaults nor an older copy is in use
         Assert.Empty(AtomicFile.TempFilesFor(Canonical));
     }
 
@@ -393,14 +499,125 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         return whole[..400];
     }
 
+    /// <summary>
+    /// A save reads the file first. What that read finds is never in force, not even for
+    /// a moment: the handoff's tick reads the setting on its own thread.
+    /// </summary>
     [Fact]
-    public void Looking_at_the_file_before_a_save_leaves_a_choice_in_force()
+    public void A_saves_look_at_the_file_puts_nothing_in_force_even_for_a_moment()
     {
-        var config = SeedOperatorsFile();
-        config.RadioProcessorOffWithCompressor = false;   // the operator's switch; the file still says true
+        var config = SeedOperatorsFile();   // the file says the processor goes off
+        AudioOutputConfig.RadioProcessorOffWithCompressorInForce = false;   // the operator's switch, not yet saved
+
+        // The look itself, which is all a save does to the file before writing it.
+        object?[] args = { Canonical, null };
+        typeof(AudioOutputConfig).GetMethod("LookAt", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, args);
+        Assert.True(Assert.IsType<AudioOutputConfig>(args[1]).RadioProcessorOffWithCompressor);   // positive control: it read the file
         Assert.False(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
-        config.Save(_dir);
+
+        // And the two saves that read the file whole first, seen from between their read and their write.
+        bool? during = null;
+        AudioOutputConfig.BetweenReadAndWriteForTests = () => during = AudioOutputConfig.RadioProcessorOffWithCompressorInForce;
+        Assert.True(AudioOutputConfig.PersistUserScope(config, _dir));
+        Assert.False(during);
+        during = null;
+        Assert.True(AudioOutputConfig.UpdateSaved(_dir, c => c.CwSpeedWpm = 31));
+        Assert.False(during);
+        AudioOutputConfig.BetweenReadAndWriteForTests = null;
+        Assert.True(config.Save(_dir));
         Assert.False(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
+
+        // Loading is what puts the file's setting in force.
+        AudioOutputConfig.Load(_dir);
+        Assert.True(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
+    }
+
+    // ---- what Settings says ----
+
+    /// <summary>
+    /// With a radio (the window's own save, then the root's) and with none. Settings'
+    /// commit saves behind SettingsApplied, so the config remembers the refusal and the
+    /// receipt carries it.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Settings_never_says_saved_when_the_save_was_refused(bool connected, bool closing)
+    {
+        var chosen = SeedOperatorsFile();
+        chosen.CwSpeedWpm = 31;
+        string notSaved = Lexicon.Get("settings.audio.choice_not_saved");
+
+        var failed = new System.Collections.Generic.List<string>();
+        bool saved = WhileLocked(Canonical, () =>
+        {
+            if (connected) Assert.False(chosen.Save(_dir));
+            Assert.False(AudioOutputConfig.PersistUserScope(chosen, _dir));
+            return Dialogs.SettingsDialog.NoteAudioSave(chosen, failed);
+        });
+        Assert.False(saved);
+        Assert.Equal(notSaved, Assert.Single(failed));
+        string said = Dialogs.SettingsDialog.CommitAnnouncement(closing, false, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), failed).Spoken!;
+        Assert.StartsWith(notSaved, said);
+        Assert.DoesNotContain(Lexicon.Get("settings.commit.saved_spoken"), said);
+        Assert.DoesNotContain(Lexicon.Get("settings.commit.applied_spoken"), said);
+
+        // With a radio, a lock that ended between the two saves: the second one carries
+        // every setting Settings edits, so nothing was lost and nothing is said.
+        failed.Clear();
+        Assert.False(WhileLocked(Canonical, () => chosen.Save(_dir)));
+        Assert.True(AudioOutputConfig.PersistUserScope(chosen, _dir));
+        Assert.True(Dialogs.SettingsDialog.NoteAudioSave(chosen, failed));
+        // But the window's own save alone, refused, is said.
+        Assert.False(WhileLocked(Canonical, () => chosen.Save(_dir)));
+        Assert.False(Dialogs.SettingsDialog.NoteAudioSave(chosen, failed));
+
+        // The next commit's save lands, and nothing is left over from this one.
+        failed.Clear();
+        Assert.True(AudioOutputConfig.PersistUserScope(chosen, _dir));
+        Assert.True(Dialogs.SettingsDialog.NoteAudioSave(chosen, failed));
+        Assert.Empty(failed);
+        Assert.Equal(31, AudioOutputConfig.Load(_dir).CwSpeedWpm);
+    }
+
+    /// <summary>The commit itself builds a window's worth of controls, so its order is read from the source.</summary>
+    [Fact]
+    public void Settings_commit_asks_after_the_save_and_before_it_speaks()
+    {
+        string main = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")).Replace("\r\n", "\n");
+        int cleared = main.IndexOf("_audioConfig.TakeSaveRefused();", StringComparison.Ordinal);
+        int saved = main.IndexOf("SettingsApplied?.Invoke();\n", StringComparison.Ordinal);
+        int asked = main.IndexOf("NoteAudioSave(_audioConfig, failed);", StringComparison.Ordinal);
+        int said = main.IndexOf("var said = CommitAnnouncement(", StringComparison.Ordinal);
+        Assert.True(cleared > 0 && saved > cleared && asked > saved && said > asked);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("repository root not found");
+    }
+
+    // ---- the choices the menu bar copies when Settings opens ----
+
+    [Fact]
+    public void The_tuning_hash_and_typing_sound_are_not_taken_from_settings_that_stand_in()
+    {
+        SeedOperatorsFile();
+        WriteOlderCopy(new AudioOutputConfig { TuningHash = "older", TypingSound = TypingSoundMode.Off });
+        var mine = new AudioOutputConfig { TuningHash = "mine", TypingSound = TypingSoundMode.Beep };
+
+        var root = LoadedWhileLocked();
+        Assert.Equal("older", root.TuningHash);   // positive control: the older copy stands in
+        mine.TakeTypingChoicesFrom(root);
+        Assert.Equal(("mine", TypingSoundMode.Beep), (mine.TuningHash, mine.TypingSound));
+
+        // From the operator's own file, both are taken.
+        mine.TakeTypingChoicesFrom(new AudioOutputConfig { TuningHash = "root", TypingSound = TypingSoundMode.Off });
+        Assert.Equal(("root", TypingSoundMode.Off), (mine.TuningHash, mine.TypingSound));
     }
 
     // ---- telling the operator ----
@@ -412,23 +629,14 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
     {
         byte[] damaged = CutShort();
         if (olderCopy) WriteOlderCopy(new AudioOutputConfig { CwSpeedWpm = 17 });
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));   // it reads no file: nothing has been loaded yet
 
-        Assert.Equal(new[] { Lexicon.Get(key) }, SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir)));
+        for (int load = 0; load < 3; load++) AudioOutputConfig.Load(_dir);   // a start loads it more than once
+        Assert.Equal(new[] { Lexicon.Get(key) }, SaidBy(DamagedAudioSettingsNotice.SayIfDue));
 
         Assert.Equal(damaged, File.ReadAllBytes(Assert.Single(Kept)));   // it was kept, as the sentence says
         Assert.Equal(olderCopy ? 17 : new AudioOutputConfig().CwSpeedWpm, AudioOutputConfig.Load(_dir).CwSpeedWpm);
-        Assert.Empty(SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir)));
-    }
-
-    [Fact]
-    public void It_is_still_told_when_a_save_replaced_the_file_before_home_arrived()
-    {
-        CutShort();
-        var config = AudioOutputConfig.Load(_dir);
-        config.Save(_dir);
-        Assert.Single(SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir)));
-        config.Save(_dir);
-        Assert.Empty(SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir)));
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
     }
 
     [Fact]
@@ -436,8 +644,10 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
     {
         SeedOperatorsFile();
         byte[] mine = File.ReadAllBytes(Canonical);
-        Assert.Empty(WhileLocked(Canonical, () => SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir))));
-        Assert.Empty(SaidBy(() => DamagedAudioSettingsNotice.SayIfDue(_dir)));
+        LoadedWhileLocked();
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
+        AudioOutputConfig.Load(_dir);
+        Assert.Empty(SaidBy(DamagedAudioSettingsNotice.SayIfDue));
         Assert.Equal(mine, File.ReadAllBytes(Canonical));
     }
 

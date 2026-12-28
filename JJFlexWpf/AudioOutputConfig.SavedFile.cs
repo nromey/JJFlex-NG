@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -32,9 +31,9 @@ namespace JJFlexWpf
 
         /// <summary>The file these settings stand in for, because it could not be read.</summary>
         /// <param name="Path">The file that could not be read.</param>
-        /// <param name="Locked">It would not open, rather than being damaged.</param>
+        /// <param name="Damaged">It opened and is no settings file, rather than being locked.</param>
         /// <param name="OlderCopy">An older copy of the settings stands in, not the defaults.</param>
-        private sealed record StandIn(string Path, bool Locked, bool OlderCopy);
+        private sealed record StandIn(string Path, bool Damaged, bool OlderCopy);
 
         /// <summary>Set when these settings are not the saved ones; null when they are, or when there were none.</summary>
         private StandIn? _standIn;
@@ -44,19 +43,21 @@ namespace JJFlexWpf
 
         /// <summary>
         /// True when these settings were loaded while the settings file could not be
-        /// read: they are the defaults, or an older copy, and not the operator's saved
-        /// ones. Anything that copies single settings out of a loaded config into
-        /// another one that it then saves asks this first.
+        /// opened, or was damaged and could not be replaced: they are the defaults, or
+        /// an older copy, and not the operator's saved ones. Anything that copies single
+        /// settings out of a loaded config into another one that it then saves asks this
+        /// first. A damaged file that WAS kept and replaced at the load leaves ordinary
+        /// settings (<see cref="TakePlaceOfDamagedFile"/>).
         /// </summary>
         public bool StandsInForSavedFile => _standIn != null;
 
-        /// <summary>
-        /// The settings folders whose damaged file this run has kept and replaced. The
-        /// file there now came from settings like these, so they save as usual.
-        /// </summary>
-        private static readonly ConcurrentDictionary<string, bool> DamagedFileReplacedHere = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>These settings came out of a file, so they are ones the operator saved.</summary>
+        private bool _readFromFile;
 
-        /// <summary>A damaged file was replaced and the operator has not been told; the value says an older copy stands in.</summary>
+        /// <summary>A save of these settings did not reach the file since this was last asked; see <see cref="TakeSaveRefused"/>.</summary>
+        private bool _saveRefused;
+
+        /// <summary>A damaged file was kept and replaced, and the operator has not been told; the value says an older copy stands in.</summary>
         private static bool? _damagedFileToTell;
 
         /// <summary>The settings folder whose locked file the live values were set without; see <see cref="PutBackLiveValuesOnceReadable"/>.</summary>
@@ -64,7 +65,8 @@ namespace JJFlexWpf
 
         /// <summary>
         /// Read the settings file at <paramref name="path"/> and say what it is. The
-        /// config is null unless the file is <see cref="SavedFile.Readable"/>.
+        /// config is null unless the file is <see cref="SavedFile.Readable"/>. It only
+        /// looks: nothing that is in force changes, whoever asks.
         /// </summary>
         private static SavedFile LookAt(string path, out AudioOutputConfig? config)
         {
@@ -90,6 +92,7 @@ namespace JJFlexWpf
                 loaded.TransmitNoise?.AfterLoad();
                 MeterConfigMigration.Migrate(loaded);
                 loaded.UpgradeCountdownDefaults();
+                loaded._readFromFile = true;
                 config = loaded;
                 return SavedFile.Readable;
             }
@@ -100,19 +103,6 @@ namespace JJFlexWpf
                 Trace.WriteLine($"AudioOutputConfig: the settings file is damaged: {path}: {ex.Message}");
                 return SavedFile.Damaged;
             }
-        }
-
-        /// <summary>
-        /// <see cref="LookAt"/> for a save. Reading a config puts one of its settings in
-        /// force (<see cref="RadioProcessorOffWithCompressorInForce"/>); a save only looks,
-        /// so what is in force stays, or the operator's new choice would be undone by the
-        /// save that keeps it.
-        /// </summary>
-        private static SavedFile LookAtBeforeSaving(string path, out AudioOutputConfig? config)
-        {
-            bool inForce = RadioProcessorOffWithCompressorInForce;
-            try { return LookAt(path, out config); }
-            finally { RadioProcessorOffWithCompressorInForce = inForce; }
         }
 
         /// <summary>
@@ -127,18 +117,40 @@ namespace JJFlexWpf
             if (found == SavedFile.Missing) return new AudioOutputConfig();   // gone since it was looked for: a first run
             AudioOutputConfig? olderCopy = null;
             if (older != null) LookAt(older, out olderCopy);
-            standsIn = new StandIn(path, found == SavedFile.Locked, olderCopy != null);
-            Trace.WriteLine("AudioOutputConfig: " + (standsIn.Locked ? "a locked" : "a damaged") + " settings file in " + canonicalDir
+            standsIn = new StandIn(path, found == SavedFile.Damaged, olderCopy != null);
+            Trace.WriteLine("AudioOutputConfig: " + (standsIn.Damaged ? "a damaged" : "a locked") + " settings file in " + canonicalDir
                 + "; " + (standsIn.OlderCopy ? "an older copy" : "the defaults") + " in use instead");
             return olderCopy ?? new AudioOutputConfig();
+        }
+
+        /// <summary>
+        /// Put these settings, the defaults or an older copy, in the place of the damaged
+        /// file they were loaded instead of, which is kept beside the new one. From here
+        /// they are ordinary settings and every later load reads a good file. False when
+        /// the damaged file could not be kept or replaced: it is then still there, and
+        /// they stand in for it as for a locked one.
+        /// </summary>
+        /// <remarks>
+        /// When only the legacy copy existed and is damaged, that file stays where it is,
+        /// which is what keeps it, and the new file goes to the settings folder.
+        /// </remarks>
+        private bool TakePlaceOfDamagedFile(string canonicalDir, StandIn damaged)
+        {
+            string path = Path.Combine(canonicalDir, FileName);
+            bool there = string.Equals(damaged.Path, path, StringComparison.OrdinalIgnoreCase);
+            if (!WriteTo(canonicalDir, onlyOver: there ? SavedFile.Damaged : SavedFile.Missing)) return false;
+            // One bad value damages a file whose favourites still read; the save kept them.
+            if (NoiseFavouritesOnDisk(path) is var (favourites, _)) NoiseFavourites = favourites;
+            _damagedFileToTell = damaged.OlderCopy;
+            return true;
         }
 
         /// <summary>
         /// Whether these settings may be saved. Always, unless they stand in for a file
         /// that could not be read. Then the file is looked at again: one that reads now is
         /// the operator's, so these settings become its settings and nothing is written;
-        /// one that is still locked is left alone. One that is damaged, or gone, may be
-        /// replaced (<see cref="WriteTo"/> keeps the damaged one).
+        /// one that is still locked, or still damaged, is left alone. Only when it is gone
+        /// may they be saved.
         /// </summary>
         /// <remarks>
         /// <para>Settings that took the file's values this way still may not be saved for
@@ -154,18 +166,17 @@ namespace JJFlexWpf
             if (_standIn is not { } standIn) return true;
             lock (SavedFileGate)
             {
-                if (!standIn.Locked && _loadedFor != null && DamagedFileReplacedHere.ContainsKey(_loadedFor)) return true;
-                switch (LookAtBeforeSaving(standIn.Path, out var saved))
+                switch (LookAt(standIn.Path, out var saved))
                 {
                     case SavedFile.Readable:
                         TakeAllFrom(saved!);
                         Trace.WriteLine("AudioOutputConfig: not saved; the settings file can be read again, and its settings were taken instead: " + standIn.Path);
                         return false;
-                    case SavedFile.Locked:
-                        Trace.WriteLine("AudioOutputConfig: not saved; the settings file still cannot be opened: " + standIn.Path);
-                        return false;
-                    default:
+                    case SavedFile.Missing:
                         return true;
+                    default:
+                        Trace.WriteLine("AudioOutputConfig: not saved; the settings file still cannot be read: " + standIn.Path);
+                        return false;
                 }
             }
         }
@@ -202,7 +213,7 @@ namespace JJFlexWpf
 
         /// <summary>
         /// Copy the damaged file at <paramref name="path"/> to a name of its own beside it,
-        /// and return that name. Throws when it cannot, and the save then does not happen.
+        /// and return that name. Throws when it cannot, and nothing is written over it then.
         /// </summary>
         private static string KeepDamagedFile(string path)
         {
@@ -219,53 +230,61 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// These settings are the file now. When they stood in for a damaged one, the
-        /// operator is owed one word of it, however many saves follow.
-        /// </summary>
-        private void NoteSaved(string canonicalDir, bool keptDamagedFile)
-        {
-            if (_standIn is not { } standIn) return;
-            _standIn = null;
-            if ((keptDamagedFile || !standIn.Locked) && DamagedFileReplacedHere.TryAdd(canonicalDir, true))
-                _damagedFileToTell = standIn.OlderCopy;
-        }
-
-        /// <summary>
         /// Whether to tell the operator, at start, that the settings file was damaged and
-        /// kept: false when the defaults are in use, true when an older copy is, null when
-        /// there is nothing to tell. A damaged file still in its place is kept and replaced
-        /// first, so the next start finds a good one and says nothing. A file that was only
-        /// locked is never told of.
+        /// kept: false when the defaults took its place, true when an older copy did, null
+        /// when there is nothing to tell. Told once, and set only where the damaged file
+        /// was both kept and replaced; this reads no file. A file that was only locked, or
+        /// could not be replaced, is never told of.
         /// </summary>
-        internal static bool? TakeDamagedFileToTell(string? rootDir)
+        internal static bool? TakeDamagedFileToTell()
         {
-            if (string.IsNullOrWhiteSpace(rootDir)) return null;
             lock (SavedFileGate)
             {
-                var config = Load(rootDir!, out _);
-                bool? found = config._standIn is { Locked: false } damaged ? damaged.OlderCopy : null;
-                if (found != null) config.WriteTo(CanonicalDir(rootDir!));
-                bool? tell = _damagedFileToTell ?? found;
+                bool? tell = _damagedFileToTell;
                 _damagedFileToTell = null;
                 return tell;
             }
         }
 
         /// <summary>
+        /// Whether a save of these settings, by <see cref="Save"/> or
+        /// <see cref="PersistUserScope"/>, did not reach the file since this was last
+        /// asked. For Settings, whose saves happen behind <c>SettingsApplied</c>.
+        /// </summary>
+        internal bool TakeSaveRefused()
+        {
+            bool refused = _saveRefused;
+            _saveRefused = false;
+            return refused;
+        }
+
+        /// <summary>
+        /// The tuning hash and the typing sound of the operator's root file, copied onto a
+        /// radio's settings when Settings opens with one connected. Nothing is copied from
+        /// settings that stand in for a file that could not be read.
+        /// </summary>
+        internal void TakeTypingChoicesFrom(AudioOutputConfig root)
+        {
+            if (root._standIn != null) return;
+            if (!string.IsNullOrEmpty(root.TuningHash)) TuningHash = root.TuningHash;
+            if (root.TypingSound != TypingSoundMode.Beep) TypingSound = root.TypingSound;
+        }
+
+        /// <summary>
         /// The engines were just set from these settings (<see cref="Apply"/>). Settings
-        /// standing in for a file that was only locked are not the saved ones, so nothing
+        /// standing in for a file that could not be read are not the saved ones, so nothing
         /// may take the engines' values for the operator's
         /// (<see cref="EngineHoldsSavedConfig"/>).
         /// </summary>
-        internal void NoteEngineApplied() => EngineHoldsSavedConfig = _standIn is not { Locked: true };
+        internal void NoteEngineApplied() => EngineHoldsSavedConfig = _standIn == null;
 
         /// <summary>The live values were just set from these settings (<see cref="ApplyValuesEditedLive"/>).</summary>
-        private void NoteLiveValuesApplied() => _liveValuesWithoutFileOf = _standIn is { Locked: true } ? _loadedFor : null;
+        private void NoteLiveValuesApplied() => _liveValuesWithoutFileOf = _standIn != null ? _loadedFor : null;
 
         /// <summary>
         /// Settings shows a few values from the live ones and saves them back
-        /// (<see cref="CaptureValuesEditedLive"/>). When those were set while the file was
-        /// locked they are defaults, so the first load that reads the file sets them again;
+        /// (<see cref="CaptureValuesEditedLive"/>). When those were set while the file
+        /// could not be read they are defaults, so the first load that reads the file sets them again;
         /// otherwise Settings' OK would save the defaults over the operator's.
         /// </summary>
         private void PutBackLiveValuesOnceReadable()

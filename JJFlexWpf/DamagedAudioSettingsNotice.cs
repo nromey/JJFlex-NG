@@ -15,20 +15,19 @@ namespace JJFlexWpf
     /// that a sentence survives (<c>MainWindow.NoteRunningInstrumentation</c>). It goes
     /// through the same briefing: with a connect in flight it is a clause of the
     /// composed statement, otherwise it is said there and then.</para>
-    /// <para><b>Once for one damaged file.</b> The damaged file is kept beside a good
-    /// new one before this speaks, so the next start finds nothing to tell. A file that
-    /// was only locked is never told of: it is read again later.</para>
+    /// <para><b>Once for one damaged file.</b> The load that found it kept it and put a good
+    /// one in its place, and only then is there something to tell; this reads no file. So
+    /// the next start finds nothing to tell. A file that was only locked, or that could not
+    /// be replaced, is never told of: it is read again later.</para>
     /// </remarks>
     public static class DamagedAudioSettingsNotice
     {
         /// <summary>Say it if there is something to say. Never throws.</summary>
-        public static void SayIfDue() => SayIfDue(RadioConfig.AppDataRoot);
-
-        internal static void SayIfDue(string? rootDir)
+        public static void SayIfDue()
         {
             try
             {
-                if (AudioOutputConfig.TakeDamagedFileToTell(rootDir) is not bool olderCopy) return;
+                if (AudioOutputConfig.TakeDamagedFileToTell() is not bool olderCopy) return;
                 string sentence = Lexicon.Get(olderCopy
                     ? "connect.startup.audio_settings_damaged_older_copy"
                     : "connect.startup.audio_settings_damaged_defaults");

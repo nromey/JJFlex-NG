@@ -2320,10 +2320,12 @@ namespace JJFlexWpf.Dialogs
             string? licenseNote = NoRadioLicense == null ? null : LicenseWithoutRadio.CommitNote(NoRadioLicense.Commit());
             if (licenseNote != null) failed.Add(licenseNote);
 
+            _audioConfig.TakeSaveRefused();   // only this commit's own save counts
             SettingsApplied?.Invoke();
             VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
-            DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
+            bool audioSaved = NoteAudioSave(_audioConfig, failed);
+            if (audioSaved) DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
             ReevaluateTransmitHoldsIfChanged();   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved
@@ -2340,6 +2342,19 @@ namespace JJFlexWpf.Dialogs
             else
                 ScreenReaderOutput.Speak(said.Spoken!, VerbosityLevel.Terse, interrupt: said.Interrupt);
             return true;
+        }
+
+        /// <summary>
+        /// The audio settings were just saved, or not: a refusal (the file is locked, or the
+        /// write failed) joins what this commit could not save, so the receipt never says
+        /// everything was saved. The words are the ones every other single choice in that
+        /// file already uses. False when it was refused.
+        /// </summary>
+        internal static bool NoteAudioSave(AudioOutputConfig config, List<string> failed)
+        {
+            if (!config.TakeSaveRefused()) return true;
+            failed.Add(Lexicon.Get("settings.audio.choice_not_saved"));
+            return false;
         }
 
         /// <summary>
