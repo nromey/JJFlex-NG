@@ -137,6 +137,14 @@ namespace JJTrace
 
         /// <summary>Recording stopped by intent.</summary>
         SinkOff,
+
+        /// <summary>
+        /// A log that failed or reached a limit has now been closed and detached,
+        /// and the capture it carried has ended. Not a problem and never announced:
+        /// the state that a surface showed when the stop was reported has moved
+        /// since, and this is its cue to read it again.
+        /// </summary>
+        SessionRetired,
     }
 
     public sealed class TraceRecordingHealthChange
@@ -515,6 +523,17 @@ namespace JJTrace
                 }
             }
             Raise(change);
+        }
+
+        /// <summary>The stopped session has been closed: see
+        /// <see cref="TraceRecordingHealthChangeKind.SessionRetired"/>.</summary>
+        internal static void NoteRetired()
+        {
+            Raise(new TraceRecordingHealthChange
+            {
+                Kind = TraceRecordingHealthChangeKind.SessionRetired,
+                Snapshot = Snapshot(),
+            });
         }
 
         /// <summary>

@@ -204,14 +204,29 @@ namespace JJTrace
         }
 
         /// <summary>
+        /// The limit that forbids opening another file after this one, or none:
+        /// the one already reached, or one a new part would meet now.
+        /// </summary>
+        internal TraceRecordingStop LimitBeforeNewFile()
+        {
+            lock (_sync)
+            {
+                if (_closed) return TraceRecordingStop.None;
+                return _stop != TraceRecordingStop.None ? _stop : LimitReached(newPartDue: true);
+            }
+        }
+
+        /// <summary>
         /// Caller holds <c>_sync</c>. Has this session reached a limit? The
-        /// size on every write; the drive only when a new part is due.
+        /// size on every write; the drive only when a new part is due, and then
+        /// from the last figure taken: a line may be written on a thread that
+        /// must not wait for a disk to answer (<see cref="TraceFreeSpace"/>).
         /// </summary>
         private TraceRecordingStop LimitReached(bool newPartDue)
         {
             if ((Stamp?.Session?.BytesInClosedParts ?? 0) + _bytesInPart >= Tracing.SessionLimitBytes)
                 return TraceRecordingStop.SizeLimit;
-            return newPartDue && Tracing.FreeBytesAt(FilePath) < Tracing.MinimumFreeBytes
+            return newPartDue && TraceFreeSpace.LastKnownAt(FilePath) < Tracing.MinimumFreeBytes
                 ? TraceRecordingStop.LowSpace : TraceRecordingStop.None;
         }
 

@@ -74,7 +74,8 @@ namespace JJTrace
         /// <summary>The limit in use. Settable so a test need not write 16 GB.</summary>
         internal static long SessionLimitBytes { get; set; } = DefaultSessionLimitBytes;
 
-        /// <summary>Free bytes on a path's drive. Replaced by a test.</summary>
+        /// <summary>Free bytes on a path's drive, asked only by
+        /// <see cref="TraceFreeSpace"/>. Replaced by a test.</summary>
         internal static Func<string, long> FreeBytesAt { get; set; } = DefaultFreeBytesAt;
 
         /// <summary>A drive that cannot be asked (a network path) never stops the log.</summary>

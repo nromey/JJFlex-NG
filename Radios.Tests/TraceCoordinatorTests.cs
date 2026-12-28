@@ -2813,7 +2813,10 @@ namespace Radios.Tests
             BreakTheLiveSink();
             Write("the write that fails");
             Assert.True(held.Captured);
-            Assert.True(TraceCoordinator.CaptureRunning);   // the window Sol described
+            // The window Sol described: not said to be in progress any more, on a
+            // log that takes no lines, but still here for a Stop that read it before.
+            Assert.False(TraceCoordinator.CaptureRunning);
+            Assert.Equal(captureId, TraceCoordinator.CaptureId);
 
             TraceTransitionResult stop = TraceCoordinator.TryArchive(new TraceArchiveRequest
             {
@@ -3592,8 +3595,8 @@ namespace Radios.Tests
         public void A_drive_short_of_space_stops_the_log_where_a_new_part_would_start(long over, bool stops)
             => WithLimits(part: 4096, session: 1024 * 1024, body: () =>
             {
-                Tracing.FreeBytesAt = _ => Tracing.MinimumFreeBytes + over;
                 TraceSessionHandle live = Open();
+                DriveHas(Tracing.MinimumFreeBytes + over);
                 for (int i = 0; i < 100; i++) Write(Numbered(i));
                 if (!stops)
                 {
@@ -3635,6 +3638,292 @@ namespace Radios.Tests
                 Assert.Equal(1, CountOf(ReadLiveText(_livePath), "KEPT-AFTER-THE-LIMIT"));
             });
 
+        /// <summary>
+        /// The queued retirement is one closer among several. A drop, a capture's
+        /// Stop and a problem report's snapshot can each reach the session first, and
+        /// an archive's own drain can be what reaches the limit. None of them opens a
+        /// log in its place, the reason is in the file once, the operator is told
+        /// once, and turning the log on works.
+        /// </summary>
+        [Theory]
+        [InlineData("drop", false)]
+        [InlineData("drop", true)]
+        [InlineData("stop", false)]
+        [InlineData("stop", true)]
+        [InlineData("snapshot", false)]
+        [InlineData("snapshot", true)]
+        public void A_log_that_reached_its_limit_stays_stopped_whoever_closes_it(string closer, bool inItsOwnDrain)
+            => WithLimits(part: 1024 * 1024, session: 8192, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                Assert.True(TraceCoordinator.Recording);
+                using var held = new HeldFaultRetire();
+                // Held, so the queue's own drainer cannot get to the lines first.
+                using var gate = inItsOwnDrain ? new HeldGate() : null;
+                if (inItsOwnDrain)
+                {
+                    for (int i = 0; i < 200; i++) Tracing.DeferUnbound(Numbered(i), newLine: true);
+                    Assert.Equal(TraceRecordingStop.None, Tracing.LiveListener.Stop);   // not yet
+                }
+                else
+                {
+                    for (int i = 0; i < 200; i++) Write(Numbered(i));
+                    Assert.True(held.Captured);
+                    Assert.False(TraceCoordinator.Recording);
+                }
+
+                TraceTransitionResult r = closer == "snapshot"
+                    ? TraceCoordinator.SnapshotForBundle(live)
+                    : TraceCoordinator.TryArchive(new TraceArchiveRequest
+                    {
+                        Expected = live, OperationId = Guid.NewGuid(),
+                        Outcome = closer == "drop" ? TraceSessionOutcome.ConnectionDropped : TraceSessionOutcome.CleanExit,
+                        OutcomeDetail = "the closer's own words", Resume = TraceResumeIntent.Standing,
+                    });
+                gate?.Dispose();
+                if (closer == "snapshot") TraceEvidencePins.Release(r.Ticket.SourcePath);
+
+                void NothingOpened()
+                {
+                    Assert.Null(TraceCoordinator.CurrentHandle);
+                    Assert.False(TraceCoordinator.Recording);
+                    Assert.False(File.Exists(_livePath));
+                }
+                Assert.True(r.Owned);
+                Assert.False(r.SuccessorOpened);
+                Assert.False(r.TracingOn);
+                NothingOpened();
+                held.Run();                       // the retirement comes second
+                NothingOpened();
+
+                Assert.Equal(TraceRecordingStop.SizeLimit, TraceRecordingHealth.Snapshot().SinkStop);
+                Assert.Single(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                string text = string.Concat(ArchivedParts(live));
+                AssertEveryLineUpToTheStop(text);
+                Assert.Equal(1, CountOf(text, ClosingLine));
+                Assert.Equal(1, CountOf(text, SizeReason));
+                Assert.Equal(closer == "snapshot" ? 0 : 1, CountOf(text, "the closer's own words"));
+
+                Open();
+                Write("ON AGAIN");
+                Assert.Contains("ON AGAIN", ReadLiveText(_livePath), StringComparison.Ordinal);
+            });
+
+        /// <summary>A capture the operator starts opens its log even as the old one
+        /// ends at its limit, and nothing says that recording stopped.</summary>
+        [Fact]
+        public void A_capture_started_as_the_log_reaches_its_limit_still_opens()
+            => WithLimits(part: 1024 * 1024, session: 4096, body: () =>
+            {
+                TraceSessionHandle live = Open();
+                using var held = new HeldFaultRetire();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.False(TraceCoordinator.Recording);
+                Tracing.SessionLimitBytes = 1024 * 1024;
+
+                TraceTransitionResult r = TraceCoordinator.TryArchive(new TraceArchiveRequest
+                {
+                    Expected = live, OperationId = Guid.NewGuid(), Outcome = TraceSessionOutcome.CleanExit,
+                    Resume = TraceResumeIntent.Explicit, ResumeLevel = TraceLevel.Verbose, SuccessorIsCapture = true,
+                });
+                held.Run();
+
+                Assert.True(r.SuccessorOpened);
+                Assert.True(TraceCoordinator.Recording);
+                Assert.True(TraceCoordinator.CaptureRunning);
+                Assert.Equal(TraceSinkState.Recording, TraceRecordingHealth.Snapshot().SinkState);
+            });
+
+        /// <summary>The operator switching the log off, or the app closing, just as it
+        /// reached its limit: the file says so, and nobody is told that it stopped.</summary>
+        [Fact]
+        public void A_log_switched_off_as_it_reaches_its_limit_is_off_and_not_reported()
+            => WithLimits(part: 1024 * 1024, session: 4096, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                using var held = new HeldFaultRetire();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.True(held.Captured);
+                TraceCoordinator.TryArchive(new TraceArchiveRequest
+                {
+                    Expected = live, OperationId = Guid.NewGuid(), Outcome = TraceSessionOutcome.CleanExit, Resume = TraceResumeIntent.None,
+                });
+                held.Run();
+                Assert.Equal(TraceSinkState.Off, TraceRecordingHealth.Snapshot().SinkState);
+                Assert.DoesNotContain(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                Assert.Equal(1, CountOf(Assert.Single(ArchivedParts(live)), SizeReason));
+            });
+
+        /// <summary>
+        /// A snapshot goes on in a new part, so a drive short of space ends the log
+        /// there, as the limit it is: the bundle still gets the part, and nothing is
+        /// reported as a failed write. At exactly the least, the session goes on.
+        /// </summary>
+        [Theory]
+        [InlineData(-1, true)]
+        [InlineData(0, false)]
+        public void A_problem_reports_snapshot_starts_no_new_part_on_a_drive_short_of_space(long over, bool stops)
+            => WithLimits(part: 1024 * 1024, session: 1024 * 1024, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 20; i++) Write(Numbered(i));
+                DriveHas(Tracing.MinimumFreeBytes + over);
+
+                TraceTransitionResult snap = TraceCoordinator.SnapshotForBundle(live);
+
+                Assert.Equal(TraceTransition.Accepted, snap.Status);
+                Assert.False(snap.RestartFailed);
+                Assert.True(TraceEvidencePins.IsPinned(snap.Ticket.SourcePath));
+                Assert.Equal(20, AssertEveryLineUpToTheStop(File.ReadAllText(snap.Ticket.SourcePath)));
+                TraceEvidencePins.Release(snap.Ticket.SourcePath);
+                Assert.Equal(!stops, TraceCoordinator.Recording);
+                Assert.Equal(!stops, snap.TracingOn);
+                if (!stops) return;
+                Assert.Null(TraceCoordinator.CurrentHandle);
+                Assert.Equal(TraceRecordingStop.LowSpace, TraceRecordingHealth.Snapshot().SinkStop);
+                Assert.False(TraceRecordingHealth.Snapshot().HasUnresolved);
+                Assert.Equal(0, TraceRecordingHealth.Snapshot().HistoricalFailures);
+                Assert.Single(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                Assert.Equal(1, CountOf(Assert.Single(ArchivedParts(live)), SpaceReason));
+            });
+
+        /// <summary>The same where a drop would have opened the next log by itself.
+        /// The file still says the connection dropped, and then why no log followed.</summary>
+        [Fact]
+        public void A_drop_opens_no_new_log_on_a_drive_short_of_space()
+            => WithLimits(part: 1024 * 1024, session: 1024 * 1024, body: () =>
+            {
+                TraceSessionHandle live = Open();
+                Write(Numbered(0));
+                DriveHas(Tracing.MinimumFreeBytes - 1);
+                TraceTransitionResult r = TraceCoordinator.TryArchive(new TraceArchiveRequest
+                {
+                    Expected = live, OperationId = Guid.NewGuid(), Outcome = TraceSessionOutcome.ConnectionDropped,
+                    OutcomeDetail = "the closer's own words", Resume = TraceResumeIntent.Standing,
+                });
+                Assert.False(r.SuccessorOpened);
+                Assert.False(TraceCoordinator.Recording);
+                Assert.Equal(TraceRecordingStop.LowSpace, TraceRecordingHealth.Snapshot().SinkStop);
+                string text = Assert.Single(ArchivedParts(live));
+                Assert.Equal(1, CountOf(text, SpaceReason));
+                Assert.True(CountOf(text, "the closer's own words") == 1
+                    && text.IndexOf("the closer's own words", StringComparison.Ordinal) < text.IndexOf(SpaceReason, StringComparison.Ordinal));
+            });
+
+        /// <summary>
+        /// The thread writing a line never asks the drive, and never waits while
+        /// somebody else does: with the drive not answering at all, the parts go on.
+        /// </summary>
+        [Fact]
+        public void The_drive_is_never_asked_on_the_thread_that_writes()
+            => WithLimits(part: 4096, session: 1024 * 1024, body: () =>
+            {
+                int writer = Environment.CurrentManagedThreadId, askedHere = 0;
+                using var asked = new ManualResetEventSlim(false);
+                using var answer = new ManualResetEventSlim(false);
+                Tracing.FreeBytesAt = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId == writer) { Interlocked.Increment(ref askedHere); return 0; }
+                    asked.Set();
+                    answer.Wait(TimeSpan.FromSeconds(30));
+                    return 0;
+                };
+                try
+                {
+                    TraceSessionHandle live = Open();
+                    Assert.True(asked.Wait(TimeSpan.FromSeconds(10)), "opening a log did not have the drive asked");
+                    for (int i = 0; i < 100; i++) Write(Numbered(i));
+                    TraceTransitionResult snap = TraceCoordinator.SnapshotForBundle(live);
+                    TraceEvidencePins.Release(snap.Ticket.SourcePath);
+                    Assert.False(answer.IsSet);
+                    Assert.True(TraceCoordinator.Recording, "not knowing the space stopped the log");
+                    Assert.True(Tracing.CurrentPartNumber >= 3);
+                }
+                finally { answer.Set(); }
+                Assert.Equal(0, askedHere);
+            });
+
+        /// <summary>A figure too old to trust is the same as none: the log goes on.</summary>
+        [Fact]
+        public void A_free_space_figure_too_old_to_trust_does_not_stop_the_log()
+            => WithLimits(part: 4096, session: 1024 * 1024, body: () =>
+            {
+                Open();
+                DriveHas(0);
+                TraceFreeSpace.AgeForTests(TraceFreeSpace.UsableForMs + 1000);
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.True(TraceCoordinator.Recording);
+                Assert.True(Tracing.CurrentPartNumber >= 2);
+            });
+
+        /// <summary>
+        /// Between the last line and the retirement, a capture is no more said to be
+        /// running than the log is; and when the retirement is done, whoever shows the
+        /// state is told once more, with everything already settled.
+        /// </summary>
+        [Fact]
+        public void A_capture_whose_log_has_stopped_is_not_in_progress_and_its_retirement_is_told()
+            => WithLimits(part: 1024 * 1024, session: 4096, body: () =>
+            {
+                Open(asCapture: true);
+                Assert.True(TraceCoordinator.CaptureRunning);
+                using var held = new HeldFaultRetire();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.NotNull(TraceCoordinator.CurrentHandle);            // not retired yet
+                Assert.False(TraceCoordinator.Recording);
+                Assert.False(TraceCoordinator.CaptureRunning, "a capture is said to be running on a log that has stopped");
+                Assert.False(TraceCoordinator.Observe().CaptureRunning);
+
+                bool? settled = null;
+                void OnChanged(TraceRecordingHealthChange c)
+                {
+                    Assert.Null(RecordingHealthNotice.Announcement(new TraceRecordingHealthChange
+                        { Kind = TraceRecordingHealthChangeKind.SessionRetired, Snapshot = c.Snapshot }));
+                    if (c.Kind == TraceRecordingHealthChangeKind.SessionRetired)
+                        settled = TraceCoordinator.CurrentHandle == null && TraceCoordinator.CaptureStartedLocal == null;
+                }
+                TraceRecordingHealth.Changed += OnChanged;
+                try { held.Run(); }
+                finally { TraceRecordingHealth.Changed -= OnChanged; }
+                Assert.True(settled, "nobody was told once the stopped log had been closed");
+            });
+
+        /// <summary>The application's end of that: the Diagnostics tab reads the state again.</summary>
+        [Fact]
+        public void The_diagnostics_surfaces_are_told_when_a_stopped_log_has_been_closed()
+            => Assert.Matches(@"(?s)AddHandler TraceRecordingHealth\.Changed,\s+Sub\(change\)\s+"
+                + @"If change\.Kind = TraceRecordingHealthChangeKind\.SessionRetired Then RaiseDiagnosticLogStateChanged\(\)",
+                File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), "globals.vb")));
+
+        /// <summary>The coordinator's gate, taken by the test's own thread: what this
+        /// thread asks for still goes ahead, and every other thread waits.</summary>
+        private sealed class HeldGate : IDisposable
+        {
+            private object _gate = typeof(TraceCoordinator)
+                .GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                .GetValue(null)!;
+            public HeldGate() => Monitor.Enter(_gate);
+            public void Dispose()
+            {
+                if (_gate != null) Monitor.Exit(_gate);
+                _gate = null;
+            }
+        }
+
+        private const string SizeReason = "the diagnostic log reached the most it may write in one session";
+        private const string SpaceReason = "the drive the diagnostic log is on is running out of space";
+
+        /// <summary>The live log's drive has this much free, and the background question
+        /// has brought the answer back. Not asserted here: each test's outcome shows it.</summary>
+        private void DriveHas(long bytes)
+        {
+            Tracing.FreeBytesAt = _ => bytes;
+            SpinWait.SpinUntil(() => { TraceFreeSpace.Ask(); return TraceFreeSpace.LastKnownAt(_livePath) == bytes; }, 5000);
+        }
+
         private const string ClosingLine = "this recording is closed. Why it ended: Recording stopped.";
 
         private static string Numbered(int i) => "LIMIT-" + i.ToString("D4") + "| " + new string('x', 80);
@@ -3674,6 +3963,7 @@ namespace Radios.Tests
                 Tracing.RotationThresholdBytes = part;
                 Tracing.SessionLimitBytes = session;
                 Tracing.FreeBytesAt = _ => long.MaxValue;
+                TraceFreeSpace.ForgetForTests();
                 body();
             }
             finally
@@ -3681,6 +3971,7 @@ namespace Radios.Tests
                 Tracing.RotationThresholdBytes = savedPart;
                 Tracing.SessionLimitBytes = Tracing.DefaultSessionLimitBytes;
                 Tracing.FreeBytesAt = Tracing.DefaultFreeBytesAt;
+                TraceFreeSpace.ForgetForTests();
             }
         }
     }
