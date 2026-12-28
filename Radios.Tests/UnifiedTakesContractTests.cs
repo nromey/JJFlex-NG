@@ -140,10 +140,11 @@ public sealed class UnifiedTakesContractTests
         // mic-boost and mic-bias are new with Unified takes and recorded by
         // playback takes only; an old header's absence reads as unknown.
         // rf-power is written with its route and unit by TakePowerFacts
-        // (#1444, repair round six), not as a bare dictionary entry.
+        // (#1444, repair round six), not as a bare dictionary entry. An off-air
+        // take's is the setting its setup had accepted, not FlexLib's reading.
         foreach (var field in TakeSetup.Registered.Where(f => f.Key is not ("mic-boost" or "mic-bias" or "tx-equalizer" or "rf-power")))
             Assert.Contains("[\"" + field.Key + "\"]", source, StringComparison.Ordinal);
-        Assert.Contains("TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower))", source, StringComparison.Ordinal);
+        Assert.Contains("TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, options.OffAir ? OffAirTakePowerSetting(radio) : radio.RFPower))", source, StringComparison.Ordinal);
         Assert.DoesNotContain("[\"rf-power\"] =", source, StringComparison.Ordinal);
         Assert.Contains("Event(\"tx-equalizer\"", source, StringComparison.Ordinal);
         Assert.Contains("TakeSetup.TxEqualizerRecord(", source, StringComparison.Ordinal);

@@ -748,6 +748,7 @@ Radios.Tests.TNFLimitAgreementTests : keys-and-tuning
 Radios.Tests.TakePlaybackAndInjectionPathTests : takes-and-recordings
 Radios.Tests.TakePlaybackSelectorTests : takes-and-recordings
 Radios.Tests.TakePowerFactsTests : takes-and-recordings
+Radios.Tests.TakeRecordsAcceptedPowerTests : takes-and-recordings
 Radios.Tests.TakeRestoreCacheTests : takes-and-recordings
 Radios.Tests.TaskNumbersStayOutOfShippedTextTests : help-and-words
 Radios.Tests.TeardownAtTheWriteTests : connecting

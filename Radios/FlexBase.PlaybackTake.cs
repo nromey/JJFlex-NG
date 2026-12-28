@@ -95,6 +95,25 @@ public partial class FlexBase
         return TakePowerFacts.For(transverter, setting, CurrentPowerScale(), ceiling);
     }
 
+    /// <summary>
+    /// The radio's transmit power setting, for a take's header: the one the
+    /// radio last reported or accepted, which FlexLib's reading misses when a
+    /// raw write was accepted with no report after it. While the radio has said
+    /// nothing, the reading there is. Never the highest the radio may be at:
+    /// that is a limit, not what was set.
+    /// </summary>
+    private int TakePowerSetting(Radio radio) =>
+        PowerTheRadioConfirmed(tune: false) ?? radio?.RFPower ?? XmitPower;
+
+    /// <summary>
+    /// The setting an off-air take keys at: what its own setup sent and had
+    /// accepted, while the claim that holds it still stands. A claim that was
+    /// refused or has broken holds no power, and the take then records the
+    /// radio's setting as any other take does.
+    /// </summary>
+    private int OffAirTakePowerSetting(Radio radio) =>
+        LoopbackPowerClaim is { Broken: null, Watts: int accepted } ? accepted : TakePowerSetting(radio);
+
     public IReadOnlyList<KeyValuePair<string, string>> PlaybackTakeFacts(string kind, SliceRecorderTarget recorded, string method)
     {
         var radio = theRadio;
@@ -145,7 +164,7 @@ public partial class FlexBase
         // Aurora's 2 is 10 W. On a transverter port (Loopback's held XVT route)
         // the setting itself, marked a setting (repair round six), with the
         // route and unit beside it so no reader compares the two as one kind.
-        var power = TakePowerFactsFor(tx, radio?.RFPower ?? XmitPower);
+        var power = TakePowerFactsFor(tx, TakePowerSetting(radio));
         foreach (var fact in TakeSetup.Snapshot(new TakeSetup.SetupSource(
                      AudioChainPreset.CaptureFrom(this, "playback take", device), CurrentMicProfileName ?? "", power.Power, device)))
             facts.Add(fact);
