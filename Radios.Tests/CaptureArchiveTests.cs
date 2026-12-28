@@ -214,6 +214,10 @@ namespace Radios.Tests
         //  The archive itself
         // ────────────────────────────────────────────────────────────────
 
+        // The notice is one event for the whole process, raised after the archive
+        // hook returns, so a test that waits only for its hook can end before its
+        // notice. Every test that listens has a radio name of its own and ignores
+        // the others.
         [Fact]
         public void A_drop_archives_once_and_hands_back_where_it_landed()
         {
@@ -232,7 +236,7 @@ namespace Radios.Tests
                 return Archived(@"C:\Traces\2026\09\trace-20260922-201500-connection_dropped.zip");
             };
 
-            void OnArchived(CaptureArchiveNotice n) { notice = n; told.Set(); }
+            void OnArchived(CaptureArchiveNotice n) { if (n.RadioName != "6300inshack") return; notice = n; told.Set(); }
             CaptureArchive.ArchivedAfterDrop += OnArchived;
             try
             {
@@ -274,11 +278,11 @@ namespace Radios.Tests
 
             TraceSessionContext.BeginSession();
             CaptureArchive.ArchiveHook = _ => Archived(rotated);
-            void OnArchived(CaptureArchiveNotice n) { notice = n; told.Set(); }
+            void OnArchived(CaptureArchiveNotice n) { if (n.RadioName != "a rotated one") return; notice = n; told.Set(); }
             CaptureArchive.ArchivedAfterDrop += OnArchived;
             try
             {
-                CaptureArchive.AfterConnectionDrop(new RemovedRadio("A"), "A");
+                CaptureArchive.AfterConnectionDrop(new RemovedRadio("a rotated one"), "a rotated one");
                 Assert.True(told.Wait(TimeSpan.FromSeconds(5)));
             }
             finally { CaptureArchive.ArchivedAfterDrop -= OnArchived; }
@@ -306,11 +310,11 @@ namespace Radios.Tests
                 SuccessorOpened = false,
                 ArchivedSessionId = Guid.NewGuid(),
             };
-            void OnArchived(CaptureArchiveNotice n) { notice = n; told.Set(); }
+            void OnArchived(CaptureArchiveNotice n) { if (n.RadioName != "one with no successor") return; notice = n; told.Set(); }
             CaptureArchive.ArchivedAfterDrop += OnArchived;
             try
             {
-                CaptureArchive.AfterConnectionDrop(new RemovedRadio("A"), "A");
+                CaptureArchive.AfterConnectionDrop(new RemovedRadio("one with no successor"), "one with no successor");
                 Assert.True(told.Wait(TimeSpan.FromSeconds(5)));
             }
             finally { CaptureArchive.ArchivedAfterDrop -= OnArchived; }
@@ -365,11 +369,11 @@ namespace Radios.Tests
             bool told = false;
             TraceSessionContext.BeginSession();
             CaptureArchive.ArchiveHook = _ => new CaptureArchiveResult();
-            void OnArchived(CaptureArchiveNotice _) { told = true; }
+            void OnArchived(CaptureArchiveNotice n) { if (n.RadioName == "one with no archive") told = true; }
             CaptureArchive.ArchivedAfterDrop += OnArchived;
             try
             {
-                CaptureArchive.AfterConnectionDrop(new RemovedRadio("A"), "A");
+                CaptureArchive.AfterConnectionDrop(new RemovedRadio("one with no archive"), "one with no archive");
                 Thread.Sleep(300);
             }
             finally
@@ -403,11 +407,11 @@ namespace Radios.Tests
                 catch (Exception ex) { escaped = ex; }
             };
             bool told = false;
-            Action<CaptureArchiveNotice> onArchived = _ => told = true;
+            Action<CaptureArchiveNotice> onArchived = n => { if (n.RadioName == "one whose hook throws") told = true; };
             CaptureArchive.ArchivedAfterDrop += onArchived;
             try
             {
-                CaptureArchive.AfterConnectionDrop(new RemovedRadio("A"), "A");   // must not throw here
+                CaptureArchive.AfterConnectionDrop(new RemovedRadio("one whose hook throws"), "one whose hook throws");   // must not throw here
             }
             finally
             {
