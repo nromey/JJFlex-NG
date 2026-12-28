@@ -9742,6 +9742,8 @@ namespace Radios
         {
             Tracing.TraceLine("charSent:" + id, TraceLevel.Info);
             if (firstCharID == -1) firstCharID = id;
+            // The radio reports any station's; only ours keeps ours going.
+            if (_cwSentThisConnection) NoteCwSending();
         }
 
         // ── S-meter units: one switch, remembered per radio (#337) ──
@@ -15353,7 +15355,7 @@ namespace Radios
                     // The queue's own answer is returned (#1364, repair round
                     // 1): a queue that has stopped accepting work refuses, and
                     // the message key must not then say "Sending".
-                    return q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
+                    return EnqueueCw(new cwText(str), "SendCW");
                 }
             }
             return true;
@@ -15388,7 +15390,7 @@ namespace Radios
                 // A character carries its connection's work generation too
                 // (#596 N4), so it rides the queue as a one-character item.
                 // The queue's answer is returned, as the string form's is.
-                return q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
+                return EnqueueCw(new cwText(c.ToString()) { IsChar = true }, null);
             }
             return true;
         }

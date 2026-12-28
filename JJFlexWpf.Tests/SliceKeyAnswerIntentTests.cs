@@ -28,7 +28,7 @@ namespace JJFlexWpf.Tests;
 /// </remarks>
 public sealed class SliceKeyAnswerIntentTests : IDisposable
 {
-    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
     private readonly string _transcript = Path.Combine(Path.GetTempPath(), "jjflex-slicekeys-" + Guid.NewGuid().ToString("N") + ".jsonl");
     private readonly TuningDoorTargetTests.Station _s;
     private readonly VerbosityLevel _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
@@ -110,6 +110,55 @@ public sealed class SliceKeyAnswerIntentTests : IDisposable
         Press(field, key);
         Assert.False(Assert.Single(Said()).Interrupts);
     }
+
+    /// <summary>
+    /// A key of ours is admitted some time before the radio reports it, and the
+    /// time-limit warnings can be said in between. None of these states shows in
+    /// <see cref="FlexBase.TransmitKeyedOrInterlock"/>.
+    /// </summary>
+    [Theory]
+    [InlineData("a key just admitted")]
+    [InlineData("Morse waiting in the queue")]
+    [InlineData("Morse just given to the radio")]
+    [InlineData("a Morse character just reported sent")]
+    public void About_to_transmit_the_answer_waits_its_turn_too(string state)
+    {
+        switch (state)
+        {
+            case "a key just admitted": Call("NoteTxKeyDownAdmitted"); break;
+            case "Morse waiting in the queue": Set("_cwSendsWaiting", 1); break;
+            case "Morse just given to the radio": Call("NoteCwSending"); break;
+            default:
+                Set("_cwSentThisConnection", true);
+                Call("charSentHandler", 4);
+                break;
+        }
+        Assert.False(_s.Rig.TransmitKeyedOrInterlock);
+        Press("Slice", Key.Down);
+        Assert.False(Assert.Single(Said()).Interrupts);
+    }
+
+    [Theory]
+    [InlineData("_txKeyAdmittedTick")]
+    [InlineData("_cwSendingTick")]
+    public void Once_that_is_over_the_answer_interrupts_again(string clock)
+    {
+        Set(clock, Environment.TickCount64 - (int)typeof(FlexBase).GetField("TxKeyAdmissionFreshMs", Any)!.GetValue(null)! - 1);
+        Press("Slice", Key.Down);
+        Assert.True(Assert.Single(Said()).Interrupts);
+    }
+
+    /// <summary>Another station's Morse, reported by the radio, is not ours.</summary>
+    [Fact]
+    public void A_character_reported_sent_with_none_of_ours_sent_changes_nothing()
+    {
+        Call("charSentHandler", 4);
+        Assert.False(_s.Rig.TransmittingOrAboutTo);
+    }
+
+    private object? Call(string method, params object[] args) => typeof(FlexBase).GetMethod(method, Any)!.Invoke(_s.Rig, args);
+
+    private void Set(string field, object value) => typeof(FlexBase).GetField(field, Any)!.SetValue(_s.Rig, value);
 
     [Theory]
     [InlineData(false)]

@@ -28,6 +28,65 @@ namespace Radios
             }
         }
 
+        /// <summary>
+        /// The radio transmits, or something of ours is about to make it or is
+        /// not over yet: a key of ours from the moment it is admitted until its
+        /// release is answered, a tune asked for or up (a stranded tune key
+        /// counts), an antenna tuner cycle, and a Morse send waiting or being
+        /// sent. <see cref="TransmitKeyedOrInterlock"/> is only what has been
+        /// reported, which comes later than the key and can fall in the middle
+        /// of a message. For what must not be done in or just before an over
+        /// (#1049, #1431). Anything that throws reads as transmitting.
+        /// </summary>
+        public bool TransmittingOrAboutTo
+        {
+            get
+            {
+                try
+                {
+                    return TransmitKeyedOrInterlock || TxCaptureKeyPending || CwSendPendingOrUp
+                        || TuneAskedOrUp || TuningNow;
+                }
+                catch { return true; }
+            }
+        }
+
+        // Morse text of ours accepted and not yet through the command queue.
+        private int _cwSendsWaiting;
+        // When we last handed the radio Morse text, or it last reported a
+        // character of it sent; 0 for neither.
+        private long _cwSendingTick;
+
+        /// <summary>
+        /// A Morse send of ours is waiting in the command queue, or was given
+        /// to the radio (or had a character reported sent) in the last
+        /// <see cref="TxKeyAdmissionFreshMs"/>. The radio does not say that a
+        /// message is over, so between characters this is what is known.
+        /// </summary>
+        private bool CwSendPendingOrUp
+        {
+            get
+            {
+                if (System.Threading.Volatile.Read(ref _cwSendsWaiting) > 0) return true;
+                long at = System.Threading.Volatile.Read(ref _cwSendingTick);
+                return at != 0 && Environment.TickCount64 - at < TxKeyAdmissionFreshMs;
+            }
+        }
+
+        private void NoteCwSending() =>
+            System.Threading.Volatile.Write(ref _cwSendingTick, Math.Max(1, Environment.TickCount64));
+
+        private void CwSendLeftTheQueue() => System.Threading.Interlocked.Decrement(ref _cwSendsWaiting);
+
+        /// <summary>Queue Morse text, counted until it has run or been dropped. The queue's own answer is returned.</summary>
+        private bool EnqueueCw(cwText cw, string name)
+        {
+            System.Threading.Interlocked.Increment(ref _cwSendsWaiting);
+            if (q.Enqueue(AdmittedCw(cw), name, CwSendLeftTheQueue)) return true;
+            CwSendLeftTheQueue();
+            return false;
+        }
+
         /// <summary>The capture device the transmit microphone stream uses, by name, or "" before one is resolved (Sprint 49 Track H, repair round 1, R1).</summary>
         public string TransmitCaptureDeviceName => remoteInputDevice?.Name ?? "";
 

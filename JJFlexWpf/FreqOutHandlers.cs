@@ -162,11 +162,10 @@ public class FreqOutHandlers
     /// Whether the answer to a key on the slice fields interrupts, as the slice
     /// letters' does (#1049). Queued, the answer was withdrawn with the sentence
     /// the key press had just cut short, and nothing was said. While the radio
-    /// transmits or tunes it still queues, so no transmit warning is cut by a
-    /// key that did not cut one before.
+    /// transmits or tunes, or is about to, it still queues, so no transmit
+    /// warning is cut by a key that did not cut one before.
     /// </summary>
-    private bool SliceKeyInterrupts =>
-        Rig is { } rig && !(rig.TransmitKeyedOrInterlock || rig.TuneAskedOrUp || rig.TuningNow);
+    private bool SliceKeyInterrupts => Rig is { TransmittingOrAboutTo: false };
 
     /// <summary>
     /// Toggle frequency readout on/off (Ctrl+Shift+F global hotkey).
