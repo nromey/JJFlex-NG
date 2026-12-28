@@ -291,6 +291,7 @@ JJFlexWpf.Tests.SixtyMeterStepSpeechTests : keys-and-tuning
 JJFlexWpf.Tests.SleepAcrossSendAndHoldLimitsTests : transmit-safety
 JJFlexWpf.Tests.SleepAcrossTransmitLimitTests : transmit-safety
 JJFlexWpf.Tests.SliceAudioChordsTests : keys-and-tuning
+JJFlexWpf.Tests.SliceKeyAnswerIntentTests : speech-and-sounds
 JJFlexWpf.Tests.SliceOverwriteWarningTests : takes-and-recordings
 JJFlexWpf.Tests.SliceRecordingLengthLabelsTests : takes-and-recordings
 JJFlexWpf.Tests.SliceRowKeysTests : keys-and-tuning
