@@ -158,6 +158,7 @@
   "settings.band_layer.restored_nothing": {"text": "No band changes made. Band layer closed", "delivery": null},
   "settings.mode_layer.transmitting": {"text": "You can't change mode while transmitting. WORDING PLACEHOLDER", "delivery": null},
   "settings.mode_layer.no_slice": {"text": "There's no slice to change mode on. WORDING PLACEHOLDER", "delivery": null},
+  "settings.mode_layer.not_reported": {"text": "WORDING PLACEHOLDER: the radio has not reported this slice's mode yet.", "delivery": null},
   "settings.mode_layer.stopped": {"text": "You can't change mode because the radio command queue is stopped. WORDING PLACEHOLDER", "delivery": null},
   "settings.mode_layer.not_restored": {"text": "{reason} The mode stays as you changed it. Mode layer closed, WORDING PLACEHOLDER", "delivery": null},
   "settings.mode_layer.entered": {"text": "Mode layer. WORDING PLACEHOLDER", "delivery": null},

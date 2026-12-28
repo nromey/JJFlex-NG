@@ -10895,6 +10895,14 @@ namespace Radios
         }
 
         /// <summary>
+        /// The mode of the receive slice you are on, read from the slice itself:
+        /// null when there is no such slice, empty when the radio has not reported
+        /// its mode. <see cref="RXMode"/> is the last one heard, and keeps it after
+        /// its slice is gone (#1568).
+        /// </summary>
+        public string ReceiveSliceMode => RXSliceIdentity is Slice s ? s.DemodMode ?? "" : null;
+
+        /// <summary>
         /// The slice an RX mode write lands on: our RX VFO's slice, else the
         /// active slice if it is ours, else none. Shared by <see cref="RXMode"/>
         /// and <see cref="RequestMode"/> so the two can never disagree about

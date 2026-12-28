@@ -58,7 +58,7 @@ internal sealed class ModeLayerKeys
     }
 
     /// <summary>The slice's own mode. Not <see cref="FlexBase.Mode"/>, which on split reads the transmit slice while transmitting.</summary>
-    private string Now => _rig.RXMode ?? "";
+    private string Now => _rig.ReceiveSliceMode ?? "";
 
     internal bool Handle(Keys k)
     {
@@ -72,7 +72,7 @@ internal sealed class ModeLayerKeys
         {
             case Keys.Oem6: Step(+1); return true;
             case Keys.Oem4: Step(-1); return true;
-            case Keys.Space: Say(Now); return true;
+            case Keys.Space: Say(MainWindow.NoModeToSay(_rig) ?? ModeWords.Spoken(Now)); return true;
             default: return false;
         }
     }
@@ -83,11 +83,11 @@ internal sealed class ModeLayerKeys
     private void Step(int direction) => Ask(() =>
     {
         string? next = _window.CycleModeQuietly(direction);
-        if (next != null) Say(next);
+        if (next != null) Say(ModeWords.Spoken(next));
         return next;
     });
 
-    private static void Say(string? mode) => ScreenReaderOutput.Speak(ModeWords.Spoken(mode),
+    private static void Say(string words) => ScreenReaderOutput.Speak(words,
         VerbosityLevel.Terse, true, Radios.Speech.SpeechSubject.ValueLayer("mode", "speak"));
 
     /// <summary>Runs one choice and notes what it asked the radio for. A refusal asks for nothing, and Escape must not then put a mode back.</summary>

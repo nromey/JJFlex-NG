@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
+using Radios.StationConnect;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -23,7 +24,7 @@ namespace JJFlexWpf.Tests;
 public sealed class ModeLayerTests : IDisposable
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-    private readonly TuningDoorTargetTests.Station _station;
+    private TuningDoorTargetTests.Station _station = null!;
     private readonly VerbosityLevel _verbosityBefore;
     private readonly string[]? _cycleBefore;
     private int _loggingAsked;
@@ -40,7 +41,13 @@ public sealed class ModeLayerTests : IDisposable
         _cycleBefore = AccessibilityConfig.Current.ModeCycleModes;
         AccessibilityConfig.Current.ModeCycleModes = null;   // the cycle as shipped
 
-        _station = new TuningDoorTargetTests.Station(split: false);
+        UseStation(new TuningDoorTargetTests.Station(split: false));
+    }
+
+    private void UseStation(TuningDoorTargetTests.Station station)
+    {
+        _station?.Dispose();
+        _station = station;
         typeof(MainWindow).GetField("_radioPowerOn", Any)!.SetValue(_station.Main, true);
         typeof(FlexBase).GetField("_RXMode", Any)!.SetValue(_station.Rig, "USB");
         Assert.Equal("USB", _station.Rig.Mode);
@@ -156,34 +163,93 @@ public sealed class ModeLayerTests : IDisposable
         Assert.Equal(new[] { "DIGU" }, Asked());
     }
 
-    /// <summary>
-    /// #1568: on split the rig's Mode is the transmit slice's while transmitting.
-    /// Space says the mode of the slice you are on, as its row in the list promises.
-    /// </summary>
-    [Fact]
-    public void On_split_while_transmitting_Space_says_the_mode_of_the_slice_you_are_on()
+    // ── The slice you are on (#1568) ──
+
+    /// <summary>A real split: receive on slice A in USB, transmit on slice B in LSB, and the radio transmitting.</summary>
+    private void SplitTransmitting()
     {
-        var commands = Open();
+        UseStation(new TuningDoorTargetTests.Station(split: true));
+        ModeOf(1, "LSB");
         SetRig("_TXMode", "LSB");
         SetRig("_Transmit", true);
         Assert.Equal("LSB", _station.Rig.Mode);
-        Assert.Equal(ModeWords.Spoken("USB"), SpokenAfter(() => Press(commands, Keys.Space)));
+        Assert.Equal(2, _station.Rig.MyNumSlices);
+    }
+
+    private void ModeOf(int slice, string mode) =>
+        typeof(Flex.Smoothlake.FlexLib.Slice).GetField("_demodMode", Any)!.SetValue(_station.Slices[slice], mode);
+
+    /// <summary>The radio takes a slice away, by the app's own handler.</summary>
+    private void Remove(int slice) => typeof(FlexBase).GetMethod("sliceRemoved", Any)!.Invoke(_station.Rig,
+        new object[] { _station.Slices[slice], new ObservationBinding(new object(), new ConnectionAttempt("test-serial")) });
+
+    [Fact]
+    public void On_split_while_transmitting_Space_says_the_mode_of_the_slice_you_are_on()
+    {
+        SplitTransmitting();
+        var commands = Open();
+        Assert.Equal("USB", SpokenAfter(() => Press(commands, Keys.Space)));
         Assert.Empty(Asked());
     }
 
     /// <summary>
-    /// The brackets step from that slice's mode too (#1568). With one mode in the
-    /// cycle, and only the transmit slice in it, the answer is that the mode cannot
+    /// The brackets step from that slice's mode too. With one mode in the cycle,
+    /// and only the transmit slice in it, the answer is that the mode cannot
     /// change while transmitting, not that you are already there.
     /// </summary>
     [Fact]
     public void On_split_while_transmitting_the_brackets_step_from_the_slice_you_are_on()
     {
+        SplitTransmitting();
         var commands = Open();
-        SetRig("_TXMode", "LSB");
-        SetRig("_Transmit", true);
         AccessibilityConfig.Current.ModeCycleModes = new[] { "LSB" };
         Assert.Equal(Lexicon.Get("settings.mode_layer.transmitting"), SpokenAfter(() => Press(commands, Keys.Oem6)));
+        Assert.Empty(Asked());
+    }
+
+    /// <summary>The rig keeps the last receive mode after its slice is gone. With no slice left there is no mode to say, whoever is transmitting.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void With_your_last_slice_gone_no_mode_is_said(bool anotherStationTransmits)
+    {
+        var commands = Open();
+        Remove(0);
+        SetRig("_Transmit", anotherStationTransmits);   // the radio's Mox, whoever raised it
+        Assert.Equal(0, _station.Rig.MyNumSlices);
+        Assert.Equal("USB", _station.Rig.RXMode);       // the control: the old mode is still there to be read
+        string none = Lexicon.Get("settings.mode_layer.no_slice");
+        Assert.Equal(none, SpokenAfter(() => Press(commands, Keys.Space)));
+
+        AccessibilityConfig.Current.ModeCycleModes = new[] { "USB" };
+        Assert.Equal(none, SpokenAfter(() => Press(commands, Keys.Oem6)));
+        Assert.Equal(none, SpokenAfter(() => Press(commands, Keys.Oem4)));
+        Assert.Empty(Asked());
+    }
+
+    /// <summary>The slice you were on goes and another of yours takes over: its mode, not the old one's, before the radio says anything new.</summary>
+    [Fact]
+    public void With_the_slice_you_were_on_gone_Space_says_the_mode_of_the_one_you_are_on_now()
+    {
+        UseStation(new TuningDoorTargetTests.Station(split: true));
+        ModeOf(1, "CW");
+        var commands = Open();
+        Remove(0);
+        Assert.Equal(1, _station.Rig.MyNumSlices);
+        Assert.Equal("USB", _station.Rig.RXMode);
+        Assert.Equal("CW", SpokenAfter(() => Press(commands, Keys.Space)));
+    }
+
+    [Fact]
+    public void A_slice_whose_mode_the_radio_has_not_reported_says_that()
+    {
+        var commands = Open();
+        ModeOf(0, "");
+        string waiting = Lexicon.Get("settings.mode_layer.not_reported");
+        Assert.NotEqual("settings.mode_layer.not_reported", waiting);
+        Assert.Equal(waiting, SpokenAfter(() => Press(commands, Keys.Space)));
+        AccessibilityConfig.Current.ModeCycleModes = new[] { "USB" };
+        Assert.Equal(waiting, SpokenAfter(() => Press(commands, Keys.Oem6)));
         Assert.Empty(Asked());
     }
 
@@ -204,7 +270,7 @@ public sealed class ModeLayerTests : IDisposable
         var commands = Open();
         Press(commands, Keys.C);
         Assert.Equal(new[] { "CW" }, Asked());
-        typeof(FlexBase).GetField("_RXMode", Any)!.SetValue(_station.Rig, "FM");   // another client, or the front panel
+        ModeOf(0, "FM");   // another client, or the front panel
         Assert.Equal(Lexicon.Get("settings.mode_layer.closed"), SpokenAfter(() => Press(commands, Keys.Escape)));
         Assert.Equal(new[] { "CW" }, Asked());
     }
@@ -350,7 +416,7 @@ public sealed class ModeLayerTests : IDisposable
         var commands = Open();
         Press(commands, Keys.L);
         Assert.Equal(new[] { "LSB" }, Asked());
-        SetRig("_RXMode", "LSB");   // the radio answered
+        ModeOf(0, "LSB");   // the radio answered
         if (state == "stopped") StopTheQueue();
         else
         {

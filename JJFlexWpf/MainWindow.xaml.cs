@@ -9645,6 +9645,7 @@ public partial class MainWindow : UserControl
     public string? CycleModeQuietly(int direction, Action<string>? sayRefusal = null)
     {
         if (RigControl == null || !_radioPowerOn) return null;
+        if (NoModeToSay(RigControl) is { } noMode) { Refuse(noMode); return null; }
 
         var saved = Radios.ModeCycle.FromSaved(Radios.AccessibilityConfig.Current.ModeCycleModes);
         var radioModes = RigControl.RadioModeList;
@@ -9655,7 +9656,7 @@ public partial class MainWindow : UserControl
         var allModes = Radios.ModeCycle.KnownModes(radioModes);
         // The receive slice's own mode, the one a request changes: on split, Mode
         // is the transmit slice's while transmitting (#1568).
-        string currentMode = RigControl.RXMode ?? "";
+        string currentMode = RigControl.ReceiveSliceMode ?? "";
         string? newMode = Radios.ModeCycle.Next(cycle, allModes, currentMode, direction);
 
         if (newMode == null)
@@ -9683,6 +9684,17 @@ public partial class MainWindow : UserControl
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
         }
     }
+
+    /// <summary>
+    /// Why the slice you are on has no mode to say or to step from, or null when
+    /// it has one: you have no slice, or the radio has not reported its mode.
+    /// </summary>
+    internal static string? NoModeToSay(FlexBase rig) => rig.ReceiveSliceMode switch
+    {
+        null => Radios.Lexicon.Get("settings.mode_layer.no_slice"),
+        "" => Radios.Lexicon.Get("settings.mode_layer.not_reported"),
+        _ => null,
+    };
 
     private bool TryChooseMode(string mode, Action<string>? sayRefusal = null)
     {
@@ -9799,9 +9811,7 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        string currentMode = RigControl.RXMode ?? "";
-        if (!RigControl.Transmit && RigControl.RXSliceIdentity != null
-            && string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
+        if (!RigControl.Transmit && string.Equals(RigControl.ReceiveSliceMode, mode, StringComparison.OrdinalIgnoreCase))
         {
             Radios.ScreenReaderOutput.Speak(
                 Radios.Lexicon.Get("connect.home.already_in_mode", ("mode", Radios.ModeWords.Spoken(mode))),
