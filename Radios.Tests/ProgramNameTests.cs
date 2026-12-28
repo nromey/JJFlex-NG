@@ -26,11 +26,17 @@ namespace Radios.Tests
         /// Every way the name has been written, in any case, for a scan to
         /// compare with "JJ Flexible". It passes over what is not the program's
         /// name: code names that go on (JJFlexWpf, JJFLEX_CONFIG_DIR), file names
-        /// (jjflexible.exe) and our own links (jjflex-help:, jjflex://).
+        /// (jjflexible.exe) and our own links (jjflex-help:, jjflex://whats-new,
+        /// jjflex:close), which have no space after the colon.
         /// </summary>
         private static readonly Regex Name = new(
-            @"\bJJ[ -]?Flex(?:ible)?(?:[ -]?Radio(?:[ -]?Access)?|[ -]?Access)?\b(?!\.\w|-\w|:)",
+            @"\b(?!(?-i:jjflex:\S))JJ[ -]?Flex(?:ible)?(?:[ -]?Radio(?:[ -]?Access)?|[ -]?Access)?\b(?!\.\w|-\w)",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+        /// <summary>What stands before a string that is plainly shown or spoken, on its own line.</summary>
+        private static readonly Regex Shown = new(
+            @"\b(?:Text|Title|Caption|Content|Header|AccessibleName)\s*=\s*$|\b(?:SetName|Speak|Say)\([^()]*$",
+            RegexOptions.CultureInvariant);
 
         /// <summary>
         /// The only other spellings, file by file and in order, so an allowed file
@@ -58,7 +64,7 @@ namespace Radios.Tests
             ["Radios/Speech/PacedSpeechDelivery.cs"] = new[] { "JJFlex" },
         };
 
-        /// <summary>The spellings on a line that are not "JJ Flexible". In code, one without a space counts only inside a string that has a space, because words have spaces and a folder, a registry key or a mutex does not.</summary>
+        /// <summary>The spellings on a line that are not "JJ Flexible". In code, one without a space counts only inside a string that has a space, or one plainly shown or spoken (<see cref="Shown"/>): a folder, a registry key or a mutex is neither.</summary>
         private static IEnumerable<string> OtherSpellings(string line, bool code, bool vb = false)
         {
             foreach (Match m in Name.Matches(line))
@@ -66,7 +72,8 @@ namespace Radios.Tests
                 if (m.Value == "JJ Flexible") continue;
                 if (code && !m.Value.Contains(' ')
                     && !Regex.Matches(line, vb ? "\"(?:[^\"]|\"\")*\"" : "\"(?:[^\"\\\\]|\\\\.)*\"")
-                        .Any(s => s.Index < m.Index && m.Index < s.Index + s.Length && s.Value.Contains(' ')))
+                        .Any(s => s.Index < m.Index && m.Index < s.Index + s.Length
+                            && (s.Value.Contains(' ') || Shown.IsMatch(line[..s.Index]))))
                     continue;
                 yield return m.Value;
             }
@@ -78,9 +85,17 @@ namespace Radios.Tests
         [InlineData("Say(\"JJ Flexible Access disconnected\")", "JJ Flexible Access")]
         [InlineData("Say(\"JJ Flex is ready\")", "JJ Flex")]
         [InlineData("Say(\"jj flexible is ready\")", "jj flexible")]
+        [InlineData("Say(\"JJ Flex: Ready\")", "JJ Flex")]
+        [InlineData("Me.Text = \"JJFlexRadio\"", "JJFlexRadio")]
+        [InlineData("AutomationProperties.SetName(button, \"jjflexible\");", "jjflexible")]
+        [InlineData("ScreenReaderOutput.Speak(\"JJFlex\");", "JJFlex")]
+        [InlineData("Say(\"JJ Flexible: Ready\")", null)]
         [InlineData("Say(\"JJ Flexible is ready\")", null)]
         [InlineData("Say(\"JJ Flexible Home is ready\")", null)]
         [InlineData("Path.Combine(root, \"JJFlexRadio\")", null)]
+        [InlineData("Text = Path.Combine(root, \"JJFlexRadio\")", null)]
+        [InlineData("Open(\"see jjflex-help:mode and jjflex://whats-new\")", null)]
+        [InlineData("Post(\"postMessage('jjflex:close'); return\")", null)]
         [InlineData("Say(\"Run jjflexible.exe again\")", null)]
         [InlineData("Trace(\"set by JJFLEX_CONFIG_DIR in JJFlexWpf.KeyManifest\")", null)]
         public void The_scan_tells_a_name_from_an_identity(string line, string? caught) =>
