@@ -552,17 +552,26 @@ internal static class VoiceMessageSender
     /// <summary>
     /// A send keyed the radio itself: what its notice said is now known, and
     /// the three-note tone marks a key on a slice other than the selected one
-    /// (#863). Its unkey plays the falling one in <see cref="Settle"/>.
+    /// (#863). Its unkey plays the falling one in <see cref="Settle"/>. An error
+    /// is traced and goes no further, as in <see cref="HandOffNow"/> (#1567).
     /// </summary>
     private static void KeyedWithNotice(SendInfo info, TransmitSliceNotice.Notice? notice)
     {
-        TransmitSliceNotice.Keyed(notice);
-        // The same chirp switch push to talk's tones obey (ruled 2026-11-04 06:51).
-        bool chirps = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke()?.ChirpEnabled ?? true;
-        if (notice != null && TransmitSliceNotice.PlaysTones(TransmitSliceNotice.Setting, chirps, notice.Announced))
+        try
         {
-            info.KeyedElsewhere = true;
-            EarconPlayer.TxElsewhereStartTone();
+            TransmitSliceNotice.Keyed(notice);
+            // The same chirp switch push to talk's tones obey (ruled 2026-11-04 06:51).
+            bool chirps = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke()?.ChirpEnabled ?? true;
+            if (notice != null && TransmitSliceNotice.PlaysTones(TransmitSliceNotice.Setting, chirps, notice.Announced))
+            {
+                info.KeyedElsewhere = true;
+                EarconPlayer.TxElsewhereStartTone();
+            }
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: " + Name(info) + " keyed, and its notice step failed: " + ex.Message
+                + "; the send carries on", TraceLevel.Error);
         }
     }
 
@@ -1497,11 +1506,22 @@ internal static class VoiceMessageSender
     }
 
     /// <summary>Nothing can turn this send away now: whatever it takes over from stops, once.</summary>
+    /// <remarks>
+    /// It runs after the send has keyed the radio and before <see cref="Launch"/>
+    /// starts the timer that sees the send end, so an error here is traced and
+    /// goes no further: thrown, it left the radio keyed with nothing watching it
+    /// (#1567). <see cref="KeyedWithNotice"/> stands in the same place.
+    /// </remarks>
     private static void HandOffNow(SendInfo info)
     {
         Action? handOff = info.HandOff;
         info.HandOff = null;
-        handOff?.Invoke();
+        try { handOff?.Invoke(); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: what " + Name(info) + " took over from did not stop: " + ex.Message
+                + "; the send carries on", TraceLevel.Error);
+        }
     }
 
     /// <summary>

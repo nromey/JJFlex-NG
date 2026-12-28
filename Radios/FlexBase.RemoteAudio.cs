@@ -2372,13 +2372,36 @@ namespace Radios
         /// </remarks>
         public void TxFileStart() => TryStartSendFile(false);
 
+        /// <summary>
+        /// What already replaces the microphone, as the sentence that says so, or
+        /// null. In the sender's own order (<c>VoiceMessageSender</c>): the silence
+        /// after a reference's end first, because the reference still reads armed
+        /// there and is not.
+        /// </summary>
+        private string SourceInTheWayOfASend()
+        {
+            if (TxReferenceEndSilenceHeld) return Lexicon.Get("audio.check.reference_end_silence_busy");
+            if (TxReferenceArmed) return Lexicon.Get("audio.check.reference_already_armed");
+            if (TxFilePlaying) return Lexicon.Get("audio.check.send_already_playing");
+            return null;
+        }
+
         // Decoding can precede the VOX pause and the spoken notice. Loading
         // stops the current source, so defer it until admission, too.
         internal bool TryStartSendFile(bool vox, float[] samples = null, int rate = 0, string name = null)
         {
             if (RefusedForCheckTeardown("a recording")) return false;
             if (vox && RefusedForNoCallsign("a recording for VOX")) return false;
-            if (samples != null && (TxReferenceArmed || TxFilePlaying)) return false;
+            if (samples != null && SourceInTheWayOfASend() is { } inTheWay)
+            {
+                // Said here and nowhere after: the sender asks the same questions
+                // at its doors, but a recording is loaded after them, and one that
+                // came up meanwhile was refused without a word (#1567).
+                Tracing.TraceLine("TryStartSendFile: \"" + name + "\" not started: " + inTheWay, TraceLevel.Info);
+                ScreenReaderOutput.Speak(inTheWay, Speech.SpeechIntent.Interrupt,
+                    VerbosityLevel.Critical, subject: Speech.SpeechSubject.TransmitKeyRefused);
+                return false;
+            }
             if (CheckOwnsAudio())
             {
                 ScreenReaderOutput.Speak(CheckHoldsTransmitterRefusal, Speech.SpeechIntent.Interrupt,

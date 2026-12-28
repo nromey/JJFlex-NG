@@ -569,6 +569,7 @@ Radios.Tests.RxCatchUpQueueTests : receive-audio
 Radios.Tests.RxGapConcealmentTests : receive-audio
 Radios.Tests.RxLagShifterTests : receive-audio
 Radios.Tests.RxSeamJoinTests : receive-audio
+Radios.Tests.SendRefusedBySourceSaysWhyTests : transmit-safety
 Radios.Tests.SettingsTabAccessKeyTests : facts-and-settings
 Radios.Tests.SMeterBandCalibrationTests : alarms-and-meters
 Radios.Tests.SMeterFromDbmTests : alarms-and-meters
