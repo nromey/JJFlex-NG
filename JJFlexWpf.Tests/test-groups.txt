@@ -96,7 +96,7 @@ JJFlexWpf.Tests.EngineKeepUpRuleTests : noise-helper
 JJFlexWpf.Tests.EngineKeepUpWarningTests : noise-helper
 JJFlexWpf.Tests.EngineLatencyTests : noise-engines
 JJFlexWpf.Tests.EngineSpeedDeliveryTests : noise-helper
-JJFlexWpf.Tests.EngineSpeedTestTests : noise-helper
+JJFlexWpf.Tests.EngineSpeedTestTests : alone-busy
 JJFlexWpf.Tests.EngineSwitchCueTests : noise-engines
 JJFlexWpf.Tests.EscapeClosingOwnershipTests : keys-and-tuning
 JJFlexWpf.Tests.EscapeKillHeldKeyTests : transmit-safety
