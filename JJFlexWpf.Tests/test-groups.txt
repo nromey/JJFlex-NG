@@ -204,6 +204,11 @@ JJFlexWpf.Tests.NoiseSlotResultTests : noise-engines
 JJFlexWpf.Tests.NotchListAndIdentityRefusalTests : keys-and-tuning
 JJFlexWpf.Tests.NoticeRepairThreeTests : speech-and-sounds
 JJFlexWpf.Tests.NoticeRepairTwoTests : speech-and-sounds
+JJFlexWpf.Tests.NvidiaFiguresTests : noise-engines
+JJFlexWpf.Tests.NvidiaLoaderTests : noise-engines
+JJFlexWpf.Tests.NvidiaNoiseEngineTests : noise-engines
+JJFlexWpf.Tests.NvidiaRuntimeTests : noise-engines
+JJFlexWpf.Tests.NvidiaSurfaceTests : noise-engines
 JJFlexWpf.Tests.OfflineCatalogTests : noise-engines
 JJFlexWpf.Tests.OffsetFieldAnswerTests : keys-and-tuning
 JJFlexWpf.Tests.OffsetMarkRowTests : keys-and-tuning

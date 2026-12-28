@@ -179,14 +179,17 @@ internal sealed class NoiseFixture : IDisposable
     public Dictionary<string, Unavailability> Unavailable { get; } = new();
     /// <summary>What the look at the computer does when an engine that has one is turned on; null comes back at once, having found nothing new.</summary>
     public Action<Action?>? LookAgain { get; set; }
+    /// <summary>Whether the computer is still being looked at when such an engine has stopped; null is no.</summary>
+    public Func<Action, bool>? AfterLook { get; set; }
     public ConcurrentBag<string> Built { get; } = new();
     /// <summary>Engines whose built instances stop being available mid-run (a helper that died): the bank passes their audio through unprocessed.</summary>
     public ConcurrentDictionary<string, bool> Dead { get; } = new();
 
     /// <param name="rnnoiseLatency">The fake RNNoise's delay in samples; 0 (the default) makes every delay readout fall back to the expected figure.</param>
     /// <param name="nvidiaNotBuilt">Lists NVIDIA noise reduction as every build before #768 did: a row in both directions with no factory. It stands for any engine a build lists and cannot make.</param>
+    /// <param name="nvidiaLatency">The delay a running NVIDIA noise reduction reports; 0 (the default) is one nobody has measured.</param>
     /// <param name="clock">The controller's clock in milliseconds; null is the real one (Track N: #1124's window is timed by it).</param>
-    public NoiseFixture(int rnnoiseLatency = 0, Func<long>? clock = null, bool nvidiaNotBuilt = false)
+    public NoiseFixture(int rnnoiseLatency = 0, Func<long>? clock = null, bool nvidiaNotBuilt = false, int nvidiaLatency = 0)
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         var real = new DenoiseEngineCatalog();
@@ -200,12 +203,13 @@ internal sealed class NoiseFixture : IDisposable
                 Probe = () => Unavailable.TryGetValue(id, out var why) ? why : Unavailability.None,
                 // Never the real one, which looks at this computer: a test says what a look does.
                 LookAgain = row.LookAgain == null ? null : then => { if (LookAgain is { } look) look(then); else then?.Invoke(); },
+                AfterLook = row.AfterLook == null ? null : then => AfterLook?.Invoke(then) == true,
             };
         }
         var rows = real.Entries.Where(e => e.Side == DenoiseSide.Radio).ToList();
         rows.AddRange(new[] { Pc("nr2"), Pc("nr4"), Pc("spectral_capture"), Pc("rnnoise", rnnoiseLatency), Pc("deepfilternet3"), Pc("nnr"),
             nvidiaNotBuilt ? Pc("nvidia_afx") with { Factory = null, LookAgain = null, Directions = new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit } }
-                : Pc("nvidia_afx") });
+                : Pc("nvidia_afx", nvidiaLatency) });
         Catalog = new DenoiseEngineCatalog(rows);
         Pipeline = new RxAudioPipeline(catalog: Catalog);
         Noise = new NoiseController(Catalog, () => RadioPresent ? Radio : null, () => PipelinePresent ? Pipeline : null, () => Config,

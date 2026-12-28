@@ -877,4 +877,5 @@ Radios.Tests.WarningDuckDeadlineTests : speech-and-sounds
 Radios.Tests.WarningDuckScopeTests : speech-and-sounds
 Radios.Tests.WavWriterTests : takes-and-recordings
 Radios.Tests.WithheldNoticeCloseDeliveryTests : speech-and-sounds
+Radios.Tests.WithheldTextTests : speech-and-sounds
 Radios.Tests.ZeroBeatPickTests : receive-audio

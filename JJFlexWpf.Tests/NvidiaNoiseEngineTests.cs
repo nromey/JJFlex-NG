@@ -44,6 +44,44 @@ public sealed class NvidiaNoiseEngineTests
         return a;
     }
 
+    /// <summary>
+    /// Frames of noise, no two alike, and every answer held to what was given, to
+    /// the sample, at the delay the engine reports. Over a stand-in with a delay of
+    /// its own this finds sound from before a hole played after it, which the frame
+    /// numbers alone cannot.
+    /// </summary>
+    private sealed class Timeline
+    {
+        private readonly NvidiaNoiseEngine _engine;
+        private readonly List<float> _given = new();
+        private readonly float[] _out = new float[Frame];
+        private int _from;
+        public int Answers, Late;
+        public Timeline(NvidiaNoiseEngine engine) => _engine = engine;
+        /// <summary>From here on nothing given before may be heard.</summary>
+        public void Reset() { _engine.Reset(); _from = _given.Count; }
+        public bool Next()
+        {
+            var frame = Noise(Frame, 1000 + _given.Count / Frame);
+            _given.AddRange(frame);
+            if (!_engine.ProcessFrame(frame, _out)) { Late++; return false; }
+            Answers++;
+            int start = _given.Count - Frame - _engine.LatencySamples;
+            for (int i = 0; i < Frame; i++)
+            {
+                float expected = start + i < _from ? 0 : _given[start + i];
+                if (Math.Abs(expected - _out[i]) > 1e-6) Assert.Fail($"frame {_given.Count / Frame - 1}, sample {i}: {_out[i]}, not {expected}");
+            }
+            return true;
+        }
+        /// <summary>At about the pace of the radio's audio, until this many more were answered.</summary>
+        public void On(int answers)
+        {
+            int until = Answers + answers;
+            PretendNvidiaRuntime.Until(() => { Next(); return Answers >= until; }, answers + " answers");
+        }
+    }
+
     // ── Health ──
 
     [Theory]
@@ -124,6 +162,21 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(1, engine.GetSetting(NvidiaNoiseEngine.StrengthSetting).Number);
     }
 
+    [Theory]
+    [InlineData(480)]
+    [InlineData(700)]
+    [InlineData(1234)]
+    public void After_a_reset_a_model_with_a_delay_of_its_own_starts_again_from_silence(int own)
+    {
+        _afx.Delay = own;
+        using var engine = Make(strength: 0, wait: true);
+        var audio = new Timeline(engine);
+        audio.On(20);
+        audio.Reset();
+        audio.On(20);
+        Assert.Equal(0, audio.Late);
+    }
+
     [Fact]
     public void After_a_reset_nothing_from_before_it_comes_out_and_the_runtime_is_reset_before_the_next_frame()
     {
@@ -202,10 +255,121 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(0, _afx.DestroyedTwice);
     }
 
-    [Fact]
-    public void An_answer_that_comes_too_late_is_thrown_away_and_the_next_ones_are_still_the_right_frames()
+    /// <summary>
+    /// One frame is held up and the frames behind it come back in time to be used:
+    /// some are late, none is missing, and the model is not made to forget.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(700)]
+    public void A_short_hold_up_makes_some_frames_late_and_leaves_no_hole(int own)
     {
-        _afx.Delay = 0;
+        _afx.Delay = own;
+        using var stuck = new ManualResetEventSlim();
+        using var engine = Make(strength: 0);
+        var audio = new Timeline(engine);
+        audio.On(10);
+        int resets = _afx.Resets, hold = _afx.Runs + 1;
+        _afx.OnRun = n => { if (n >= hold) stuck.Wait(); return 0; };
+        int late = audio.Late;
+        for (int i = 0; i < 30; i++) audio.Next();
+        Assert.True(audio.Late > late + 20);
+        stuck.Set();
+        audio.On(50);
+        Assert.Equal(resets, _afx.Resets);
+    }
+
+    /// <summary>
+    /// Held up for longer than there are places: frames are lost, and the model still
+    /// holds sound from before them. It is made to forget, and nothing it says is
+    /// used until it has been filled with frames from after the hole.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(480)]
+    [InlineData(700)]
+    [InlineData(1234)]
+    public void After_a_hole_in_the_frames_no_answer_carries_sound_from_before_it(int own)
+    {
+        _afx.Delay = own;
+        using var stuck = new ManualResetEventSlim();
+        using var engine = Make(strength: 0);
+        var audio = new Timeline(engine);
+        int start = _afx.Runs;
+        audio.On(10);
+        PretendNvidiaRuntime.Until(() => _afx.Runs == start + audio.Answers + audio.Late, "every frame to be run");
+        int built = _afx.Runs, resets = _afx.Resets;
+        _afx.OnRun = n => { if (n > built) stuck.Wait(); return 0; };
+        for (int i = 0; i < 100; i++) audio.Next();
+        stuck.Set();
+        PretendNvidiaRuntime.Until(() => _afx.Runs == built + NvidiaNoiseEngine.Places, "the frames that found a place to be run");
+        Assert.Equal(resets, _afx.Resets);                      // positive control: it does not know of the hole before the next frame
+        audio.On(50);
+        Assert.Equal(resets + 1, _afx.Resets);
+    }
+
+    /// <summary>What is heard over a hole is the plain signal at the delay the engine had, so nothing moves in time and nothing is missing.</summary>
+    [Fact]
+    public void In_a_bank_a_hole_is_filled_with_the_unprocessed_signal_at_the_same_delay()
+    {
+        using var stuck = new ManualResetEventSlim();
+        NvidiaNoiseEngine engine = null!;
+        using var bank = new PerChannelDenoiserBank(() => engine = Make(strength: 0), 1);
+        int delay = bank.LatencySamples;
+        var given = new List<float>();
+        void Play(int frames)
+        {
+            for (int f = 0; f < frames; f++)
+            {
+                var audio = Noise(Frame, given.Count);
+                given.AddRange(audio);
+                bank.Process(audio, 1);
+                Thread.Sleep(1);
+                for (int i = 0; i < Frame; i++)
+                {
+                    int from = given.Count - Frame + i - delay;
+                    if (from >= 0) Assert.Equal(given[from], audio[i], 5);
+                }
+            }
+        }
+        Play(20);
+        int hold = _afx.Runs + 1;
+        _afx.OnRun = n => { if (n >= hold) stuck.Wait(); return 0; };
+        Play(100);
+        long late = bank.LateFrames;
+        Assert.True(late > 80, late + " late");
+        stuck.Set();
+        PretendNvidiaRuntime.Until(() => { Play(1); return bank.EngineFrames - bank.LateFrames > 60; }, "it to answer again");
+        Assert.Equal(delay, bank.LatencySamples);
+        Assert.Equal(0, bank.FallbackFrames);
+    }
+
+    /// <summary>A frame lost to a graphics fault is a hole too, and the new effect knows nothing of what came before it.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(480)]
+    [InlineData(700)]
+    [InlineData(1234)]
+    public void After_the_effect_is_built_again_no_answer_is_given_before_it_has_been_filled(int own)
+    {
+        _afx.Delay = own;
+        using var engine = Make(strength: 0, wait: true);
+        var audio = new Timeline(engine);
+        audio.On(10);
+        int fault = _afx.Runs + 5;
+        _afx.OnRun = n => n == fault ? NvidiaAfxApi.GraphicsFault : 0;
+        audio.On(50);
+        Assert.Equal(2, _afx.Created);
+        Assert.Equal(1 + (own + Frame - 1) / Frame, audio.Late); // the lost frame, and as many as its own delay takes to fill
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(960)]
+    public void An_answer_that_comes_too_late_is_thrown_away_and_the_next_ones_are_still_the_right_frames(int own)
+    {
+        _afx.Delay = own;
+        int behind = 1 + own / Frame;
         using var stuck = new ManualResetEventSlim();
         using var engine = Make(strength: 0);
         int hold = _afx.Runs + 5;
@@ -231,11 +395,99 @@ public sealed class NvidiaNoiseEngineTests
         long due = Environment.TickCount64 + 20_000;
         for (; answers.Count < before + 200 && Environment.TickCount64 < due; next++) { Next(next); Thread.Sleep(1); }
         Assert.True(answers.Count >= before + 200, "it did not come back");
-        // Every answer ever given was the frame before the one it was given for.
-        Assert.All(answers.Where(a => a.Given > 0), a => Assert.Equal(a.Given / 4096f, a.Got, 6));
+        // Every answer ever given was of the frame its delay says.
+        Assert.All(answers.Where(a => a.Given > 0), a => Assert.Equal(Math.Max(0, a.Given + 1 - behind) / 4096f, a.Got, 6));
     }
 
     // ── Building and ending ──
+
+    /// <summary>
+    /// The runtime refuses the model and then never comes back from destroying the
+    /// effect. Whoever is waiting for the engine is told that it failed; only the
+    /// engine's own thread waits.
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(20_000)]
+    public void A_start_that_failed_is_told_at_once_though_destroying_its_effect_never_returns(int limit)
+    {
+        using var destroying = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        _afx.OnLoad = () => 8;
+        _afx.OnDestroy = () => { destroying.Set(); let.Wait(); return 0; };
+        try
+        {
+            var made = Task.Factory.StartNew(() => Make(limits: new NvidiaLimits(TimeSpan.FromMilliseconds(limit), TimeSpan.FromMilliseconds(limit))), TaskCreationOptions.LongRunning);
+            Assert.True(destroying.Wait(20_000));
+            Assert.True(made.Wait(1500), "whoever built it is still waiting");
+            using var engine = made.Result;
+            Assert.False(engine.IsAvailable);
+            Assert.True(engine.GaveUp);
+            Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+            Assert.Contains("status 8", engine.UnavailabilityDetail);
+        }
+        finally { let.Set(); }
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed");
+    }
+
+    /// <summary>
+    /// The other channel's engine failed while this one was being built, so this
+    /// one running makes the computer be looked at again; and the looking hangs.
+    /// </summary>
+    [Fact]
+    public void An_engine_that_runs_is_ready_though_the_look_at_the_computer_never_ends()
+    {
+        using var looking = new ManualResetEventSlim();
+        _afx.OnLoad = () =>
+        {
+            _computer.OnLook = () => looking.Wait();
+            _runtime.NoteFailure(Unavailability.InitFailed, "the other channel's");
+            return 0;
+        };
+        try
+        {
+            var made = Task.Factory.StartNew(() => Make(), TaskCreationOptions.LongRunning);
+            Assert.True(made.Wait(3000), "whoever built it is still waiting");
+            using var engine = made.Result;
+            Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
+            FeedUntil(engine, () => _runtime.Probe() == Unavailability.None, "the failure to be over");
+            var a = new float[Frame];
+            PretendNvidiaRuntime.Until(() => { Thread.Sleep(2); return engine.ProcessFrame(a, new float[Frame]); }, "an answer");
+        }
+        finally { looking.Set(); }
+    }
+
+    /// <summary>
+    /// The thread that notices a call that never returned is shared by every sound
+    /// in the app: it marks the engine and goes on, and somebody else looks at the
+    /// computer.
+    /// </summary>
+    [Fact]
+    public void The_off_audio_writer_marks_a_stuck_engine_and_never_looks_at_the_computer()
+    {
+        using var stuck = new ManualResetEventSlim();
+        using var looking = new ManualResetEventSlim();
+        using var writer = new SettledOffAudioWriter();
+        var lookers = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        using var engine = Make(limits: Short, events: writer);
+        _afx.OnRun = _ => { stuck.Wait(); return 0; };
+        _computer.OnLook = () => { lookers.Enqueue(Environment.CurrentManagedThreadId); looking.Wait(); };
+        try
+        {
+            var a = new float[Frame];
+            int built = _afx.Runs;
+            PretendNvidiaRuntime.Until(() => { engine.ProcessFrame(a, a.ToArray()); return _afx.Runs > built; }, "the worker to be inside the frame");
+            Thread.Sleep(400);                                    // past the time one call may take
+            var pass = Task.Factory.StartNew(writer.Settle, TaskCreationOptions.LongRunning);
+            Assert.True(pass.Wait(5000), "the writer is waiting for the look");
+            Assert.True(engine.GaveUp);
+            Assert.False(engine.IsAvailable);
+            Assert.Equal(Unavailability.InitFailed, _runtime.Probe());
+            PretendNvidiaRuntime.Until(() => !lookers.IsEmpty, "the look to begin"); // positive control: there is one
+            Assert.DoesNotContain(writer.ThreadId, lookers);
+        }
+        finally { looking.Set(); stuck.Set(); }
+    }
 
     [Fact]
     public void A_load_that_is_too_slow_is_given_up_and_its_effect_destroyed_once_when_it_returns()
@@ -390,8 +642,7 @@ public sealed class NvidiaNoiseEngineTests
         _afx.OnRun = _ => NvidiaAfxApi.GraphicsFault;
         _afx.OnLoad = () => NvidiaAfxApi.NoSupportedCard;
         FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
-        Assert.Equal(Unavailability.NoSupportedGpu, engine.Unavailability);
-        Assert.Equal(Unavailability.NoSupportedGpu, _runtime.Probe());
+        PretendNvidiaRuntime.Until(() => _runtime.Probe() == Unavailability.NoSupportedGpu, "the look to find that there is no card");
     }
 
     [Fact]

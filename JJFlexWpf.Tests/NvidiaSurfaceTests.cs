@@ -26,13 +26,14 @@ public sealed class NvidiaSurfaceTests
     /// <summary>A controller whose look at the computer finds what the test says, when the test says.</summary>
     private sealed class Rig : IDisposable
     {
-        public readonly NoiseFixture F = new();
+        public readonly NoiseFixture F;
         public readonly List<string> Asked = new();
         public readonly List<Action?> Looks = new();
         public NvidiaPageAnswer Answer = NvidiaPageAnswer.Declined;
 
-        public Rig(Unavailability reason)
+        public Rig(Unavailability reason, int latency = 0)
         {
+            F = new NoiseFixture(nvidiaLatency: latency);
             F.Unavailable[Id] = reason;
             F.LookAgain = then => Looks.Add(then);
             F.Noise.PageOffer = (why, _) => { Asked.Add(why); return Answer; };
@@ -130,6 +131,131 @@ public sealed class NvidiaSurfaceTests
         r.LookEnds();
         Assert.Empty(r.Asked);
         Assert.DoesNotContain(r.Said.Skip(said), s => s.Contains("NVIDIA", StringComparison.Ordinal));
+    }
+
+    private static readonly DenoiseSelectionResult Runs = new(DenoiseDirection.Receive, DenoiseFamily.Neural, Id, true, null);
+    private static readonly DenoiseSelectionResult Stopped = new(DenoiseDirection.Receive, DenoiseFamily.Neural, Id, false, "gave-up") { SlotStopped = true };
+
+    /// <summary>The question belongs to the press. Once the engine has started, or was turned off, or another took its place, a reason found later is said and nothing is asked.</summary>
+    [Theory]
+    [InlineData("started")]
+    [InlineData("off and on again by a mode or a preset")]
+    [InlineData("replaced and put back by a mode or a preset")]
+    [InlineData("the look found nothing wrong")]
+    public void The_offer_goes_with_its_press_and_never_comes_up_later(string what)
+    {
+        using var r = new Rig(Unavailability.None);
+        r.F.Noise.Toggle(Id, "test");
+        var slot = r.F.Pipeline.NeuralSlot;
+        switch (what)
+        {
+            case "started": r.F.Noise.OnSelectionResult(Runs); break;
+            case "the look found nothing wrong": r.LookEnds(); break;
+            // The slot is put back as those do it: without a press.
+            case "off and on again by a mode or a preset": r.F.Noise.Toggle(Id, "test"); slot.Enabled = true; break;
+            default: r.F.Noise.Toggle("rnnoise", "test"); slot.Select(Id, out _); break;
+        }
+        Assert.True(slot.Enabled && slot.ChosenEngineId == Id);
+        r.F.Spoken.Clear();
+        r.F.Unavailable[Id] = Unavailability.RuntimeMissing;      // hours later: uninstalled
+        r.F.Noise.OnSelectionResult(Stopped);
+        Assert.Empty(r.Asked);
+        Assert.StartsWith(Reason("runtimemissing"), Assert.Single(r.Said));
+    }
+
+    /// <summary>Positive control for the one above: nothing happened since the press, so the same failure does ask.</summary>
+    [Fact]
+    public void A_start_that_fails_for_want_of_the_runtime_asks_while_the_press_stands()
+    {
+        using var r = new Rig(Unavailability.None);
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Unavailable[Id] = Unavailability.RuntimeMissing;
+        r.F.Noise.OnSelectionResult(Stopped);
+        Assert.Single(r.Asked);
+    }
+
+    /// <summary>With PC audio off no slot tries the engine, so the look's own answer is the one that is given, now and not when PC audio comes on.</summary>
+    [Fact]
+    public void With_PC_audio_off_a_reason_the_look_finds_is_dealt_with_at_once()
+    {
+        using var r = new Rig(Unavailability.None);
+        r.F.Radio.PcAudioOn = false;
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Unavailable[Id] = Unavailability.RuntimeMissing;
+        r.LookEnds();
+        Assert.Single(r.Asked);
+        r.F.Spoken.Clear();
+        r.F.Noise.OnSelectionResult(Stopped);
+        Assert.Single(r.Asked);
+        Assert.Empty(r.Said);
+    }
+
+    // ── Its delay, said once it runs ──
+
+    private static string Delay(int ms) => "NVIDIA noise reduction. " + Lexicon.Get("audio.noise_surface.delay_clause", ("ms", ms));
+
+    [Fact]
+    public void Its_delay_is_said_once_when_it_runs_after_whatever_is_being_said_and_is_kept_out_of_the_log()
+    {
+        using var r = new Rig(Unavailability.None, latency: 1920);
+        r.F.Noise.Toggle(Id, "test");
+        r.LookEnds();
+        Assert.StartsWith("NVIDIA noise reduction on", Assert.Single(r.Said)); // not known yet, and not guessed
+        Assert.DoesNotContain("milliseconds", r.Said[0]);
+        r.F.Settle();
+        r.F.Spoken.Clear();
+        r.F.Noise.OnSelectionResult(Runs);
+        r.F.Noise.OnSelectionResult(Runs);
+        Assert.Equal(Delay(40), Assert.Single(r.Said));
+        Assert.Contains(0, r.F.Spoken.SaidAfter);
+        string line = WithheldText.Shared("PacedDelivery: #1 heard '" + r.Said[0] + "'");
+        Assert.Equal("PacedDelivery: #1 heard 'NVIDIA noise reduction. (" + EngineTimings.Note + ")'", line);
+        // Turned off and on again: said again, as the other engines' is.
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Spoken.Clear();
+        r.F.Noise.OnSelectionResult(Runs);
+        Assert.Equal(Delay(40), Assert.Single(r.Said));
+    }
+
+    [Theory]
+    [InlineData("the setting is off")]
+    [InlineData("not chatty")]
+    [InlineData("switches are not spoken")]
+    [InlineData("turned off before it started")]
+    [InlineData("PC audio was off at the press")]
+    [InlineData("chosen by no press")]
+    public void Its_delay_is_not_said_when(string what)
+    {
+        using var r = new Rig(Unavailability.None, latency: 1920);
+        if (what == "the setting is off") r.F.Config.NoiseSayDelays = false;
+        if (what == "not chatty") r.F.Spoken.Verbosity = VerbosityLevel.Terse;
+        if (what == "PC audio was off at the press") r.F.Radio.PcAudioOn = false;
+        if (what == "switches are not spoken") { r.F.Noise.Toggle("rnnoise", "test"); r.F.Config.NoiseSwitchSpeech = false; }
+        if (what != "chosen by no press") r.F.Noise.Toggle(Id, "test");
+        else { r.F.Pipeline.NeuralSlot.Select(Id, out _); r.F.Pipeline.NeuralSlot.Enabled = true; }
+        r.LookEnds();
+        if (what == "turned off before it started") { r.F.Noise.Toggle(Id, "test"); r.F.Pipeline.NeuralSlot.Enabled = true; }
+        r.F.Settle();
+        r.F.Spoken.Clear();
+        r.F.Noise.OnSelectionResult(Runs);
+        Assert.Empty(r.Said);
+    }
+
+    /// <summary>The press's own answer is still waiting for the look when the engine already runs: the answer first, then the delay.</summary>
+    [Fact]
+    public void When_the_engine_runs_before_the_press_is_answered_the_delay_comes_after_the_answer()
+    {
+        using var r = new Rig(Unavailability.RuntimeMissing, latency: 1920);
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Unavailable.Remove(Id);
+        r.F.Settle();
+        r.F.Noise.OnSelectionResult(Runs);
+        Assert.Empty(r.Said);
+        r.LookEnds();
+        Assert.Equal(2, r.Said.Length);
+        Assert.StartsWith("NVIDIA noise reduction on", r.Said[0]);
+        Assert.Equal(Delay(40), r.Said[1]);
     }
 
     [Fact]
@@ -300,7 +426,95 @@ public sealed class NvidiaSurfaceTests
         Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(r.Said));
     }
 
+    /// <summary>It stopped, and the computer is still being looked at for the reason: the true one is said when that has ended.</summary>
+    [Theory]
+    [InlineData(Unavailability.NoSupportedGpu)]
+    [InlineData(Unavailability.InitFailed)]
+    public void What_is_said_when_it_stops_waits_for_the_look(Unavailability found)
+    {
+        using var r = new Rig(Unavailability.None);
+        Action? ends = null;
+        r.F.AfterLook = then => { ends = then; return true; };
+        r.F.Noise.Toggle(Id, "test");
+        r.LookEnds();
+        r.F.Spoken.Clear();
+        r.F.Unavailable[Id] = Unavailability.CardLost;           // what the engine knew
+        r.F.Noise.OnSelectionResult(Stopped);
+        Assert.Empty(r.Said);
+        r.F.Unavailable[Id] = found;
+        ends!();
+        r.F.Clock.RunAll();
+        if (found == Unavailability.InitFailed) Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(r.Said));
+        else Assert.StartsWith(Reason("nosupportedgpu"), Assert.Single(r.Said));
+    }
+
     // ── The warning and the speed test ──
+
+    /// <summary>
+    /// Every answer comes one frame late, for ever. The warm-up ends after its limit,
+    /// the engine is in use, and the warning every engine has is raised for it.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void An_engine_that_is_always_a_little_late_does_not_warm_up_for_ever_and_is_warned_about(bool shifter, bool replaces)
+    {
+        using var writer = new SettledOffAudioWriter();
+        var afx = new PretendNvidiaRuntime();
+        var runtime = afx.Computer(out _);
+        int allowed = int.MaxValue;
+        afx.OnRun = n =>
+        {
+            long until = Environment.TickCount64 + 1500;
+            while (n > Volatile.Read(ref allowed) && Environment.TickCount64 < until) Thread.Sleep(1);
+            return 0;
+        };
+        var live = Live(runtime);
+        var ready = new ManualResetEventSlim();
+        var row = live with { Factory = (initial, direction) => { var e = live.Factory!(initial, direction); if (afx.Created == 2) { Volatile.Write(ref allowed, afx.Runs); ready.Set(); } return e; } };
+        var other = new DenoiseEngineEntry("a", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("a", 480, 1f), () => Unavailability.None);
+        using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { row, other }), 0, writer);
+        var warnings = new List<EngineKeepUpResult>();
+        pipeline.KeepUpResult += (_, w) => { lock (warnings) warnings.Add(w); };
+        var slot = pipeline.NeuralSlot;
+        slot.ShifterOverrideForTest = shifter;
+        slot.MuteOverrideForTest = false;
+        var audio = new float[960];
+        int at = 0, buffers = 0;
+        void Buffer()
+        {
+            for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at % 48000 / 8388608f;
+            pipeline.Process(audio);
+            writer.Settle();
+            buffers++;
+        }
+        slot.Enabled = true;
+        if (replaces)
+        {
+            slot.Select("a", out _);
+            PretendNvidiaRuntime.Until(() => { Buffer(); return slot.ProcessingEngineId == "a"; }, "the first engine to be heard");
+        }
+        slot.Select(Id, out _);
+        PretendNvidiaRuntime.Until(() => { Buffer(); Thread.Sleep(1); return ready.IsSet; }, "the engine to be built");
+        // From here the card gives each channel's answer only after the frame that wanted it.
+        int from = buffers, tookOver = 0;
+        while (buffers < from + 1500)
+        {
+            // Both channels are inside the frame before this one, which this one wants
+            // and which they are let out of only when it has gone by.
+            int inside = afx.Runs;
+            Buffer();
+            Volatile.Write(ref allowed, inside);
+            SpinWait.SpinUntil(() => afx.Runs >= inside + 2, 20);
+            if (tookOver == 0 && slot.RunningEngineId == Id) tookOver = buffers - from;
+            lock (warnings) if (warnings.Any(w => w.Change == EngineKeepUpChange.FellBehind)) break;
+        }
+        Assert.InRange(tookOver, 300, 500);                      // three seconds, and what a change of delay takes
+        lock (warnings) Assert.Equal(Id, warnings.Single(w => w.Change == EngineKeepUpChange.FellBehind).EngineId);
+    }
 
     [Fact]
     public void Answers_that_come_too_late_raise_the_cannot_keep_up_warning_though_the_call_returns_at_once()

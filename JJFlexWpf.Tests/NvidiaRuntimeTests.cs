@@ -20,6 +20,14 @@ public sealed class NvidiaRuntimeTests
     private static readonly string ProgramFilesFolder = Path.Combine(@"X:\Program Files", "NVIDIA Corporation", "NVIDIA Audio Effects SDK");
     private static Unavailability Reason(NvidiaRuntime r) => r.Look("test").Reason;
 
+    /// <summary>An engine fails, and the look that follows ends.</summary>
+    private static Unavailability Failed(NvidiaRuntime r, Unavailability reason, string detail)
+    {
+        r.NoteFailure(reason, detail);
+        Assert.True(SpinWait.SpinUntil(() => !r.AfterLook(() => { }), 10_000));
+        return r.Probe();
+    }
+
     [Fact]
     public void Every_rung_gives_its_own_reason_and_putting_it_right_reaches_the_next()
     {
@@ -29,10 +37,10 @@ public sealed class NvidiaRuntimeTests
         Assert.Equal(Unavailability.NoSupportedGpu, Reason(r));
 
         e.Adapters = new() { new(PretendNvidiaEnvironment.OtherAdapter, "31.0.101.5590"), new(PretendNvidiaEnvironment.Card, "32.0.15.7260") };
-        Assert.Equal(Unavailability.CardLost, r.NoteFailure(Unavailability.CardLost, "status 14").Reason);
+        Assert.Equal(Unavailability.CardLost, Failed(r, Unavailability.CardLost, "status 14"));
         // The operator asks again: the card is given another chance, and is then found too old.
         AskedAgain(r);
-        Assert.Equal(Unavailability.GpuTooOld, r.NoteFailure(Unavailability.GpuTooOld, "status 11").Reason);
+        Assert.Equal(Unavailability.GpuTooOld, Failed(r, Unavailability.GpuTooOld, "status 11"));
         // Asking again does not make a card newer; another card does.
         AskedAgain(r);
         Assert.Equal(Unavailability.GpuTooOld, r.Probe());
@@ -48,7 +56,7 @@ public sealed class NvidiaRuntimeTests
         Assert.Equal(Unavailability.None, Reason(r));
         Assert.Equal(ProgramFilesFolder, r.Last!.Folder);
         // An engine that could not start is the last reason of all, and trying again forgets it.
-        Assert.Equal(Unavailability.InitFailed, r.NoteFailure(Unavailability.InitFailed, "status 8").Reason);
+        Assert.Equal(Unavailability.InitFailed, Failed(r, Unavailability.InitFailed, "status 8"));
         AskedAgain(r);
         Assert.Equal(Unavailability.None, r.Probe());
     }
@@ -65,7 +73,7 @@ public sealed class NvidiaRuntimeTests
     {
         var e = PretendNvidiaEnvironment.Ready();
         var r = new NvidiaRuntime(e);
-        Assert.Equal(Unavailability.CardLost, r.NoteFailure(Unavailability.CardLost, "status 14").Reason);
+        Assert.Equal(Unavailability.CardLost, Failed(r, Unavailability.CardLost, "status 14"));
         var card = e.Adapters!;
         e.Adapters = new();
         Assert.Equal(Unavailability.NoSupportedGpu, Reason(r));
@@ -224,6 +232,60 @@ public sealed class NvidiaRuntimeTests
         public bool FileExists(string path) { Asked.Add(path); return _windows.FileExists(path); }
         public Version? FileVersion(string path) => new(1, 6, 1, 2);
         public NvidiaAfxApi LoadRuntime(string libraryPath) => throw new InvalidOperationException("looking for the runtime never loads it");
+    }
+
+    [Fact]
+    public void With_no_NVIDIA_card_nobody_asks_for_a_folder_or_a_file_whatever_happens()
+    {
+        // Everything of NVIDIA's is installed: only the card is not there.
+        var e = PretendNvidiaEnvironment.Ready().Install(ProgramFilesFolder);
+        var cards = e.Adapters;
+        e.Adapters = new() { new(PretendNvidiaEnvironment.OtherAdapter, "31.0.101.5590") };
+        var r = new NvidiaRuntime(e);
+        r.LookAtStartUp();
+        Assert.True(SpinWait.SpinUntil(() => r.Last != null, 10_000));
+        AskedAgain(r);
+        Assert.Equal(Unavailability.NoSupportedGpu, Failed(r, Unavailability.InitFailed, "status 12"));
+        Assert.Equal(Unavailability.NoSupportedGpu, Reason(r));
+        Assert.Empty(e.Asked);
+        Assert.Equal(0, e.VariablesAsked);
+        e.Adapters = cards;                                    // positive control: with a card it does ask
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.NotEmpty(e.Asked);
+        Assert.NotEqual(0, e.VariablesAsked);
+    }
+
+    /// <summary>Whoever says that an engine failed or runs is not kept waiting for the look, and reads the reason at once.</summary>
+    [Fact]
+    public void Saying_that_an_engine_failed_or_runs_neither_looks_nor_waits_and_the_truer_reason_follows()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.False(r.AfterLook(() => throw new InvalidOperationException("nothing is being looked at")));
+        using var looking = new ManualResetEventSlim();
+        int here = Environment.CurrentManagedThreadId, lookedHere = 0;
+        e.OnLook = () => { if (Environment.CurrentManagedThreadId == here) lookedHere++; else looking.Wait(); };
+        try
+        {
+            long began = Environment.TickCount64;
+            r.NoteFailure(Unavailability.InitFailed, "status 8");
+            Assert.Equal(Unavailability.InitFailed, r.Probe());
+            r.NoteRunning();
+            Assert.Equal(Unavailability.None, r.Probe());
+            r.NoteFailure(Unavailability.CardLost, "status 14");
+            Assert.Equal(Unavailability.CardLost, r.Probe());
+            Assert.InRange(Environment.TickCount64 - began, 0, 2000);
+            using var after = new ManualResetEventSlim();
+            Assert.True(r.AfterLook(after.Set));
+            Assert.False(after.IsSet);
+            e.Adapters = new();
+            looking.Set();
+            Assert.True(after.Wait(10_000));
+            Assert.Equal(Unavailability.NoSupportedGpu, r.Probe());
+            Assert.Equal(0, lookedHere);
+        }
+        finally { looking.Set(); }
     }
 
     [Fact]

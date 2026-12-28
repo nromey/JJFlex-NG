@@ -22,12 +22,14 @@ internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
     public Dictionary<(string Name, EnvironmentVariableTarget Where), string> Variables { get; } = new();
     public string? ProgramFiles { get; set; } = @"X:\Program Files";
     public Dictionary<string, Version?> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public int Looks;
+    public int Looks, VariablesAsked;
+    /// <summary>Called on the looking thread each time the adapters are asked for, before they are given.</summary>
+    public Action? OnLook { get; set; }
     /// <summary>Every path asked for, to show where nobody looked.</summary>
     public List<string> Asked { get; } = new();
 
-    public IReadOnlyList<DisplayAdapter>? DisplayAdapters() { Looks++; return Adapters?.ToList(); }
-    public string? Variable(string name, EnvironmentVariableTarget where) => Variables.TryGetValue((name, where), out var v) ? v : null;
+    public IReadOnlyList<DisplayAdapter>? DisplayAdapters() { Looks++; OnLook?.Invoke(); return Adapters?.ToList(); }
+    public string? Variable(string name, EnvironmentVariableTarget where) { VariablesAsked++; return Variables.TryGetValue((name, where), out var v) ? v : null; }
     public bool FileExists(string path) { lock (Asked) Asked.Add(path); return Files.ContainsKey(path); }
     public Version? FileVersion(string path) => Files.TryGetValue(path, out var v) ? v : null;
     /// <summary>The pretend runtime an engine is given; with none, it will not load.</summary>

@@ -7,7 +7,8 @@ namespace JJFlexWpf
     /// <summary>
     /// The noise controller's part of NVIDIA noise reduction (#768): what a
     /// press says when the engine could not run the last time anybody looked,
-    /// the offer to open NVIDIA's page, and the reason said when it stops.
+    /// the offer to open NVIDIA's page, the delay said once it runs, and the
+    /// reason said when it stops.
     /// </summary>
     public sealed partial class NoiseController
     {
@@ -19,6 +20,8 @@ namespace JJFlexWpf
         private Unavailability _reasonSaid = Unavailability.None;
         /// <summary>The present choice was a press that turned the engine on, so NVIDIA's page may be offered, once.</summary>
         private bool _pageOfferOwed;
+        /// <summary>The present choice was spoken, so its delay is said, once, when the engine runs and it is known.</summary>
+        private bool _delayOwed;
         private bool _asking;
 
         /// <summary>How the offer is made: the app's window, unless a test gives its own.</summary>
@@ -43,23 +46,74 @@ namespace JJFlexWpf
             bool answerWaits = speak && _quiet == 0 && SafeAvailability(e) != Unavailability.None;
             long asked = ++_lookAsked;
             _reasonSaid = Unavailability.None;
-            _pageOfferOwed = mayOffer && speak && _quiet == 0;
+            bool spoken = speak && _quiet == 0;
+            _pageOfferOwed = mayOffer && spoken;
+            // As for the other engines, whose delay is part of the sentence that
+            // says they are on: not while PC audio is off, and not when the operator
+            // has switched off what is said when one engine takes over from another.
+            _delayOwed = spoken && _radio() is not { PcAudioOn: false } && (replaced == null || _config()?.NoiseSwitchSpeech != false);
             _lookOwesAnswer = answerWaits;
             look(() =>
             {
-                if (!answerWaits) return;
+                if (!spoken) return;
                 // On the look's own thread: the rest belongs to the UI's.
                 _scheduler.After(TimeSpan.Zero, () =>
                 {
                     if (asked != _lookAsked) return;
                     _lookOwesAnswer = false;
-                    if (SlotFor(e) is not { Enabled: true } slot || slot.ChosenEngineId != e.Id) return; // turned off again, or replaced
+                    if (!StillChosen(e)) return; // turned off again, or replaced
+                    if (!answerWaits)
+                    {
+                        // The press was answered. A reason found now is said now, not
+                        // when a slot next tries, which with PC audio off can be hours
+                        // later; with none there is nothing to offer.
+                        if (SafeAvailability(e) == Unavailability.None) _pageOfferOwed = false;
+                        else SayReason(e);
+                        return;
+                    }
                     if (OfferPage(e, replaced)) return;
-                    using var oneUtterance = OneUtterance();
-                    SpeakComputerOn(e, replaced);
+                    using (OneUtterance()) SpeakComputerOn(e, replaced);
+                    SayNvidiaDelay();
                 });
             });
             return answerWaits;
+        }
+
+        private bool StillChosen(DenoiseEngineEntry e) => SlotFor(e) is { Enabled: true } slot && slot.ChosenEngineId == e.Id;
+
+        /// <summary>
+        /// The operator, a preset, a mode or a disconnect changed the computer's
+        /// noise engines after the press that chose NVIDIA noise reduction: nothing
+        /// is offered or added to that press any more, however late the engine starts
+        /// or fails.
+        /// </summary>
+        private void ForgetNvidiaPress() { _pageOfferOwed = false; _delayOwed = false; }
+
+        /// <summary>A slot says an engine processes: when it is NVIDIA noise reduction it needs no offer, and its delay is known now.</summary>
+        private void SayNvidiaStarted(DenoiseSelectionResult result)
+        {
+            if (result.EngineId != NvidiaRuntime.EngineId || result.Direction != DenoiseDirection.Receive) return;
+            _pageOfferOwed = false;
+            SayNvidiaDelay();
+        }
+
+        /// <summary>
+        /// How much it delays the audio, which the press could not say: only this
+        /// computer can tell, and only once it runs. Said under the same setting as
+        /// the other engines' ("Say delays when choosing an engine") and at the same
+        /// verbosity, after whatever is being said, and never written to the log or
+        /// the transcript.
+        /// </summary>
+        private void SayNvidiaDelay()
+        {
+            if (!_delayOwed || _lookOwesAnswer) return; // the press's own answer comes first
+            if (_catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e) || !HasDelay(e.Id, out int? ms) || ms is not int known) return;
+            _delayOwed = false;
+            if (!Chatty || _config()?.NoiseSayDelays == false) return;
+            string name = Lexicon.Get(e.LabelKey) + ". ";
+            string words = name + L("audio.noise_surface.delay_clause", ("ms", known));
+            JJTrace.WithheldText.Withhold(words, name.Length, name + "(" + EngineTimings.Note + ")");
+            SayAfter(words, SpeechSubject.NoiseHelperState, VerbosityLevel.Chatty);
         }
 
         /// <summary>
@@ -71,7 +125,20 @@ namespace JJFlexWpf
         private bool SayWhyNvidiaStopped()
         {
             if (_catalog.Find(NvidiaRuntime.EngineId) is not { } e) return false;
+            _delayOwed = false;
             if (_lookOwesAnswer) return true;
+            // The computer is still being looked at for a truer reason: say it when that has ended.
+            long asked = _lookAsked;
+            if (e.AfterLook?.Invoke(() => _scheduler.After(TimeSpan.Zero, () =>
+                {
+                    if (asked == _lookAsked && StillChosen(e) && !SayReason(e)) SayStartFailed();
+                })) == true) return true;
+            return SayReason(e);
+        }
+
+        /// <summary>Say what keeps it from running, or offer the page that mends it. False when there is no more to say than that it failed.</summary>
+        private bool SayReason(DenoiseEngineEntry e)
+        {
             var reason = SafeAvailability(e);
             if (reason != Unavailability.None && reason == _reasonSaid) return true;
             if (reason is Unavailability.None or Unavailability.InitFailed) return false;

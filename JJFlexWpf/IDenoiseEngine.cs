@@ -7,7 +7,8 @@ namespace JJFlexWpf
     /// Whose timings may be written where they can leave this computer: the
     /// diagnostic log, the output transcript, and everything that carries them.
     /// NVIDIA's licence does not let anybody pass on how fast its runtime is or
-    /// how much it delays the audio (#768), so such a figure is never written
+    /// how much it delays the audio (#768), so such a figure, or a speed test's
+    /// verdict, is never written
     /// there: the line stands without it, with <see cref="Note"/> where it would
     /// have been. That also covers a pair or a total NVIDIA's engine is part of.
     /// What the operator is shown and told on this computer is not touched, and

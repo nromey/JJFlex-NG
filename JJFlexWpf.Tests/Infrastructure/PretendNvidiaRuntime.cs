@@ -29,7 +29,7 @@ internal sealed class PretendNvidiaRuntime
     /// <summary>The model's own delay, in samples.</summary>
     public int Delay = 700;
     public uint Channels = 1, FrameLength = 480, SampleRate = 48000;
-    public Func<int> OnCreate = () => 0, OnLoad = () => 0, OnReset = () => 0;
+    public Func<int> OnCreate = () => 0, OnLoad = () => 0, OnReset = () => 0, OnDestroy = () => 0;
     /// <summary>Called for each frame with its number among all of them; its answer is the status.</summary>
     public Func<int, int> OnRun = _ => 0;
     /// <summary>Called inside each frame once its answer is made, before it is given back.</summary>
@@ -115,7 +115,7 @@ internal sealed class PretendNvidiaRuntime
             if (e.Destroyed) Interlocked.Increment(ref DestroyedTwice);
             e.Destroyed = true;
             Interlocked.Increment(ref Destroyed);
-            return 0;
+            return OnDestroy();
         },
     };
 

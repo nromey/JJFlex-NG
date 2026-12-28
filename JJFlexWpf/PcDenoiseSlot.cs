@@ -297,7 +297,6 @@ namespace JJFlexWpf
             // Every engine's default parameters, made here rather than on the audio thread (repair round 1).
             foreach (var row in catalog.Entries) DefaultParameters(row.Id);
             _choice = new Choice(0, initialId, direction);
-            _delaysWithheld = !EngineTimings.MayBeShared(initialId);
             var entry = catalog.Find(initialId);
             _choice.Entry = entry;
             if (entry?.Factory != null && entry.Family == family && entry.Serves(Direction))
@@ -491,7 +490,6 @@ namespace JJFlexWpf
                 : !entry.Serves(Direction) ? "wrong-direction" : entry.Family != Family ? "wrong-family"
                 : entry.Factory == null ? "not-in-build" : null;
             if (refusal != null) return false;
-            if (!EngineTimings.MayBeShared(id)) _delaysWithheld = true;
             Choice choice;
             lock (_control)
             {
@@ -744,6 +742,7 @@ namespace JJFlexWpf
             // swaps it, and not before the warm handover below.
             var run = Volatile.Read(ref _runningBuild);
             var running = run?.Bank;
+            WatchDelays();
             // The engine being heard has stopped for good (#768). Said once for the
             // choice it was built for, never for a newer one still being built; the
             // bank stays, passing the audio through at the delay in force, so
@@ -879,8 +878,7 @@ namespace JJFlexWpf
                 // on the next buffer, with a fresh correlation, and do not switch on
                 // this one (its running output is the retime's fade).
                 if (retimed) { _warmStale = true; _haveCorrelation = false; }
-                if (produced) _warmSamples += audio.Length / _channels;
-                else _warmSamples = 0;
+                CountWarm(_warming, audio.Length / _channels, produced);
                 // Long enough that the incoming bank's padded output is real audio
                 // for the measured window and the fade (#873: at least the delay
                 // plus the window, never under today's 100 ms).
@@ -903,7 +901,7 @@ namespace JJFlexWpf
                         if (_warmTarget >= 0) Heard(SeamSource.Line, _warmPad);
                         else Heard(SeamSource.Bank, latency: _warming.Bank.LatencySamples);
                     }
-                    var note = new SwitchNote(aligned, _channels > 0 ? _corr[0] : 0, _channels > 1 ? _corr[1] : 0, _warmTarget, mute);
+                    var note = new SwitchNote(aligned, _channels > 0 ? _corr[0] : 0, _channels > 1 ? _corr[1] : 0, _warmTarget, mute, WithheldNow());
                     LastSwitch = note;
                     // The incoming bank's pad line becomes the running one, so the
                     // padded timeline carries straight on (#873).
@@ -1101,21 +1099,42 @@ namespace JJFlexWpf
         public SharedDelayPlan SharedPlan
         {
             get => Volatile.Read(ref _plan);
-            set
-            {
-                if (value != null && value.Members.Any(m => !EngineTimings.MayBeShared(m.EngineId))) _delaysWithheld = true;
-                Volatile.Write(ref _plan, value ?? SharedDelayPlan.None);
-            }
+            set => Volatile.Write(ref _plan, value ?? SharedDelayPlan.None);
         }
 
         /// <summary>
-        /// Whether this slot's log lines leave out the delays they would give
-        /// (<see cref="EngineTimings"/>). Set, before anything can be recorded,
-        /// when such an engine is chosen here or shares this slot's delay, and
-        /// never cleared: a switch away from it, a retime and a drain all still
-        /// give its delay as where they started. Read by the off-audio writer.
+        /// Whether a line recorded during this buffer could give a delay that may
+        /// not be shared (<see cref="EngineTimings"/>): NVIDIA's own, or a shared
+        /// one it set. The audio thread's; <see cref="WatchDelays"/> decides it at
+        /// the start of each buffer, and each record carries it (<see cref="WithheldNow"/>).
         /// </summary>
-        private volatile bool _delaysWithheld;
+        private bool _delaysWithheld;
+
+        /// <summary>
+        /// True while NVIDIA's engine runs or warms here, while an engine here is
+        /// held to a delay NVIDIA's set, and from then until what is heard has
+        /// finished moving away from that delay, because those lines give it as
+        /// where they started. Otherwise false: every other line keeps its figures.
+        /// </summary>
+        private void WatchDelays()
+        {
+            if (!WithheldNow() || Moving) return;
+            _delaysWithheld = false;
+            WithheldNow();
+        }
+
+        /// <summary>For a record about to be made: a plan can arrive in the middle of a buffer, after <see cref="WatchDelays"/> has asked.</summary>
+        private bool WithheldNow()
+        {
+            var warming = _warming?.Running;
+            bool Kept(RunningBuild? build) => build != null && (!EngineTimings.MayBeShared(build.Id)
+                || HeldTo(_plan, build) || HeldTo(_planSeen, build) || (warming != null && HeldTo(_warmPlan, build)));
+            static bool HeldTo(SharedDelayPlan? plan, RunningBuild build) => plan is { Withheld: true } && plan.Contains(build.Id, ModelOf(build.Initial));
+            return _delaysWithheld |= Kept(_runningBuild) || Kept(warming);
+        }
+
+        /// <summary>What is heard is on its way from one delay to another.</summary>
+        private bool Moving => Volatile.Read(ref _draining) != 0 || _transitional || _retimePending || _preGrowTo >= 0 || _onPhase || _offPhase;
 
         private static int _switchMute;
 
@@ -1135,7 +1154,7 @@ namespace JJFlexWpf
         internal bool? MuteOverrideForTest { get; set; }
 
         /// <summary>What one switch did, for the trace and for tests: aligned or not, the measured correlation per channel (first two), the delay then held, and whether it was a muted switch.</summary>
-        internal readonly record struct SwitchNote(bool Aligned, float R0, float R1, int Held, bool Mute);
+        internal readonly record struct SwitchNote(bool Aligned, float R0, float R1, int Held, bool Mute, bool Withheld = false);
 
         /// <summary>Tests only: the last switch this slot made.</summary>
         internal SwitchNote? LastSwitch { get; private set; }
@@ -1450,7 +1469,7 @@ namespace JJFlexWpf
         internal bool TurningForTest => _onPhase || _offPhase;
 
         /// <summary>Tests only: the running line is draining, growing or pre-growing.</summary>
-        internal bool DrainingForTest => Volatile.Read(ref _draining) != 0 || _transitional || _retimePending || _preGrowTo >= 0 || _onPhase || _offPhase;
+        internal bool DrainingForTest => Moving;
 
         /// <summary>Tests only: the lines' cores, for their counters.</summary>
         internal (RxLagShifter Run, RxLagShifter Warm, RxLagShifter Dry)? LinesForTest =>
@@ -1587,7 +1606,7 @@ namespace JJFlexWpf
             string? processedBy = ProcessedBy(running, run.Id, runningTook, runningFailed);
             int runNow = RunningActual(running);
             bool moved = Splices(_runPad!) != splicesBefore || _runPad!.Shifter.Fading || runNow != runBefore;
-            if (produced) _warmSamples += frames; else _warmSamples = 0;
+            CountWarm(warming, frames, produced);
             if (slower) _preGrowFrames += frames;
             int heard = slower ? ownIn : runBefore;
             int need = Math.Max(_sampleRate / 10, heard + 2 * frames);
@@ -1600,7 +1619,7 @@ namespace JJFlexWpf
                 var next = _nextAudio.AsSpan(0, n);
                 AlignedSwitch.Correlation(audio, next, _channels, _corr);
                 AlignedSwitch.Fade(audio, next, _channels, _corr);
-                var note = new SwitchNote(true, _channels > 0 ? _corr[0] : 0, _channels > 1 ? _corr[1] : 0, heard, false);
+                var note = new SwitchNote(true, _channels > 0 ? _corr[0] : 0, _channels > 1 ? _corr[1] : 0, heard, false, WithheldNow());
                 LastSwitch = note;
                 (_runPad, _warmPad) = (_warmPad, _runPad);
                 _runLineActive = true;
@@ -1635,6 +1654,28 @@ namespace JJFlexWpf
             }
             ApplyMute(audio);
             if (processedBy != null) Volatile.Write(ref _processingId, processedBy);
+        }
+
+        /// <summary>
+        /// The longest warm-up of an engine whose answers can be late in this
+        /// process (NVIDIA noise reduction, #768): three seconds, as
+        /// <see cref="EngineKeepUpRule.DefaultStuckWarmup"/>. After that it takes
+        /// over late or not. A late frame is the plain audio at the engine's own
+        /// delay, and the keep-up rule, which judges only an engine that is running,
+        /// then says that it cannot keep up.
+        /// </summary>
+        internal int WarmLimitSamples => 3 * _sampleRate;
+
+        private Built? _warmTimed;
+        private int _warmTotal;
+
+        /// <summary>One warm-up buffer: only an unbroken run of answers counts toward taking over, until the limit. A helper engine has no limit here: its own warm-up rule warns.</summary>
+        private void CountWarm(Built warming, int frames, bool produced)
+        {
+            if (!ReferenceEquals(_warmTimed, warming)) { _warmTimed = warming; _warmTotal = 0; }
+            if (_warmTotal < WarmLimitSamples) _warmTotal += frames;
+            if (produced || (_warmTotal >= WarmLimitSamples && warming.Bank.EngineFor(0) is not WdspHelperEngine)) _warmSamples += frames;
+            else _warmSamples = 0;
         }
 
         /// <summary>A lag-shifter warm-up begins, or the plan changed under it: is the incoming engine faster or slower than what is heard now?</summary>
@@ -1803,7 +1844,7 @@ namespace JJFlexWpf
             public TraceKind Kind;
             public LagCause Cause;
             public RxLagEvent Event;
-            public bool FellBack;
+            public bool FellBack, Withheld;
             public int OnOff, Delay;
             public RetimeNote Note;
         }
@@ -1849,6 +1890,7 @@ namespace JJFlexWpf
         /// <summary>The audio path's side: copy one record into the ring. No allocation, no lock, no wait.</summary>
         private void RecordTrace(ref TraceRecord r)
         {
+            r.Withheld = WithheldNow();
             _traceRing.TryRecord(in r);
         }
 
@@ -1879,12 +1921,12 @@ namespace JJFlexWpf
             {
                 var n = r.Note;
                 return $"PcDenoiseSlot: {Family} retimed to a new shared delay: " +
-                    (_delaysWithheld ? $"({EngineTimings.Note}), " : $"from {n.From} to {n.To} samples, ") +
+                    (r.Withheld ? $"({EngineTimings.Note}), " : $"from {n.From} to {n.To} samples, ") +
                     (n.Faded ? "faded" : "cut") + $", correlation {n.R0:0.000} and {n.R1:0.000}";
             }
             var e = r.Event;
             string head = $"PcDenoiseSlot: {Family} lag shifter: ";
-            if (_delaysWithheld)
+            if (r.Withheld)
                 return head + (r.OnOff > 0 ? "turned on" : r.OnOff < 0 ? "turned off" : r.Cause.ToString()) +
                     (r.FellBack ? ", fell back to a cut" : "") + $" ({EngineTimings.Note})";
             string body = r.OnOff > 0
@@ -2066,7 +2108,7 @@ namespace JJFlexWpf
                     Trace.WriteLine($"PcDenoiseSlot: {Family} switched to {choice.Id}: " +
                         (n.Mute ? "muted switch" : n.Aligned ? "aligned fade" : "unaligned switch") +
                         $", correlation {n.R0:0.000} and {n.R1:0.000}, " +
-                        (_delaysWithheld ? $"({EngineTimings.Note})" : $"held at {n.Held} samples"));
+                        (n.Withheld ? $"({EngineTimings.Note})" : $"held at {n.Held} samples"));
                 }
                 EventHandler<DenoiseSelectionResult>? handler;
                 lock (_control)

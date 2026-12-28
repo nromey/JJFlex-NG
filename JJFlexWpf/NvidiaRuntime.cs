@@ -99,12 +99,20 @@ namespace JJFlexWpf
         internal static void ReplaceDefaultForTests(NvidiaRuntime runtime) => Volatile.Write(ref s_default, runtime);
 
         private readonly object _looking = new();
-        private NvidiaAnswer? _last;
+        private NvidiaAnswer? _last, _traced;
         private Failure? _failure;
+        private Task? _noted;
         private int _lookedOrLooking;
 
-        /// <summary>A failure an engine reported, and the adapters Windows listed then: when those change, the failure is about another computer.</summary>
-        private sealed record Failure(Unavailability Reason, string Detail, string Adapters);
+        /// <summary>One look waits this long for another to end, and then answers with what is known.</summary>
+        private static readonly TimeSpan LookWait = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// A failure an engine reported, and the adapters Windows listed at the
+        /// first look after it (null until then): when those change, the failure is
+        /// about another computer.
+        /// </summary>
+        private sealed record Failure(Unavailability Reason, string Detail, string? Adapters);
 
         public NvidiaRuntime(INvidiaEnvironment environment) => Environment = environment ?? throw new ArgumentNullException(nameof(environment));
 
@@ -151,48 +159,74 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// An engine failed: remember why, and look again, so the reason every
-        /// surface shows is the true one. A worker's thread, never the audio
-        /// thread's or the UI's. The answer is the first reason on the ladder:
-        /// a card that has gone altogether outranks the failure it caused.
+        /// An engine failed. Its reason is what every surface reads from now on;
+        /// this neither looks nor waits, so any thread may say it. The look that may
+        /// find a truer reason (a card that has gone altogether outranks the failure
+        /// it caused) is made on a thread of its own: <see cref="AfterLook"/>.
         /// </summary>
-        public NvidiaAnswer NoteFailure(Unavailability reason, string detail)
+        public void NoteFailure(Unavailability reason, string detail)
         {
-            Volatile.Write(ref _failure, new Failure(reason, detail, Signature(SafeAdapters())));
-            return Look("the engine failed");
+            Volatile.Write(ref _failure, new Failure(reason, detail, null));
+            Volatile.Write(ref _last, new NvidiaAnswer(reason, null, detail));
+            Volatile.Write(ref _noted, Task.Run(() => Look("the engine failed")));
         }
 
-        /// <summary>An engine ran: whatever failed before is over.</summary>
+        /// <summary>An engine ran: whatever failed before is over. Neither looks nor waits, as <see cref="NoteFailure"/>.</summary>
         public void NoteRunning()
         {
-            if (Interlocked.Exchange(ref _failure, null) != null) Look("the engine is running");
+            if (Interlocked.Exchange(ref _failure, null) == null) return;
+            Volatile.Write(ref _last, new NvidiaAnswer(Unavailability.None, null, "an engine runs"));
+            _ = Task.Run(() => Look("the engine is running"));
         }
 
-        /// <summary>Look now, on the caller's thread, which is never the UI's or an audio one. One look at a time; the answer is the newest.</summary>
+        /// <summary>
+        /// The look after a failure is still to end: call <paramref name="then"/>,
+        /// on another thread, when it has, or when it has taken too long. False when
+        /// there is none to wait for, and then nothing is called.
+        /// </summary>
+        public bool AfterLook(Action then)
+        {
+            if (Volatile.Read(ref _noted) is not { IsCompleted: false } look) return false;
+            _ = Task.WhenAny(look, Task.Delay(LookWait)).ContinueWith(_ => then(), TaskScheduler.Default);
+            return true;
+        }
+
+        /// <summary>Look now, on the caller's thread, which is never the UI's, an audio one or the off-audio writer's. One look at a time; the answer is the newest.</summary>
         public NvidiaAnswer Look(string why)
         {
-            lock (_looking)
+            if (!Monitor.TryEnter(_looking, LookWait))
+                return Last ?? new NvidiaAnswer(Unavailability.None, null, "another look has not ended");
+            try
             {
                 Interlocked.Exchange(ref _lookedOrLooking, 1);
                 var adapters = SafeAdapters();
-                var failure = Volatile.Read(ref _failure);
-                if (failure != null && !string.Equals(failure.Adapters, Signature(adapters), StringComparison.Ordinal))
+                string listed = Signature(adapters);
+                while (true)
                 {
-                    Interlocked.CompareExchange(ref _failure, null, failure);
-                    failure = null;
+                    var failure = Volatile.Read(ref _failure);
+                    if (failure != null && !string.Equals(failure.Adapters, listed, StringComparison.Ordinal))
+                    {
+                        // The first look after it: these are the adapters it is about. A later one: they have changed, and it is over.
+                        var now = failure.Adapters == null ? failure with { Adapters = listed } : null;
+                        if (!ReferenceEquals(Interlocked.CompareExchange(ref _failure, now, failure), failure)) continue;
+                        failure = now;
+                    }
+                    NvidiaAnswer answer;
+                    try { answer = Judge(adapters, failure); }
+                    catch (Exception ex)
+                    {
+                        // Not knowing is not a reason: loading the runtime decides.
+                        answer = new NvidiaAnswer(Unavailability.None, null, "could not look (" + ex.GetType().Name + ": " + ex.Message + ")");
+                    }
+                    Volatile.Write(ref _last, answer);
+                    // An engine that failed or ran while this looked is newer than what was found.
+                    if (!ReferenceEquals(Volatile.Read(ref _failure), failure)) continue;
+                    if (_traced != answer) Trace.WriteLine($"NvidiaRuntime: {answer.Reason} ({answer.Detail}); looked because: {why}");
+                    _traced = answer;
+                    return answer;
                 }
-                NvidiaAnswer answer;
-                try { answer = Judge(adapters, failure); }
-                catch (Exception ex)
-                {
-                    // Not knowing is not a reason: loading the runtime decides.
-                    answer = new NvidiaAnswer(Unavailability.None, null, "could not look (" + ex.GetType().Name + ": " + ex.Message + ")");
-                }
-                var before = Last;
-                Volatile.Write(ref _last, answer);
-                if (before != answer) Trace.WriteLine($"NvidiaRuntime: {answer.Reason} ({answer.Detail}); looked because: {why}");
-                return answer;
             }
+            finally { Monitor.Exit(_looking); }
         }
 
         private IReadOnlyList<DisplayAdapter>? SafeAdapters()
@@ -207,7 +241,9 @@ namespace JJFlexWpf
         private NvidiaAnswer Judge(IReadOnlyList<DisplayAdapter>? adapters, Failure? failure)
         {
             var cards = adapters?.Where(a => a.IsNvidia).ToList();
-            string? folder = FindFolder();
+            // Looked for only when everything before it is right: on a computer with
+            // no NVIDIA card nobody asks for a file or a folder.
+            string? folder = null;
             NvidiaAnswer Is(Unavailability reason, string detail) => new(reason, folder, detail);
 
             if (cards is { Count: 0 }) return Is(Unavailability.NoSupportedGpu, "Windows lists no NVIDIA display adapter it can use");
@@ -220,6 +256,7 @@ namespace JJFlexWpf
             if (driver is int d && d < LeastDriver) return Is(Unavailability.DriverTooOld, "driver " + DriverText(d) + ", older than " + DriverText(LeastDriver));
 
             string found = "driver " + (driver is int known ? DriverText(known) : "not known");
+            folder = FindFolder();
             if (folder == null) return Is(Unavailability.RuntimeMissing, found + "; the runtime's library is in none of the places it is looked for");
             string library = Path.Combine(folder, LibraryFileName);
             var version = Environment.FileVersion(library);

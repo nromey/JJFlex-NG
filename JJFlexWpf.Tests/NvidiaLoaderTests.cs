@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -37,6 +39,9 @@ public sealed class NvidiaLoaderTests : IDisposable
     private sealed record Bound(Answer Ask);
     private static Bound Bind(NativeEngineLibrary.Exports e) => new(e.Bind<Answer>("jj_answer"));
 
+    /// <summary>Loaded as NVIDIA's runtime is.</summary>
+    private static Bound Apart(string path) => NativeEngineLibrary.LoadApart(path, "t", Bind, NativeEngineLibrary.OnlyBesideItselfOrInSystem32);
+
     /// <summary>A library in <paramref name="folder"/> that needs a helper named <paramref name="helper"/>.</summary>
     private string Main(string folder, string helper)
     {
@@ -52,11 +57,11 @@ public sealed class NvidiaLoaderTests : IDisposable
         string helper = "helper-" + _tag + ".dll";
         string main = Main("beside", helper);
         File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(main)!, helper), TinyLibrary.Answers(768));
-        Assert.Equal(768, NativeEngineLibrary.Load(main, "t", Bind, NativeEngineLibrary.BesideItselfThenSystem).Ask());
+        Assert.Equal(768, Apart(main).Ask());
 
         // kernel32 is in System32 and has nothing to do with this folder.
         string system = Main("system", "kernel32.dll!GetCurrentProcessId");
-        Assert.Equal(Environment.ProcessId, NativeEngineLibrary.Load(system, "t", Bind, NativeEngineLibrary.BesideItselfThenSystem).Ask());
+        Assert.Equal(Environment.ProcessId, Apart(system).Ask());
     }
 
     [Fact]
@@ -71,7 +76,7 @@ public sealed class NvidiaLoaderTests : IDisposable
         Environment.SetEnvironmentVariable("PATH", elsewhere + ";" + path);
         try
         {
-            Assert.Throws<DllNotFoundException>(() => NativeEngineLibrary.Load(main, "t", Bind, NativeEngineLibrary.BesideItselfThenSystem));
+            Assert.Throws<DllNotFoundException>(() => Apart(main));
             Assert.Equal(0, NativeEngineLibrary.BindingCount(main));
             // The same file, loaded as every other engine's library is: Windows' usual order still finds it.
             Assert.Equal(5, NativeEngineLibrary.Load(main, "t", Bind).Ask());
@@ -89,7 +94,7 @@ public sealed class NvidiaLoaderTests : IDisposable
         try
         {
             string main = Main("app", helper);
-            Assert.Throws<DllNotFoundException>(() => NativeEngineLibrary.Load(main, "t", Bind, NativeEngineLibrary.BesideItselfThenSystem));
+            Assert.Throws<DllNotFoundException>(() => Apart(main));
             Assert.Equal(6, NativeEngineLibrary.Load(main, "t", Bind).Ask());   // positive control
             NativeLibrary.Free(NativeEngineLibrary.HandleOf(main));             // so the helper's file can go
         }
@@ -100,6 +105,60 @@ public sealed class NvidiaLoaderTests : IDisposable
         }
     }
 
+    /// <summary>A load that does not come back, or whose binding or refusal does not, keeps no other engine from loading or being found.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void While_its_load_hangs_every_other_library_still_loads_and_is_found(bool inTheLoad)
+    {
+        string slow = Main("slow", "kernel32.dll!GetCurrentProcessId"), other = Main("other", "kernel32.dll!GetCurrentProcessId"), known = Main("known", "kernel32.dll!GetCurrentProcessId");
+        var before = NativeEngineLibrary.Load(known, "t", Bind);
+        using var inside = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        void Hang() { inside.Set(); let.Wait(); }
+        var stuck = Task.Factory.StartNew(() => NativeEngineLibrary.LoadApart(slow, "t",
+            e => { if (!inTheLoad) Hang(); return Bind(e); },
+            p => { if (inTheLoad) Hang(); return NativeEngineLibrary.OnlyBesideItselfOrInSystem32(p); }), TaskCreationOptions.LongRunning);
+        try
+        {
+            Assert.True(inside.Wait(20_000));
+            var others = Task.Factory.StartNew(() =>
+            {
+                Assert.Same(before, NativeEngineLibrary.Load(known, "t", Bind));
+                Assert.Equal(Environment.ProcessId, NativeEngineLibrary.Load(other, "t", Bind).Ask());
+                Assert.NotNull(NativeEngineLibrary.TryLoad(other, "second", Bind, out bool loaded));
+                Assert.True(loaded);
+                Assert.NotEmpty(NativeEngineLibrary.BoundNames);
+                Assert.Equal(0, NativeEngineLibrary.BindingCount(slow));
+            }, TaskCreationOptions.LongRunning);
+            Assert.True(others.Wait(10_000), "another engine's library waited for it");
+        }
+        finally { let.Set(); }
+        Assert.True(stuck.Wait(20_000));
+        Assert.Equal(Environment.ProcessId, stuck.Result.Ask());
+        Assert.Same(stuck.Result, Apart(slow));
+    }
+
+    [Fact]
+    public void Two_at_once_get_the_same_one_and_what_is_refused_or_not_kept_is_let_go()
+    {
+        string main = Main("twice", "kernel32.dll!GetCurrentProcessId");
+        using var both = new Barrier(2);
+        Bound Load() => NativeEngineLibrary.LoadApart(main, "t", e => { Assert.True(both.SignalAndWait(20_000)); return Bind(e); }, NativeEngineLibrary.OnlyBesideItselfOrInSystem32);
+        var one = Task.Factory.StartNew(Load, TaskCreationOptions.LongRunning);
+        var two = Task.Factory.StartNew(Load, TaskCreationOptions.LongRunning);
+        Assert.True(Task.WaitAll(new Task[] { one, two }, 20_000));
+        Assert.Same(one.Result, two.Result);
+        Assert.Equal(1, NativeEngineLibrary.BindingCount(main));
+        NativeLibrary.Free(NativeEngineLibrary.HandleOf(main));
+        File.Delete(main);                                      // it was held once, not twice
+
+        string refused = Main("refused", "kernel32.dll!GetCurrentProcessId");
+        Assert.Throws<EntryPointNotFoundException>(() => NativeEngineLibrary.LoadApart(refused, "t", e => e.Bind<Answer>("not_there"), NativeEngineLibrary.OnlyBesideItselfOrInSystem32));
+        Assert.Equal(0, NativeEngineLibrary.BindingCount(refused));
+        File.Delete(refused);
+    }
+
     [Fact]
     public void Only_NVIDIAs_runtime_is_loaded_that_way_and_nothing_changes_the_search_for_the_whole_process()
     {
@@ -107,7 +166,7 @@ public sealed class NvidiaLoaderTests : IDisposable
             .Where(f => !f.StartsWith("JJFlexWpf.Tests/", StringComparison.Ordinal) && !f.StartsWith("FlexLib_API/", StringComparison.Ordinal)).ToList();
         string Text(string f) => File.ReadAllText(Path.Combine(Root(), f));
         Assert.Equal(new[] { "JJFlexWpf/NativeEngineLibrary.cs", "JJFlexWpf/NvidiaAfxApi.cs" },
-            sources.Where(f => Text(f).Contains("BesideItselfThenSystem", StringComparison.Ordinal)).Order());
+            sources.Where(f => Text(f).Contains("OnlyBesideItselfOrInSystem32", StringComparison.Ordinal)).Order());
         foreach (string whole in new[] { "SetDllDirectory", "AddDllDirectory", "SetDefaultDllDirectories" })
             Assert.DoesNotContain(sources.Where(f => f.StartsWith("JJFlexWpf/", StringComparison.Ordinal)), f => Text(f).Contains(whole + "(", StringComparison.Ordinal));
     }

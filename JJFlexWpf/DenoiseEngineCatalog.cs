@@ -115,6 +115,13 @@ namespace JJFlexWpf
         /// </summary>
         internal Action<Action?>? LookAgain { get; init; }
 
+        /// <summary>
+        /// For the same engine, after it stopped: true when the computer is still
+        /// being looked at for the reason, and then the action is called, on another
+        /// thread, once it has been. Null for every other engine.
+        /// </summary>
+        internal Func<Action, bool>? AfterLook { get; init; }
+
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
         public Unavailability Availability() => Probe?.Invoke() ?? Unavailability.LibraryMissing;
 
@@ -378,7 +385,8 @@ namespace JJFlexWpf
                 offlineWait ? NvidiaOffline : (initial, _) => new NvidiaNoiseEngine(NvidiaRuntime.Default, initial),
                 () => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
-            { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then) };
+            { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
+                AfterLook = then => NvidiaRuntime.Default.AfterLook(then) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

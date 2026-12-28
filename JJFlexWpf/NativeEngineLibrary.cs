@@ -34,11 +34,12 @@ namespace JJFlexWpf
     /// a handle must never outlive it.
     /// </para>
     /// <para>
-    /// <b>Where a library's own helpers are looked for</b> is Windows' usual
-    /// order, unless a caller asks for <see cref="BesideItselfThenSystem"/>: for
-    /// a library installed outside JJ Flexible's folder, whose helper libraries
-    /// lie beside it (#768). It is asked for per load, so no other load, and
-    /// nothing else in the process, looks anywhere new.
+    /// <b>A library the operator installs</b> (<see cref="LoadApart"/>, #768) is
+    /// loaded without holding the lock every other load takes, so if it never
+    /// comes back the other engines' libraries are still loaded and found. Its
+    /// helpers are looked for beside it and in System32 only
+    /// (<see cref="OnlyBesideItselfOrInSystem32"/>); that is asked for in the one
+    /// load, so nothing else in the process looks anywhere new.
     /// </para>
     /// <para>
     /// No <c>unsafe</c> code and no function pointers: delegates bound with
@@ -54,9 +55,6 @@ namespace JJFlexWpf
             internal IntPtr Handle { get; }
             internal Dictionary<string, object> Bindings { get; } = new(StringComparer.Ordinal);
         }
-
-        /// <summary>Look for a library's helpers in its own folder, then in Windows' System32, and nowhere else: not beside the app, not on PATH, not in the current folder.</summary>
-        internal const DllImportSearchPath BesideItselfThenSystem = DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32;
 
         private static readonly object Gate = new();
         private static readonly Dictionary<string, Library> Libraries = new(StringComparer.OrdinalIgnoreCase);
@@ -101,11 +99,10 @@ namespace JJFlexWpf
         /// <see cref="NativeLibrary.Load(string)"/> does when it will not load)
         /// and make the binding named <paramref name="api"/>, or return the one
         /// made before. <paramref name="bind"/> binds and validates; it throws to
-        /// refuse. <paramref name="search"/> is where the library's own helpers
-        /// are looked for; null is Windows' usual order.
+        /// refuse.
         /// </summary>
-        internal static TApi Load<TApi>(string path, string api, Func<Exports, TApi> bind, DllImportSearchPath? search = null) where TApi : class =>
-            Make(path, api, bind, tryLoad: false, out _, search)!;
+        internal static TApi Load<TApi>(string path, string api, Func<Exports, TApi> bind) where TApi : class =>
+            Make(path, api, bind, tryLoad: false, out _)!;
 
         /// <summary>
         /// As <see cref="Load"/>, without throwing for a file that will not load:
@@ -116,13 +113,46 @@ namespace JJFlexWpf
             Make(path, api, bind, tryLoad: true, out loaded);
 
         /// <summary>
-        /// Windows' own load, not <see cref="NativeLibrary.Load(string, System.Reflection.Assembly, DllImportSearchPath?)"/>:
+        /// As <see cref="Load"/>, with <paramref name="load"/> doing the loading,
+        /// and with the lock held only to look at the list and to add to it: never
+        /// while the library is loaded, bound or freed, any of which may not come
+        /// back. Two callers at once both load it, which only counts the one library
+        /// twice; the first to be ready is kept and the other lets go of its count.
+        /// </summary>
+        internal static TApi LoadApart<TApi>(string path, string api, Func<Exports, TApi> bind, Func<string, IntPtr> load) where TApi : class
+        {
+            TApi? Made() => Libraries.TryGetValue(path, out var known) && known.Bindings.TryGetValue(api, out var made) ? (TApi)made : null;
+            lock (Gate) if (Made() is { } before) return before;
+            IntPtr handle = load(path);
+            bool kept = false;
+            try
+            {
+                var exports = new Exports(handle);
+                var mine = bind(exports);
+                lock (Gate)
+                {
+                    if (Made() is { } first) return first;
+                    if (!Libraries.TryGetValue(path, out var library)) Libraries[path] = library = new Library(handle);
+                    library.Bindings[api] = mine;
+                    Bound.UnionWith(exports.Names);
+                    kept = true;
+                    return mine;
+                }
+            }
+            finally { if (!kept) NativeLibrary.Free(handle); }
+        }
+
+        /// <summary>
+        /// Load a library whose own helpers may come from its own folder or from
+        /// Windows' System32 and nowhere else: not from beside the app, PATH or the
+        /// current folder. Windows' own load, not <see cref="NativeLibrary.Load(string, System.Reflection.Assembly, DllImportSearchPath?)"/>:
         /// measured 2026-12-27, that one tries again with the usual order when
         /// the asked-for places do not have a helper, so a helper on PATH was
         /// loaded anyway. This refuses.
         /// </summary>
-        private static IntPtr LoadLookingOnlyIn(string path, DllImportSearchPath where)
+        internal static IntPtr OnlyBesideItselfOrInSystem32(string path)
         {
+            const DllImportSearchPath where = DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32;
             IntPtr handle = LoadLibraryExW(System.IO.Path.GetFullPath(path), IntPtr.Zero, (uint)where);
             if (handle != IntPtr.Zero) return handle;
             int error = Marshal.GetLastPInvokeError();
@@ -132,7 +162,7 @@ namespace JJFlexWpf
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern IntPtr LoadLibraryExW(string fileName, IntPtr reserved, uint flags);
 
-        private static TApi? Make<TApi>(string path, string api, Func<Exports, TApi?> bind, bool tryLoad, out bool loaded, DllImportSearchPath? search = null) where TApi : class
+        private static TApi? Make<TApi>(string path, string api, Func<Exports, TApi?> bind, bool tryLoad, out bool loaded) where TApi : class
         {
             lock (Gate)
             {
@@ -150,9 +180,7 @@ namespace JJFlexWpf
                     {
                         if (!NativeLibrary.TryLoad(path, out handle)) { loaded = false; return null; }
                     }
-                    else handle = search is { } where
-                        ? LoadLookingOnlyIn(path, where)
-                        : NativeLibrary.Load(path);
+                    else handle = NativeLibrary.Load(path);
                     library = new Library(handle);
                 }
                 loaded = true;

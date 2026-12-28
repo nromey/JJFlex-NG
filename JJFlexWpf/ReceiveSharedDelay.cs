@@ -126,7 +126,10 @@ namespace JJFlexWpf
             var out1 = new List<Member>();
             foreach (var m in set) (IsOutlier(figure(m)) ? out1 : kept).Add(m);
             outliers = out1;
-            return new SharedDelayPlan(SharedSamples(kept, figure), kept);
+            int shared = SharedSamples(kept, figure);
+            // Not an engine that is only in the set: one whose own delay the shared figure is.
+            bool withheld = shared > 0 && kept.Any(m => !EngineTimings.MayBeShared(m.EngineId) && figure(m) == shared);
+            return new SharedDelayPlan(shared, kept, withheld);
         }
 
         /// <summary>
@@ -162,9 +165,10 @@ namespace JJFlexWpf
     {
         public static readonly SharedDelayPlan None = new(0, Array.Empty<ReceiveSharedDelay.Member>());
 
-        public SharedDelayPlan(int samples, IReadOnlyList<ReceiveSharedDelay.Member> members)
+        public SharedDelayPlan(int samples, IReadOnlyList<ReceiveSharedDelay.Member> members, bool withheld = false)
         {
             Samples = Math.Max(0, samples);
+            Withheld = withheld;
             _members = members.ToArray();
         }
 
@@ -172,6 +176,9 @@ namespace JJFlexWpf
 
         /// <summary>The shared delay, in samples per channel.</summary>
         public int Samples { get; }
+
+        /// <summary>The shared delay is the own delay of an engine whose timings stay on this computer (<see cref="EngineTimings"/>), so no log line may give it.</summary>
+        public bool Withheld { get; }
 
         public IReadOnlyList<ReceiveSharedDelay.Member> Members => _members;
 

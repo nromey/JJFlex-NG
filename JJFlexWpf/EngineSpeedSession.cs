@@ -210,30 +210,39 @@ namespace JJFlexWpf
         /// A result's words, for the box and to be said. The speech channel
         /// writes what it says into the diagnostic log and the output
         /// transcript, so for an engine whose timings stay on this computer it
-        /// is told, before the words are said, what to write instead: the same
-        /// words up to the first figure, then the note.
+        /// is told, before the words are said, what to write instead: the engines'
+        /// names, then the note. Whether it keeps up is left out with the figures:
+        /// it says how fast it is.
         /// </summary>
         private string WordsToSay(EngineSpeedResult r)
         {
             string words = _words(r);
-            if (MayBeShared(r)) return words;
-            // The same result with figures nothing measured can be equal to: where
-            // the two sentences part is where the first figure begins.
-            string other = _words(r with { MedianMs = -10, P99Ms = -10 });
-            int at = 0;
-            while (at < words.Length && at < other.Length && words[at] == other[at]) at++;
+            if (MayBeShared(r) || !IsTimed(r)) return words;
+            // Where this sentence parts from the one for any other verdict is
+            // where it begins to say how fast the engine is.
+            int at = words.Length;
+            foreach (var verdict in new[] { EngineSpeedVerdict.KeepsUp, EngineSpeedVerdict.Tight, EngineSpeedVerdict.FallsBehind })
+            {
+                if (verdict == r.Verdict) continue;
+                string other = _words(r with { Verdict = verdict });
+                int same = 0;
+                while (same < at && same < other.Length && words[same] == other[same]) same++;
+                at = same;
+            }
             if (at < words.Length) JJTrace.WithheldText.Withhold(words, at, words.Substring(0, at) + "(" + EngineTimings.Note + ")");
             return words;
         }
 
-        /// <summary>The trace line for one result: without its figures, and without the detail that gives a half's, for an engine whose timings stay on this computer.</summary>
+        /// <summary>The verdict rests on how long the engine took; the others say that nothing was timed.</summary>
+        private static bool IsTimed(EngineSpeedResult r) => r.Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind;
+
+        /// <summary>The trace line for one result: without its verdict, its figures and the detail that gives a half's, for an engine whose timings stay on this computer.</summary>
         internal static string TraceLine(EngineSpeedResult r) =>
             "AudioWorkshop speed test: " + string.Join(" then ", r.EngineIds)
-            + (r.Model != null ? " model " + r.Model : "") + ": " + r.Verdict
-            + (MayBeShared(r)
-                ? (r.Figures is { } f ? FormattableString.Invariant($", mean {f.MeanMs:F3} ms, 99th percentile {f.P99Ms:F3} ms, worst {f.WorstMs:F3} ms over {f.Frames} packets") : "")
-                    + (r.Detail != null ? ", " + r.Detail : "")
-                : r.Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind ? " (" + EngineTimings.Note + ")"
-                : r.Detail != null ? ", " + r.Detail : "");
+            + (r.Model != null ? " model " + r.Model : "") + ": "
+            + (IsTimed(r) && !MayBeShared(r) ? "(" + EngineTimings.Note + ")"
+                : r.Verdict
+                    + (r.Figures is { } f && MayBeShared(r) ? FormattableString.Invariant($", mean {f.MeanMs:F3} ms, 99th percentile {f.P99Ms:F3} ms, worst {f.WorstMs:F3} ms over {f.Frames} packets") : "")
+                    + (r.Detail != null ? ", " + r.Detail : ""));
     }
 }

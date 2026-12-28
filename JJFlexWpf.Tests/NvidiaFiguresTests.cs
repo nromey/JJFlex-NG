@@ -168,7 +168,9 @@ public sealed class NvidiaFiguresTests
             DenoiseEngineEntry Row(string engine, int delay) =>
                 new(engine, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
                     (_, _) => new AlignedSwitchTests.DelayGainEngine(engine, delay, 1f), () => Unavailability.None);
-            SharedDelayPlan Plan(int samples) => new(samples, new[] { "a", "b", id }.Select(m => new ReceiveSharedDelay.Member(m, null)).ToArray());
+            // The shared delay is this engine's own, as the noise controller works it out.
+            SharedDelayPlan Plan(int samples) => ReceiveSharedDelay.PlanFor(new[] { "a", "b", id }.Select(m => new ReceiveSharedDelay.Member(m, null)),
+                m => m.EngineId == id ? samples : 480, out _);
             return Written(() =>
             {
                 using var writer = new SettledOffAudioWriter();
@@ -213,8 +215,128 @@ public sealed class NvidiaFiguresTests
         string nvidias = Run(Id);
         Assert.Contains("PcDenoiseSlot: Neural switched to ", nvidias, StringComparison.Ordinal);
         Assert.Contains("PcDenoiseSlot: Neural retimed to a new shared delay", nvidias, StringComparison.Ordinal);
-        // No delay at all, from the first line on ("held at -1" is the one from before any engine ran).
-        Assert.DoesNotMatch(@"[0-9]{2,} samples", string.Join("\n", nvidias.Split('\n').Where(l => l.Contains("PcDenoiseSlot", StringComparison.Ordinal))));
+    }
+
+    /// <summary>What a slot writes to the log while engines "a" and "b" take turns, held to a shared delay and then to another, and are turned off and on.</summary>
+    /// <param name="nvidia">NVIDIA noise reduction is among the favourites too; with a delay when it has run, null when it never has.</param>
+    /// <param name="runs">It runs first, and the others take over from it.</param>
+    private static string[] SlotLines(bool nvidia, int? delay = null, bool runs = false, bool chosenWithoutACard = false)
+    {
+        DenoiseEngineEntry Row(string engine, int own, Unavailability reason = Unavailability.None) =>
+            new(engine, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+                (_, _) => reason == Unavailability.None ? new AlignedSwitchTests.DelayGainEngine(engine, own, 1f) : new NvidiaNoiseEngine(NvidiaRuntime.Default), () => reason);
+        SharedDelayPlan Plan(int samples, int? nvidias) => ReceiveSharedDelay.PlanFor((nvidia ? new[] { "a", "b", Id } : new[] { "a", "b" }).Select(m => new ReceiveSharedDelay.Member(m, null)),
+            m => m.EngineId == Id ? nvidias : samples, out _);
+        var lines = new List<string>();
+        string log = Written(() =>
+        {
+            using var writer = new SettledOffAudioWriter();
+            using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { Row("a", 480), Row("b", 960),
+                Row(Id, 1463, chosenWithoutACard ? Unavailability.NoSupportedGpu : Unavailability.None) }), 0, writer);
+            var slot = pipeline.NeuralSlot;
+            slot.ShifterOverrideForTest = true;
+            slot.MuteOverrideForTest = false;
+            int at = 0;
+            void Feed(Func<bool> until, int least)
+            {
+                var audio = new float[960];
+                long due = Environment.TickCount64 + 20_000;
+                for (int n = 0; n < least || !until(); n++)
+                {
+                    Assert.True(Environment.TickCount64 < due, "the slot never got there");
+                    for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at / 8388608f;
+                    pipeline.Process(audio);
+                    writer.Settle();
+                    if (n % 20 == 0) Thread.Sleep(1);
+                }
+            }
+            void Choose(string engine)
+            {
+                Assert.True(slot.Select(engine, out _));
+                Feed(() => slot.RunningEngineId == engine && slot.ProcessingEngineId == engine && !slot.DrainingForTest, 200);
+            }
+            slot.Enabled = true;
+            if (runs)
+            {
+                slot.SharedPlan = Plan(3917, delay);
+                Choose(Id);
+                Choose("a");                                    // held to NVIDIA's delay, or on its way from it
+                slot.SharedPlan = Plan(3917, null);             // NVIDIA's is taken out of the favourites
+                Feed(() => slot.HeldSamples == 3917 && !slot.DrainingForTest, 200);
+                Trace.WriteLine("PcDenoiseSlot: AFTER");
+            }
+            else if (chosenWithoutACard)
+            {
+                Choose("a");
+                Assert.True(slot.Select(Id, out _));
+                Feed(() => true, 200);
+                Trace.WriteLine("PcDenoiseSlot: AFTER");
+            }
+            slot.SharedPlan = Plan(3917, runs ? null : delay);
+            Choose("a");
+            Choose("b");
+            slot.SharedPlan = Plan(2741, runs ? null : delay);
+            Feed(() => slot.HeldSamples == Math.Max(2741, runs ? 0 : delay ?? 0) && !slot.DrainingForTest, 200);
+            slot.Enabled = false;
+            Feed(() => !slot.DrainingForTest, 200);
+            slot.Enabled = true;
+            Feed(() => slot.ProcessingEngineId == "b" && !slot.DrainingForTest, 200);
+            slot.Enabled = false;
+            Feed(() => !slot.DrainingForTest, 200);
+        });
+        foreach (string line in log.Split('\n'))
+            if (line.IndexOf("PcDenoiseSlot:", StringComparison.Ordinal) is int i and >= 0) lines.Add(line[i..].Trim());
+        return lines.ToArray();
+    }
+
+    /// <summary>
+    /// On a computer with no NVIDIA card a favourite saved from another one that names
+    /// NVIDIA noise reduction changes nothing: the slot writes, line for line, what it
+    /// writes without it, which is what it wrote before this engine could be built.
+    /// </summary>
+    [Fact]
+    public void With_no_card_the_slots_lines_are_the_same_whether_or_not_a_favourite_names_NVIDIA()
+    {
+        var without = SlotLines(nvidia: false);
+        var with = SlotLines(nvidia: true);
+        Assert.Contains(without, l => l.Contains("3917 samples", StringComparison.Ordinal));
+        Assert.Contains(without, l => l.Contains("2741 samples", StringComparison.Ordinal));
+        Assert.Contains(without, l => l.Contains("retimed", StringComparison.Ordinal) || l.Contains("lag shifter: Retime", StringComparison.Ordinal));
+        Assert.Contains(without, l => l.Contains("switched to b", StringComparison.Ordinal));
+        Assert.Equal(without, with);
+        Assert.DoesNotContain(with, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+    }
+
+    /// <summary>Nor does choosing it there, which fails, take a figure from the engines chosen after it.</summary>
+    [Fact]
+    public void Choosing_it_with_no_card_takes_no_figure_from_the_engines_chosen_after_it()
+    {
+        var lines = SlotLines(nvidia: true, chosenWithoutACard: true);
+        Assert.DoesNotContain(lines, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+        Assert.Contains(lines.SkipWhile(l => !l.EndsWith("AFTER", StringComparison.Ordinal)), l => l.Contains("3917 samples", StringComparison.Ordinal));
+    }
+
+    /// <summary>Once it has run, the others' lines leave out only what is its own delay: with a longer one shared they keep every figure, and after it has gone they have them again.</summary>
+    [Fact]
+    public void After_it_has_run_the_other_engines_lines_have_their_figures_again_once_nothing_is_held_to_its_delay()
+    {
+        // Its delay is shared by the others, then it is taken out of the favourites.
+        var lines = SlotLines(nvidia: true, delay: 4701, runs: true);
+        var before = lines.TakeWhile(l => !l.EndsWith("AFTER", StringComparison.Ordinal)).ToArray();
+        var after = lines.Skip(before.Length).ToArray();
+        Assert.NotEmpty(before);
+        Assert.Contains(before, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("4701", StringComparison.Ordinal) || l.Contains("1463", StringComparison.Ordinal));
+        Assert.DoesNotContain(after, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+        Assert.Contains(after, l => l.Contains("3917 samples", StringComparison.Ordinal));
+        Assert.Contains(after, l => l.Contains("2741 samples", StringComparison.Ordinal));
+
+        // Among the favourites with a delay shorter than the one they share: none of the figures is its own.
+        Assert.Equal(SlotLines(nvidia: false), SlotLines(nvidia: true, delay: 1463));
+        // And with the longest: every one is.
+        var longest = SlotLines(nvidia: true, delay: 4701);
+        Assert.Contains(longest, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+        Assert.DoesNotContain(longest, l => l.Contains("4701", StringComparison.Ordinal));
     }
 
     /// <summary>With no shared delay at all: the slot is held to nothing, and the engine's own delay is what its lines give.</summary>
@@ -261,7 +383,10 @@ public sealed class NvidiaFiguresTests
         OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed("nr4", id)), figures);
         OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { "nr2", id }, null, EngineSpeedVerdict.Tight, null, 7.193, 8.264,
             Detail: id + " timed here: mean 7.193 ms, 99th percentile 8.264 ms per stereo packet; the margin is the local half's", Source: EngineSpeedSource.Composed)), "7.193", "8.264");
-        Assert.Contains("nvidia_afx: KeepsUp", EngineSpeedSession.TraceLine(Timed(Id)), StringComparison.Ordinal);
+        // Whether it keeps up is how fast it is: that is left out as well.
+        foreach (var verdict in new[] { EngineSpeedVerdict.KeepsUp, EngineSpeedVerdict.Tight, EngineSpeedVerdict.FallsBehind })
+            OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed(id) with { Verdict = verdict }), verdict.ToString());
+        Assert.Contains("nvidia_afx: (", EngineSpeedSession.TraceLine(Timed(Id)), StringComparison.Ordinal);
         // What went wrong is not a timing, and stays.
         Assert.EndsWith("3 frames failed, 0 late", EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { Id }, null, EngineSpeedVerdict.Failed,
             Figures, 7.193, 8.264, Detail: Id + ": 3 frames failed, 0 late")), StringComparison.Ordinal);
@@ -337,6 +462,12 @@ public sealed class NvidiaFiguresTests
         string percent = "72 percent";
         OnlyTheOthersFigures(WithTranscript, percent);
         if (verdict != EngineSpeedVerdict.FallsBehind) OnlyTheOthersFigures(WithTranscript, percent, " 8.3 "); // with its spaces: a clock can read 58.348
+        // Nor whether it keeps up, in the words of any verdict.
+        string[] verdicts = { "keeps up", "with little time to spare", "falls behind" };
+        OnlyTheOthersFigures(WithTranscript, verdicts[verdict switch { EngineSpeedVerdict.KeepsUp => 0, EngineSpeedVerdict.Tight => 1, _ => 2 }]);
+        string written = WithTranscript(Id);
+        Assert.All(verdicts, v => Assert.DoesNotContain(v, written, StringComparison.Ordinal));
+        Assert.Contains("NVIDIA noise reduction (" + EngineTimings.Note + ")", written, StringComparison.Ordinal);
         // The last run was NVIDIA's: it was said and shown, figures and all, with nothing about them being left out.
         Assert.Equal(2, said.Count(s => s.Contains(percent, StringComparison.Ordinal)));
         Assert.Contains(percent, box, StringComparison.Ordinal);

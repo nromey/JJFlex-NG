@@ -642,7 +642,7 @@ namespace JJFlexWpf
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) RetireModeNotice(why);
+            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(); }
         }
 
         /// <summary>
@@ -1357,15 +1357,17 @@ namespace JJFlexWpf
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
             if (result.Processing && result.Direction == DenoiseDirection.Receive) PublishSharedDelays();
-            if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); return; }
+            if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
             if (result.EngineId == NvidiaRuntime.EngineId && result.Direction == DenoiseDirection.Receive && SayWhyNvidiaStopped()) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,
             // instead of cutting them at their first word.
-            SayAfter(L("audio.noise_surface.start_failed"), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            SayStartFailed();
         }
+
+        private void SayStartFailed() => SayAfter(L("audio.noise_surface.start_failed"), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
 
         /// <summary>
         /// The helper's unasked changes. Reaching the restart cap means the

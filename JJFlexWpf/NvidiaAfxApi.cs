@@ -56,9 +56,10 @@ namespace JJFlexWpf
         /// The installed runtime's own functions. Its helper libraries are
         /// looked for beside it and then in Windows' own folder, nowhere else,
         /// so a file left beside the app or on PATH is never picked up instead.
+        /// Loaded apart, so a load that hangs keeps no other engine waiting.
         /// </summary>
         public static NvidiaAfxApi From(string libraryPath) =>
-            NativeEngineLibrary.Load(libraryPath, "nvidia-afx", e => new NvidiaAfxApi
+            NativeEngineLibrary.LoadApart(libraryPath, "nvidia-afx", e => new NvidiaAfxApi
             {
                 Create = e.Bind<CreateEffect>("NvAFX_CreateEffect"),
                 Destroy = e.Bind<OnEffect>("NvAFX_DestroyEffect"),
@@ -69,6 +70,6 @@ namespace JJFlexWpf
                 GetU32 = e.Bind<GetWhole>("NvAFX_GetU32"),
                 SetFloat = e.Bind<SetReal>("NvAFX_SetFloat"),
                 Run = e.Bind<RunFrame>("NvAFX_Run"),
-            }, NativeEngineLibrary.BesideItselfThenSystem);
+            }, NativeEngineLibrary.OnlyBesideItselfOrInSystem32);
     }
 }
