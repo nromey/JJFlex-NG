@@ -203,6 +203,61 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
     });
 
+    // ── a slice that is gone, or whose number another slice has by now (repair 2) ──
+
+    /// <summary>
+    /// Our own list already holds another slice under its number, or FlexLib
+    /// has ended it and our list does not know yet. Each by itself, so that
+    /// each is asked about.
+    /// </summary>
+    private static void Gone(TuningDoorTargetTests.Station s, int index, bool replaced)
+    {
+        if (replaced) s.Replace(index, 10.100);
+        else typeof(Slice).GetField("_lifeEnded", Any)!.SetValue(s.Slices[index], true);
+    }
+
+    /// <summary>Listening on A, transmitting on B. The slice that has A's number by then transmits, and is not ours to remove.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_slice_that_went_after_the_press_is_not_removed_again(bool replaced) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Press(button);
+        Gone(s, 0, replaced);
+        if (replaced)
+        {
+            typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(s.Slices[0], true);
+            typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, 0);
+            Keyed(s, "the radio transmits");
+        }
+        Assert.Empty(FrequencyRowRig.Said(() => Written(s)));   // it is gone, as he was told
+        Assert.Empty(Removed(s));
+    });
+
+    /// <summary>Transmit was to move from A to B, and B went first: nothing is sent, A stays and still transmits.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void With_nowhere_to_move_transmit_the_slice_stays(bool replaced) => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Press(button);
+        Gone(s, 1, replaced);
+        Assert.Equal(new[] { Lexicon.Get("settings.slice.cannot_release") }, FrequencyRowRig.Said(() => Written(s)));
+        Assert.Empty(Written(s));
+        Assert.Equal(0, s.Rig.TXVFO);
+        Assert.True(s.Slices[0].IsTransmitSlice);
+    });
+
+    [Fact]
+    public void Receive_and_transmit_are_not_put_back_on_a_slice_that_is_gone() => On(3, rx: 1, tx: 1, (s, button) =>
+    {
+        object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(s.Rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, false);
+        Gone(s, 1, replaced: false);
+        Press(button);
+        Assert.Equal((0, 0), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
     /// <summary>A connection that cannot transmit has no transmit slice to move.</summary>
     [Fact]
     public void With_no_transmit_only_receive_moves() => On(3, rx: 1, tx: 1, (s, button) =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Flex.Smoothlake.FlexLib;
 
 namespace Radios
 {
@@ -16,7 +17,7 @@ namespace Radios
     /// the same neighbour: in FM on Wide Open, Alt+[ said "Normal" every time
     /// and Alt+] said "Widest preset".</para>
     /// <para><b>The rule.</b> The cursor remembers the preset it last chose,
-    /// for which rig and mode, and the filter edges that choice left behind
+    /// for which rig, slice and mode, and the filter edges that choice left behind
     /// (before the write completes, the edges at the press; after, the
     /// applied edges). While the live filter is still one of those, the next
     /// press steps from the remembered preset, whether or not the radio took
@@ -30,6 +31,7 @@ namespace Radios
     {
         private readonly object _gate = new object();
         private FlexBase? _rig;
+        private Slice? _slice;   // the slice itself: its position can change, and another can take it
         private string? _mode;
         private FilterPresets? _presets;
         private string? _listShape;
@@ -58,11 +60,12 @@ namespace Radios
             // recognised by its contents, not by reference.
             string shape = Shape(list);
             var (liveLow, liveHigh) = vfo is int v ? rig.GetVFOFilter(v) : (rig.FilterLow, rig.FilterHigh);
+            Slice? slice = vfo is int at ? rig.VFOToSlice(at) : rig.theRadio?.ActiveSlice;
             FilterPreset? preset;
             long press;
             lock (_gate)
             {
-                bool ours = ReferenceEquals(rig, _rig) && string.Equals(mode, _mode, StringComparison.OrdinalIgnoreCase)
+                bool ours = ReferenceEquals(rig, _rig) && ReferenceEquals(slice, _slice) && string.Equals(mode, _mode, StringComparison.OrdinalIgnoreCase)
                     && ReferenceEquals(presets, _presets) && shape == _listShape && _index >= 0 && _index < list.Count
                     && _leftBehind.Contains((liveLow, liveHigh));
                 int next;
@@ -85,6 +88,7 @@ namespace Radios
                 else
                 {
                     _rig = rig;
+                    _slice = slice;
                     _mode = mode;
                     _presets = presets;
                     _listShape = shape;

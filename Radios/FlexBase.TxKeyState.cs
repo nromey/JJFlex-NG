@@ -53,9 +53,11 @@ namespace Radios
 
         // Morse text of ours accepted and not yet through the command queue.
         private int _cwSendsWaiting;
-        // When we last handed the radio Morse text, or it last reported a
-        // character of it sent; 0 for neither.
+        // When we last handed the radio Morse text, or a report last kept it
+        // going (NoteCwCharacterReported); 0 for neither.
         private long _cwSendingTick;
+        // Characters of the text we handed it that no report has been taken for.
+        private int _cwCharsUnreported;
 
         /// <summary>
         /// A Morse send of ours is waiting in the command queue, or was given
@@ -67,14 +69,42 @@ namespace Radios
         {
             get
             {
-                if (System.Threading.Volatile.Read(ref _cwSendsWaiting) > 0) return true;
-                long at = System.Threading.Volatile.Read(ref _cwSendingTick);
-                return at != 0 && Environment.TickCount64 - at < TxKeyAdmissionFreshMs;
+                return System.Threading.Volatile.Read(ref _cwSendsWaiting) > 0 || CwSendingLately;
             }
         }
 
         private void NoteCwSending() =>
             System.Threading.Volatile.Write(ref _cwSendingTick, Math.Max(1, Environment.TickCount64));
+
+        private bool CwSendingLately
+        {
+            get
+            {
+                long at = System.Threading.Volatile.Read(ref _cwSendingTick);
+                return at != 0 && Environment.TickCount64 - at < TxKeyAdmissionFreshMs;
+            }
+        }
+
+        /// <summary>Morse text of ours handed to the radio, behind what is still going out.</summary>
+        private void NoteCwGiven(int characters)
+        {
+            if (!CwSendingLately) System.Threading.Volatile.Write(ref _cwCharsUnreported, 0);
+            System.Threading.Interlocked.Add(ref _cwCharsUnreported, characters);
+            NoteCwSending();
+        }
+
+        /// <summary>
+        /// The radio reports a character sent, by any station: it does not say
+        /// which. So a report can keep a send of ours going, but not bring back
+        /// one that is over, and not more often than ours had characters. The
+        /// radio's own transmit state covers the rest.
+        /// </summary>
+        private void NoteCwCharacterReported()
+        {
+            if (!CwSendingLately || System.Threading.Volatile.Read(ref _cwCharsUnreported) <= 0) return;
+            System.Threading.Interlocked.Decrement(ref _cwCharsUnreported);
+            NoteCwSending();
+        }
 
         private void CwSendLeftTheQueue() => System.Threading.Interlocked.Decrement(ref _cwSendsWaiting);
 

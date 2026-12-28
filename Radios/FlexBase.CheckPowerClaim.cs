@@ -1836,7 +1836,7 @@ public partial class FlexBase
         void Clear() => Interlocked.CompareExchange(ref _txDesignationPending, null, mine);
         bool queued = q.Enqueue((FunctionDel)(() =>
         {
-            try { if (refusedAtItsRun?.Invoke() != true) DesignateTransmitSlice(s, transmit, route); }
+            try { if (refusedAtItsRun?.Invoke() != true && StillOurs(s)) DesignateTransmitSlice(s, transmit, route); }
             finally { Clear(); }
         }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice", Clear);
         if (!queued) Clear();

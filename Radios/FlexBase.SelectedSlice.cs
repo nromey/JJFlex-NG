@@ -47,7 +47,7 @@ namespace Radios
             {
                 lock (mySlices)
                 {
-                    if (mySlices.Contains(s)) write(s);
+                    if (StillOurs(s)) write(s);
                 }
             }), name);
         }
@@ -59,7 +59,7 @@ namespace Radios
         public void SetVFOFilter(int vfo, int low, int high, Action<FilterApplied> applied = null)
         {
             Slice s = VFOToSlice(vfo);
-            SetFilterOf(() => { lock (mySlices) return s != null && mySlices.Contains(s) ? s : null; }, low, high, applied);
+            SetFilterOf(() => StillOurs(s) ? s : null, low, high, applied);
         }
     }
 }

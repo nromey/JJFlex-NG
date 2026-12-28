@@ -129,8 +129,10 @@ public sealed class SliceKeyAnswerIntentTests : IDisposable
             case "Morse waiting in the queue": Set("_cwSendsWaiting", 1); break;
             case "Morse just given to the radio": Call("NoteCwSending"); break;
             default:
-                Set("_cwSentThisConnection", true);
+                Call("NoteCwGiven", 5);
+                Set("_cwSendingTick", Environment.TickCount64 - Fresh + 200);
                 Call("charSentHandler", 4);
+                Assert.InRange(Environment.TickCount64 - (long)Get("_cwSendingTick"), 0, 199);
                 break;
         }
         Assert.False(_s.Rig.TransmitKeyedOrInterlock);
@@ -143,18 +145,50 @@ public sealed class SliceKeyAnswerIntentTests : IDisposable
     [InlineData("_cwSendingTick")]
     public void Once_that_is_over_the_answer_interrupts_again(string clock)
     {
-        Set(clock, Environment.TickCount64 - (int)typeof(FlexBase).GetField("TxKeyAdmissionFreshMs", Any)!.GetValue(null)! - 1);
+        Set(clock, Environment.TickCount64 - Fresh - 1);
         Press("Slice", Key.Down);
         Assert.True(Assert.Single(Said()).Interrupts);
     }
 
     /// <summary>Another station's Morse, reported by the radio, is not ours.</summary>
-    [Fact]
-    public void A_character_reported_sent_with_none_of_ours_sent_changes_nothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_character_reported_with_nothing_of_ours_going_out_changes_nothing(bool oursWasSentAndIsOver)
     {
+        if (oursWasSentAndIsOver)
+        {
+            Set("_cwSentThisConnection", true);
+            Call("NoteCwGiven", 5);
+            Set("_cwSendingTick", Environment.TickCount64 - Fresh - 1);
+        }
         Call("charSentHandler", 4);
         Assert.False(_s.Rig.TransmittingOrAboutTo);
+        Press("Slice", Key.Down);
+        Assert.True(Assert.Single(Said()).Interrupts);
     }
+
+    /// <summary>Reports nobody signs keep a message of ours going for as many characters as it had, and no longer.</summary>
+    [Fact]
+    public void Reports_keep_ours_going_no_longer_than_its_own_text()
+    {
+        Call("NoteCwGiven", 3);
+        bool Kept()
+        {
+            long before = Environment.TickCount64 - Fresh + 500;
+            Set("_cwSendingTick", before);
+            Call("charSentHandler", 4);
+            return (long)Get("_cwSendingTick") != before;
+        }
+        Assert.Equal(new[] { true, true, true, false, false }, Enumerable.Range(0, 5).Select(_ => Kept()));
+        Call("NoteCwGiven", 1);   // more of ours
+        Assert.True(Kept());
+        Assert.False(Kept());
+    }
+
+    private static int Fresh => (int)typeof(FlexBase).GetField("TxKeyAdmissionFreshMs", Any)!.GetValue(null)!;
+
+    private object Get(string field) => typeof(FlexBase).GetField(field, Any)!.GetValue(_s.Rig)!;
 
     private object? Call(string method, params object[] args) => typeof(FlexBase).GetMethod(method, Any)!.Invoke(_s.Rig, args);
 

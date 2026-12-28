@@ -317,6 +317,23 @@ public sealed class DisconnectHomeTests
         Assert.Same(h.Rig, Get(h, "_connectionWatched"));
     }
 
+    /// <summary>The menu silences the radio's own speech for the teardown. The radio stayed, so its refusals are heard again.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void After_a_teardown_that_throws_the_radios_own_speech_is_as_it_was(bool suppressedBefore) => RunWithARadio(h =>
+    {
+        GiveCaps(h, true);
+        RadioIs(h, connected: true);
+        WireAsConnected(h);
+        h.Rig.SuppressSpeech = suppressedBefore;
+        bool? during = null;
+        PressDisconnect(h, () => { during = h.Rig.SuppressSpeech; throw new InvalidOperationException("teardown"); });
+        Assert.True(during);
+        Assert.Same(h.Rig, h.Main.RigControl);
+        Assert.Equal(suppressedBefore, h.Rig.SuppressSpeech);
+    });
+
     /// <summary>It threw before it let go of anything: nothing is subscribed a second time.</summary>
     [Fact]
     public void A_teardown_that_throws_at_once_subscribes_nothing_twice() => RunWithARadio(h =>

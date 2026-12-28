@@ -950,7 +950,7 @@ namespace Radios
                 written = false;
             }
             if (written) System.Threading.Interlocked.Increment(ref _cwSends);
-            if (written) NoteCwSending();
+            if (written) NoteCwGiven(text.Length);
             // A CW send keys our transmitter by its own road: written, it
             // replaces an early zero's watch as a key ON does (#1452 repair
             // round 6, Codex's stranded recheck 5).

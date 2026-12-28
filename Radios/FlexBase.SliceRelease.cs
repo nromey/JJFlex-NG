@@ -34,6 +34,17 @@ public partial class FlexBase
         (leaving.IsTransmitSlice || ReferenceEquals(leaving, VFOToSlice(TXVFO))) && TransmittingOrAboutTo;
 
     /// <summary>
+    /// Whether this very slice is still one of ours: in our list, and not ended
+    /// by FlexLib, which marks a slice before our list hears of it. Asked as a
+    /// queued command runs. The radio is told a number, and a slice that has
+    /// gone may have left its number to another.
+    /// </summary>
+    private bool StillOurs(Slice? slice)
+    {
+        lock (mySlices) return slice != null && !slice.LifeEnded && mySlices.Contains(slice);
+    }
+
+    /// <summary>
     /// Asked once more on the command queue by the designation and the removal
     /// of one release. Once it has said no it stays no, so the slice is never
     /// removed when transmit was not moved off it.
@@ -42,6 +53,8 @@ public partial class FlexBase
     {
         public readonly Slice Leaving;
         public bool Refused;
+        /// <summary>Refused because of a transmission; otherwise because there was nowhere to move to.</summary>
+        public bool Keyed;
         public TransmitMoveForRelease(Slice leaving) => Leaving = leaving;
     }
 
@@ -80,6 +93,7 @@ public partial class FlexBase
         if (RemoveSlice(leaving, move)) return SliceReleaseAnswer.Asked;
 
         // Refused after all: you are back where you were, and so is transmit.
+        if (!StillOurs(leaving)) return SliceReleaseAnswer.Refused;   // nothing to go back to
         RXVFO = SliceToVFO(leaving);
         if (move != null) TXVFO = SliceToVFO(leaving);
         return SliceReleaseAnswer.Refused;
@@ -111,24 +125,42 @@ public partial class FlexBase
 
     /// <summary>
     /// The queued designation of a release: whether the transmitter came into
-    /// use since it was asked. If it did nothing is sent, and our own record
-    /// goes back to the slice that does transmit.
+    /// use since it was asked, or the slice it was to move to has gone. If so
+    /// nothing is sent, and our own record goes back to the slice that does
+    /// transmit.
     /// </summary>
     private bool TransmitMoveRefusedAtItsRun(TransmitMoveForRelease move, Slice to)
     {
-        if (!TransmittingOrAboutTo) return false;
+        bool keyed = TransmittingOrAboutTo;
+        if (!keyed && StillOurs(to)) return false;
         move.Refused = true;
-        if (ReferenceEquals(VFOToSlice(TXVFO), to)) _TXVFO = SliceToVFO(move.Leaving);
-        Tracing.TraceLine("ReleaseSlice: transmit was not moved off slice " + move.Leaving.Letter + ", the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
+        move.Keyed = keyed;
+        // Unless transmit has been put somewhere else since.
+        if (PendingTransmitDesignation is { Transmit: true } last && ReferenceEquals(last.Target, to) && StillOurs(move.Leaving))
+            _TXVFO = SliceToVFO(move.Leaving);
+        Tracing.TraceLine("ReleaseSlice: transmit was not moved off slice " + move.Leaving.Letter
+            + (keyed ? ", the radio is transmitting or about to" : ", the slice it was to move to has gone"), System.Diagnostics.TraceLevel.Info);
         return true;
     }
 
     /// <summary>
     /// The queued removal: the same question once more. "Released" has been
-    /// said by now, so this one is said too.
+    /// said by now, so this one is said too. Nothing is said about a slice
+    /// that has gone already.
     /// </summary>
     private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move)
     {
+        if (!StillOurs(slice))
+        {
+            Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " has gone already, nothing sent", System.Diagnostics.TraceLevel.Info);
+            return true;
+        }
+        if (move is { Refused: true, Keyed: false })
+        {
+            Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, transmit could not be moved off it", System.Diagnostics.TraceLevel.Info);
+            ScreenReaderOutput.Speak(Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, subject: Speech.SpeechSubject.Split);
+            return true;
+        }
         if (move?.Refused != true && !(move != null && TransmittingOrAboutTo) && !ReleaseWouldHitTransmit(slice)) return false;
         Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
         SayReleaseRefusedWhileTransmitting();
