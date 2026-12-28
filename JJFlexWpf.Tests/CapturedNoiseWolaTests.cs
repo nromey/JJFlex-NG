@@ -5,6 +5,7 @@ using System.Linq;
 using System.Xml.Serialization;
 using JJFlexWpf.Tests.Infrastructure;
 using NAudio.Wave;
+using Radios.Tests;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -316,14 +317,13 @@ public sealed class CapturedNoiseWolaTests
             e.ProcessFrame(noise.AsSpan((i % 90) * Block, Block), output);
         }
         for (int i = 0; i < 50; i++) OneBuffer(i);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 3000; i++) OneBuffer(i);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        // In short counts: one count of all 3000 lasts seconds, and collections cannot be held off that long.
+        for (int from = 0; from < 3000; from += 100)
+            Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = from; i < from + 100; i++) OneBuffer(i); }));
         // Without a profile too.
         e.SetProfile(null);
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 500; i++) e.ProcessFrame(noise.AsSpan((i % 90) * Block, Block), output);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        for (int from = 0; from < 500; from += 100)
+            Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = from; i < from + 100; i++) e.ProcessFrame(noise.AsSpan((i % 90) * Block, Block), output); }));
     }
 
     [Fact]
@@ -369,11 +369,12 @@ public sealed class CapturedNoiseWolaTests
         using var e = new CapturedNoiseWolaEngine();
         var profile = Enumerable.Repeat(0.01, 1024).ToArray();
         e.SetProfile(profile);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) e.SetProfile(profile);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        e.SetProfile((double[])profile.Clone()); // a new array is a new profile
-        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before > 0);
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 100; i++) e.SetProfile(profile); }));
+        AllocationCount.Retried(() =>
+        {
+            var another = (double[])profile.Clone(); // a new array is a new profile
+            Assert.True(AllocationCount.Once(() => e.SetProfile(another)) > 0);
+        });
         e.SetProfile(null);
         Assert.False(e.HasProfile);
     }

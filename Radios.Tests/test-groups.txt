@@ -49,6 +49,7 @@ Radios.Tests.Alarms.PaTemperatureReplayTests : alarms-and-meters
 Radios.Tests.Alarms.SpeechArbiterAlarmPriorityTests : alarms-and-meters
 Radios.Tests.Alarms.SupplyVoltageFallTests : alarms-and-meters
 Radios.Tests.Alarms.SupplyVoltageReplayTests : alarms-and-meters
+Radios.Tests.AllocationCountTests : receive-audio
 Radios.Tests.AnotherStationReadingTests : tune-and-power
 Radios.Tests.AntTuneEventSequenceTests : tune-and-power
 Radios.Tests.AppDataBackupScriptTests : facts-and-settings

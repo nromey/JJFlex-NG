@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -225,8 +226,6 @@ public sealed class DenoiserTimingTests
         using var bank = new PerChannelDenoiserBank(() => new StatefulDelay(2448), 2);
         var buffer = new float[960];
         for (int i = 0; i < 100; i++) bank.Process(buffer, .5f);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200; i++) bank.Process(buffer, .5f);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 200; i++) bank.Process(buffer, .5f); }));
     }
 }

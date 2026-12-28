@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -476,12 +477,12 @@ public sealed class PcDenoiseSlotTests
         var audio = Audio();
         for (int i = 0; i < 60; i++) { Array.Fill(audio, 0.1f); p.Process(audio); }
         var active = rig.Made.Where(e => e.Id == "spectral" || e.Id == "a").ToArray();
-        int beforeCalls = active.Sum(e => e.Calls);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200; i++) { Array.Fill(audio, 0.1f); p.Process(audio); }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(0, allocated);
-        Assert.Equal(800, active.Sum(e => e.Calls) - beforeCalls);
+        AllocationCount.Retried(() =>
+        {
+            int beforeCalls = active.Sum(e => e.Calls);
+            Assert.Equal(0, AllocationCount.Once(() => { for (int i = 0; i < 200; i++) { Array.Fill(audio, 0.1f); p.Process(audio); } }));
+            Assert.Equal(800, active.Sum(e => e.Calls) - beforeCalls);
+        });
         Assert.True(p.SpectralSlot.TrySetSetting("spectral", "amount", new(0.5)));
         p.SpectralSlot.SetStrength("spectral", 0.5f);
         Assert.True(p.NeuralSlot.TrySetSetting("a", "amount", new(0.5)));

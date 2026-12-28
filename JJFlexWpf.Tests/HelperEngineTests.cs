@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using Radios;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -204,16 +205,17 @@ public sealed class HelperEngineTests
         var input = new float[480]; var output = new float[480];
         for (int i = 0; i < 50; i++) { engine.ProcessFrame(input, output); engine.TrySetSetting("trained_t2", new EngineSettingValue(0.2)); }
         var choice = new EngineSettingValue(0, "trained");
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 3000; i++)
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() =>
         {
-            engine.ProcessFrame(input, output);
-            engine.TrySetSetting("trained_t2", new EngineSettingValue(0.2));
-            engine.TrySetSetting("gain_method", choice);
-            _ = engine.IsAvailable;
-            _ = engine.LatencySamples;
-        }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            for (int i = 0; i < 3000; i++)
+            {
+                engine.ProcessFrame(input, output);
+                engine.TrySetSetting("trained_t2", new EngineSettingValue(0.2));
+                engine.TrySetSetting("gain_method", choice);
+                _ = engine.IsAvailable;
+                _ = engine.LatencySamples;
+            }
+        }));
     }
 
     [Fact]

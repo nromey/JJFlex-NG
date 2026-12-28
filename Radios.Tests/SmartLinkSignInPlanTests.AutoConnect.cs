@@ -91,15 +91,14 @@ namespace Radios.Tests
         {
             var (_, heldWan) = HeldRegisteredQuiet(Operator);
             var (rig, account) = PassRig(Operator);
+            var waits = ListWaitsRunOutAtOnce(rig);
 
-            var sw = Stopwatch.StartNew();
             bool connected = RunAutoConnect(rig, account);
-            sw.Stop();
 
             Assert.False(connected);
             Assert.True(heldWan.DisconnectCallCount > 0, "the quiet reused session was never cycled");
-            Assert.True(sw.ElapsedMilliseconds >= FlexBase.FreshSessionListWaitMs,
-                $"The fresh session after the cycle was not given the full wait ({sw.ElapsedMilliseconds} ms).");
+            // The short wait, then the full wait for the fresh session after the cycle.
+            Assert.Equal(new[] { FlexBase.ReusedSessionListWaitMs, FlexBase.FreshSessionListWaitMs }, waits);
             Assert.Equal(ConnectFailureClass.SessionSetupFailed, rig.LastConnectFailureReport?.Class);
         }
 

@@ -11,6 +11,7 @@ using System.Xml.Serialization;
 using JJFlexWpf.Tests.Infrastructure;
 using NAudio.Wave;
 using Radios;
+using Radios.Tests;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -359,16 +360,16 @@ public sealed class SpecbleachEngineTests
             e.ProcessFrame(input, output);
         }
         for (int i = 0; i < 50; i++) OneBuffer();
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 2000; i++) OneBuffer();
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.Equal(0, allocated);
+        // In short counts: one count of all 2000 lasts seconds, and collections cannot be held off that long.
+        for (int part = 0; part < 20; part++)
+            Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 100; i++) OneBuffer(); }));
 
         // A real change reloads the block between frames, and that allocates nothing either.
         e.TrySetSetting("smoothing", new(0.25)); OneBuffer();
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200; i++) { e.TrySetSetting("reduction_db", new(i % 2 == 0 ? 25 : 15)); e.ProcessFrame(input, output); }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() =>
+        {
+            for (int i = 0; i < 200; i++) { e.TrySetSetting("reduction_db", new(i % 2 == 0 ? 25 : 15)); e.ProcessFrame(input, output); }
+        }));
     }
 
     [Fact]

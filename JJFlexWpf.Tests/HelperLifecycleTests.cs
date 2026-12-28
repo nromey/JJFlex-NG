@@ -478,7 +478,11 @@ public sealed partial class HelperLifecycleTests
         try
         {
             HelperTestRig.Until(() => File.Exists(pidFile), "the sacrificial parent to create its child");
-            childPid = int.Parse(File.ReadAllText(pidFile), System.Globalization.CultureInfo.InvariantCulture);
+            // The stub moves a whole file into place, and Windows holds the file open for
+            // deletion for a moment after its new name can be seen. A reader that does not
+            // share deletion, as File.ReadAllText does not, is refused in that moment.
+            using (var pid = new StreamReader(new FileStream(pidFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+                childPid = int.Parse(pid.ReadToEnd(), System.Globalization.CultureInfo.InvariantCulture);
             _out.WriteLine($"child pid {childPid}");
             child = Process.GetProcessById(childPid);
             _ = child.Handle; // held from here, so the pid cannot be reused under us

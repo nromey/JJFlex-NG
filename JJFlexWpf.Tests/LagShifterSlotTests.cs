@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using JJPortaudio;
 using Radios;
+using Radios.Tests;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -487,51 +488,55 @@ public sealed class LagShifterSlotTests
     [InlineData(960)]   // not the 10 ms buffer the slot sizes for when it is made
     public void The_first_turn_off_and_the_first_turn_on_allocate_nothing(int frames)
     {
-        NoiseReductionPerChannelTests.AssertWindowless();
-        DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
-        var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
-        try
+        AllocationCount.Retried(() =>
         {
-            slot.CrossFadeOverrideForTest = true; slot.ShifterOverrideForTest = true; slot.MuteOverrideForTest = false;
-            slot.SetStrength("rnnoise", 1);
-            slot.Enabled = true;
-            var x = new float[2 * frames];
-            var rng = new Random(4);
-            void Next() { for (int i = 0; i < frames; i++) x[2 * i] = x[2 * i + 1] = (float)(rng.NextDouble() - 0.5) * 0.2f; }
-            for (int i = 0; i < 80; i++) { Next(); slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun); }
-            Assert.Equal("rnnoise", slot.RunningEngineId);
-            // A new length is handed to a pool thread on its first buffer; it is long ready by now.
-            var wait = System.Diagnostics.Stopwatch.StartNew();
-            // Repair 2 (Sprint 49 Track RT): a generous wait on the delivery itself, which the shared off-audio writer makes (below normal priority, so seconds late under heavy load), never a fixed sleep.
-            while (!slot.ScratchReadyForTest(2 * frames) && wait.ElapsedMilliseconds < 15000) System.Threading.Thread.Sleep(1);
-            Assert.True(slot.ScratchReadyForTest(2 * frames));
-            var hits = new List<string>();
-            // Every call counted, strictly (repair 3): the "the pool grew during this call"
-            // exemption from repair 1 is gone. The random bytes it was covering were the
-            // background collections this branch's large-object rings set off.
-            void Count(string what, int buffers)
+            NoiseReductionPerChannelTests.AssertWindowless();
+            DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+                (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
+            try
             {
-                for (int i = 0; i < buffers; i++)
+                slot.CrossFadeOverrideForTest = true; slot.ShifterOverrideForTest = true; slot.MuteOverrideForTest = false;
+                slot.SetStrength("rnnoise", 1);
+                slot.Enabled = true;
+                var x = new float[2 * frames];
+                var rng = new Random(4);
+                void Next() { for (int i = 0; i < frames; i++) x[2 * i] = x[2 * i + 1] = (float)(rng.NextDouble() - 0.5) * 0.2f; }
+                for (int i = 0; i < 80; i++) { Next(); slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun); }
+                Assert.Equal("rnnoise", slot.RunningEngineId);
+                // A new length is handed to a pool thread on its first buffer; it is long ready by now.
+                var wait = System.Diagnostics.Stopwatch.StartNew();
+                // Repair 2 (Sprint 49 Track RT): a generous wait on the delivery itself, which the shared off-audio writer makes (below normal priority, so seconds late under heavy load), never a fixed sleep.
+                while (!slot.ScratchReadyForTest(2 * frames) && wait.ElapsedMilliseconds < 15000) System.Threading.Thread.Sleep(1);
+                Assert.True(slot.ScratchReadyForTest(2 * frames));
+                var hits = new List<string>();
+                // Every call counted, strictly (repair 3): the "the pool grew during this call"
+                // exemption from repair 1 is gone. The random bytes it was covering were the
+                // background collections this branch's large-object rings set off.
+                // One stretch free of collections for all of them, and each still counted by itself.
+                void Count(string what, int buffers) => AllocationCount.Once(() =>
                 {
-                    Next();
-                    long before = GC.GetAllocatedBytesForCurrentThread();
-                    slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun);
-                    long d = GC.GetAllocatedBytesForCurrentThread() - before;
-                    if (d != 0) hits.Add($"{what} buffer {i}: {d} bytes");
-                }
+                    for (int i = 0; i < buffers; i++)
+                    {
+                        Next();
+                        long before = GC.GetAllocatedBytesForCurrentThread();
+                        slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun);
+                        long d = GC.GetAllocatedBytesForCurrentThread() - before;
+                        if (d != 0) hits.Add($"{what} buffer {i}: {d} bytes");
+                    }
+                });
+                slot.Enabled = false;
+                Count("turn-off and its drain", 150 * F / frames);    // 1.5 s either way
+                Assert.False(slot.TurningForTest, "the drain never ended");
+                slot.Enabled = true;
+                Count("turn-on, its growth and the fade", 150 * F / frames);
+                Assert.Equal("rnnoise", slot.ProcessingEngineId);
+                Assert.True(slot.LastTurn is { On: true, FellBack: false }, $"the turn-on was not the smooth one: {slot.LastTurn}");
+                _out.WriteLine(hits.Count == 0 ? "nothing allocated" : string.Join("; ", hits));
+                Assert.Empty(hits);
             }
-            slot.Enabled = false;
-            Count("turn-off and its drain", 150 * F / frames);    // 1.5 s either way
-            Assert.False(slot.TurningForTest, "the drain never ended");
-            slot.Enabled = true;
-            Count("turn-on, its growth and the fade", 150 * F / frames);
-            Assert.Equal("rnnoise", slot.ProcessingEngineId);
-            Assert.True(slot.LastTurn is { On: true, FellBack: false }, $"the turn-on was not the smooth one: {slot.LastTurn}");
-            _out.WriteLine(hits.Count == 0 ? "nothing allocated" : string.Join("; ", hits));
-            Assert.Empty(hits);
-        }
-        finally { slot.CloseAdmission(); slot.DisposeOwned(); }
+            finally { slot.CloseAdmission(); slot.DisposeOwned(); }
+        });
     }
 
     /// <summary>
@@ -543,30 +548,31 @@ public sealed class LagShifterSlotTests
     [Fact]
     public void A_turn_off_before_the_pool_has_made_any_scratch_allocates_nothing()
     {
-        NoiseReductionPerChannelTests.AssertWindowless();
-        DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
-        var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
-        using var gate = new System.Threading.ManualResetEventSlim(false);
-        try
+        AllocationCount.Retried(() =>
         {
-            slot.ScratchMakerGateForTest = gate;
-            slot.CrossFadeOverrideForTest = true; slot.ShifterOverrideForTest = true; slot.MuteOverrideForTest = false;
-            slot.SetStrength("rnnoise", 1);
-            slot.Enabled = true;
-            var x = new float[2 * F];
-            for (int i = 0; i < F; i++) x[2 * i] = x[2 * i + 1] = (float)Math.Sin(i * 0.04) * 0.2f;
-            for (int b = 0; b < 2; b++) slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun);
-            Assert.Equal("rnnoise", slot.RunningEngineId);
-            slot.Enabled = false;
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            _out.WriteLine($"the first turn-off, the maker held: {bytes} bytes");
-            Assert.True(slot.TurningForTest, "it did not take the smooth turn-off, so nothing was tested");
-            Assert.Equal(0, bytes);
-        }
-        finally { gate.Set(); slot.ScratchMakerGateForTest = null; slot.CloseAdmission(); slot.DisposeOwned(); }
+            NoiseReductionPerChannelTests.AssertWindowless();
+            DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+                (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
+            using var gate = new System.Threading.ManualResetEventSlim(false);
+            try
+            {
+                slot.ScratchMakerGateForTest = gate;
+                slot.CrossFadeOverrideForTest = true; slot.ShifterOverrideForTest = true; slot.MuteOverrideForTest = false;
+                slot.SetStrength("rnnoise", 1);
+                slot.Enabled = true;
+                var x = new float[2 * F];
+                for (int i = 0; i < F; i++) x[2 * i] = x[2 * i + 1] = (float)Math.Sin(i * 0.04) * 0.2f;
+                for (int b = 0; b < 2; b++) slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun);
+                Assert.Equal("rnnoise", slot.RunningEngineId);
+                slot.Enabled = false;
+                long bytes = AllocationCount.Once(() => slot.Process(x, true, true, false, null, RxContentClass.Classified | RxContentClass.NotVoiceRun));
+                _out.WriteLine($"the first turn-off, the maker held: {bytes} bytes");
+                Assert.True(slot.TurningForTest, "it did not take the smooth turn-off, so nothing was tested");
+                Assert.Equal(0, bytes);
+            }
+            finally { gate.Set(); slot.ScratchMakerGateForTest = null; slot.CloseAdmission(); slot.DisposeOwned(); }
+        });
     }
 
     /// <summary>
@@ -631,47 +637,53 @@ public sealed class LagShifterSlotTests
     [Fact]
     public void A_blocked_trace_writer_gets_one_drain_and_nothing_queues_behind_it()
     {
-        NoiseReductionPerChannelTests.AssertWindowless();
-        using var writer = new JJTrace.OffAudioDrainer(5, "lag-shifter slot test writer");
-        var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "", 48000, 2, new DenoiseEngineCatalog(Array.Empty<DenoiseEngineEntry>()), scheduler: writer);
-        using var entered = new System.Threading.ManualResetEventSlim(false);
-        using var release = new System.Threading.ManualResetEventSlim(false);
-        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        try
+        AllocationCount.Retried(() =>
         {
-            slot.TraceObserverForTest = l => { lines.Enqueue(l); entered.Set(); release.Wait(TimeSpan.FromSeconds(20)); };
-            var audio = new float[2 * F];
-            for (int i = 0; i < 32; i++) slot.Process(audio, true, true, false, null);
-            System.Threading.Thread.Sleep(30);
-            Assert.Equal(0, slot.TraceWorkForTest.Drains);          // nothing recorded, nothing drained
-            slot.TraceForTest(0);
-            slot.Process(audio, true, true, false, null);
-            Assert.True(entered.Wait(15000), "the writer never started");
-            Assert.Equal(1, slot.TraceWorkForTest.Drains);
-            Assert.NotEqual(Environment.CurrentManagedThreadId, slot.TraceWorkForTest.LastDrainThread);
-            var bytes = new long[128];
-            for (int i = 0; i < 128; i++)
+            NoiseReductionPerChannelTests.AssertWindowless();
+            using var writer = new JJTrace.OffAudioDrainer(5, "lag-shifter slot test writer");
+            var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "", 48000, 2, new DenoiseEngineCatalog(Array.Empty<DenoiseEngineEntry>()), scheduler: writer);
+            using var entered = new System.Threading.ManualResetEventSlim(false);
+            using var release = new System.Threading.ManualResetEventSlim(false);
+            var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            try
             {
-                slot.TraceForTest(i + 1);
-                long before = GC.GetAllocatedBytesForCurrentThread();
+                slot.TraceObserverForTest = l => { lines.Enqueue(l); entered.Set(); release.Wait(TimeSpan.FromSeconds(20)); };
+                var audio = new float[2 * F];
+                for (int i = 0; i < 32; i++) slot.Process(audio, true, true, false, null);
+                System.Threading.Thread.Sleep(30);
+                Assert.Equal(0, slot.TraceWorkForTest.Drains);          // nothing recorded, nothing drained
+                slot.TraceForTest(0);
                 slot.Process(audio, true, true, false, null);
-                bytes[i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.True(entered.Wait(15000), "the writer never started");
+                Assert.Equal(1, slot.TraceWorkForTest.Drains);
+                Assert.NotEqual(Environment.CurrentManagedThreadId, slot.TraceWorkForTest.LastDrainThread);
+                var bytes = new long[128];
+                AllocationCount.Once(() =>   // each call counted by itself, in one stretch free of collections
+                {
+                    for (int i = 0; i < 128; i++)
+                    {
+                        slot.TraceForTest(i + 1);
+                        long before = GC.GetAllocatedBytesForCurrentThread();
+                        slot.Process(audio, true, true, false, null);
+                        bytes[i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                    }
+                });
+                Assert.Equal(1, slot.TraceWorkForTest.Drains);          // still the one, held
+                Assert.All(bytes, b => Assert.Equal(0, b));
+                release.Set();
+                var wait = System.Diagnostics.Stopwatch.StartNew();
+                while (lines.Count < 66 && wait.ElapsedMilliseconds < 15000) System.Threading.Thread.Sleep(5);
+                System.Threading.Thread.Sleep(30);
+                var got = lines.ToArray();
+                _out.WriteLine($"{got.Length} lines; drains {slot.TraceWorkForTest.Drains}; {got.Count(l => l.Contains("lost"))} loss line(s)");
+                Assert.Equal(1, slot.TraceWorkForTest.Drains);          // the held drain wrote the rest itself
+                Assert.Equal(66, got.Length);                            // the first, the loss line, and the 64 the ring kept
+                Assert.Contains("64 trace line(s) lost", got[1]);
+                var delays = got.Skip(2).Select(l => int.Parse(System.Text.RegularExpressions.Regex.Match(l, @"at (\d+) samples").Groups[1].Value)).ToArray();
+                Assert.Equal(Enumerable.Range(1, 64), delays);
             }
-            Assert.Equal(1, slot.TraceWorkForTest.Drains);          // still the one, held
-            Assert.All(bytes, b => Assert.Equal(0, b));
-            release.Set();
-            var wait = System.Diagnostics.Stopwatch.StartNew();
-            while (lines.Count < 66 && wait.ElapsedMilliseconds < 15000) System.Threading.Thread.Sleep(5);
-            System.Threading.Thread.Sleep(30);
-            var got = lines.ToArray();
-            _out.WriteLine($"{got.Length} lines; drains {slot.TraceWorkForTest.Drains}; {got.Count(l => l.Contains("lost"))} loss line(s)");
-            Assert.Equal(1, slot.TraceWorkForTest.Drains);          // the held drain wrote the rest itself
-            Assert.Equal(66, got.Length);                            // the first, the loss line, and the 64 the ring kept
-            Assert.Contains("64 trace line(s) lost", got[1]);
-            var delays = got.Skip(2).Select(l => int.Parse(System.Text.RegularExpressions.Regex.Match(l, @"at (\d+) samples").Groups[1].Value)).ToArray();
-            Assert.Equal(Enumerable.Range(1, 64), delays);
-        }
-        finally { release.Set(); slot.CloseAdmission(); slot.DisposeOwned(); }
+            finally { release.Set(); slot.CloseAdmission(); slot.DisposeOwned(); }
+        });
     }
 
     /// <summary>A pipeline whose neural slot runs "rnnoise" (480) and can choose a forever-late "b".</summary>
