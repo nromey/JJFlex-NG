@@ -189,6 +189,110 @@ namespace Radios.Tests
             Assert.True(disarmed, "the disarm is waiting on the log");
         }
 
+        /// <summary>Watch the deferred lines while <paramref name="work"/> runs: those naming <paramref name="line"/>, and whether its writer held <paramref name="gate"/>.</summary>
+        private static bool[] LinesUnder(object gate, string line, Action work)
+        {
+            var held = new List<bool>();
+            var were = Tracing.DeferredLineProbeForTests;
+            Tracing.DeferredLineProbeForTests = s => { if (s.Contains(line)) { bool h = Monitor.IsEntered(gate); lock (held) held.Add(h); } };
+            try { work(); }
+            finally { Tracing.DeferredLineProbeForTests = were; }
+            lock (held) return held.ToArray();
+        }
+
+        private static object GateOf(object of, string field) =>
+            of.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(of)!;
+
+        /// <summary>
+        /// Codex's probe: a source being armed on another thread holds the VOX
+        /// pause gate and writes a line. The Mox report takes that gate on the
+        /// worker, between the two offs. The reference cannot be armed under a
+        /// tune, so the tune comes up after it.
+        /// </summary>
+        [Theory]
+        [InlineData("tone", "TxToneStart: ")]
+        [InlineData("reference", "TxFileStart: ")]
+        public void Both_emergency_offs_go_out_while_a_source_is_being_armed_with_the_log_stalled(string source, string line)
+        {
+            AttachTheProductionHandler();
+            _r.Rig.TxFilePlayer.Load(new float[4800], 48000, "a test");
+            if (source == "tone") BothUp();
+            else { _r.Rig.Transmit = true; Drain(); }
+            Assert.True(_r.Rig.Transmit, "control: the handler is attached and heard the key");
+            bool armed = false, workerFinished = false;
+            string[] offs = Array.Empty<string>();
+            bool[] underTheGate = LinesUnder(GateOf(_r.Rig, "_voxPauseGate"), line, () =>
+                offs = WhileTheLogIsStalled(
+                    () => armed = source == "tone" ? _r.Rig.TxToneStart() : _r.Rig.TxReferenceStartAsync().GetAwaiter().GetResult(), () =>
+                    {
+                        bool Worker()
+                        {
+                            var worker = new Thread(Drain) { IsBackground = true };
+                            worker.Start();
+                            return worker.Join(TimeSpan.FromSeconds(2));
+                        }
+                        if (source != "tone") { _r.Rig.TxTune = true; Worker(); }
+                        Assert.Equal(new[] { "xmit 1", "transmit tune 1" }, Written("xmit 1", "transmit tune 1"));   // control: both are up
+                        AskBothOffs();
+                        workerFinished = Worker();
+                        return Written("xmit 0", "transmit tune 0");
+                    }, out _));
+            Assert.True(armed, "control: the source was armed");
+            Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+            Assert.True(workerFinished);
+            Assert.Equal(new[] { true }, underTheGate);                 // control: that line is written holding the gate
+        }
+
+        /// <summary>The connection changed with a VOX restore owed: said by whoever asks next, holding the gate.</summary>
+        [Fact]
+        public void A_VOX_restore_owed_on_an_old_connection_is_written_up_without_waiting_on_the_log()
+        {
+            _r.Vendor.Radio.SimpleVOXEnable = true;
+            Assert.NotNull(_r.Rig.VoxPauses.Acquire(FlexBase.VoxSetting.SimpleVox));
+            typeof(Flex.Smoothlake.FlexLib.Radio).GetField("_commandCommunication", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(_r.Vendor.Radio, new FakeCommandTransport());
+            bool finished = false;
+            Assert.Equal(new[] { true }, LinesUnder(GateOf(_r.Rig, "_voxPauseGate"), "restore still owed", () =>
+                WhileTheLogIsStalled(() => _ = _r.Rig.VoxPauses, () => 0, out finished)));
+            Assert.True(finished, "it is waiting on the log");
+        }
+
+        /// <summary>
+        /// The VOX owner's own lock is taken inside the VOX pause gate, and by
+        /// the worker's own VOX writes: every line it writes there is deferred.
+        /// </summary>
+        [Theory]
+        [InlineData("take")]
+        [InlineData("give back")]
+        [InlineData("a queued write")]
+        [InlineData("a retry")]
+        [InlineData("a disconnect")]
+        public void The_VOX_owner_never_waits_on_the_log_while_it_holds_its_lock(string road)
+        {
+            bool on = true, takes = true;
+            Action? queued = null;
+            var owner = new VoxPauseOwner(_ => on, (_, value, _) => { if (takes) on = value; return takes; },
+                road == "a queued write" ? a => { queued = a; return true; } : null);
+            VoxPauseOwner.Lease? lease = road == "take" ? null : owner.Acquire(FlexBase.VoxSetting.SimpleVox);
+            Assert.Equal(road != "take", lease != null);
+            takes = false;                                               // nothing is written from here, and each road says so
+            if (road == "a retry") { lease!.Release(); Assert.True(owner.HasWithheld, "control: a restore is owed"); }
+            bool finished = false;
+            bool[] underTheLock = LinesUnder(GateOf(owner, "_gate"), "VoxPauseOwner: ", () => WhileTheLogIsStalled(() =>
+            {
+                switch (road)
+                {
+                    case "take": owner.Acquire(FlexBase.VoxSetting.SimpleVox); break;
+                    case "give back": lease!.Release(); break;
+                    case "a queued write": queued!(); break;
+                    case "a retry": owner.RetryWithheld(); break;
+                    default: owner.Disconnect(); break;
+                }
+            }, () => 0, out finished));
+            Assert.True(finished, "it is waiting on the log");
+            Assert.Equal(new[] { true }, underTheLock);
+        }
+
         /// <summary>
         /// A stop asked while a key-on's own writer is stalled waits a bounded
         /// time for it, says so, and goes on. Until it goes on, neither off is

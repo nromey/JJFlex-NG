@@ -175,6 +175,10 @@ public partial class FlexBase
         internal bool PlayRefusedForCheck;
     }
 
+    // The command worker takes this for a playback's own stop, which an emergency
+    // stop queues ahead of its two offs, so nothing written while it is held may
+    // wait on the log (#1486): a body that can write a line opens
+    // Tracing.DeferLinesOnThisThread just inside it.
     private readonly Dictionary<Slice, SliceRecorderState> _sliceRecorders = new(ReferenceEqualityComparer.Instance);
     // The same states, republished under _sliceRecorders at its one add
     // (StateFor) and its one remove (DropStateLocked), and read WITHOUT it by
@@ -427,6 +431,7 @@ public partial class FlexBase
         if (raw == null) return;
         lock (_sliceRecorders)
         {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             if (!ReferenceEquals(_sliceRecorderTapRadio, radio)) return;
             if (!_sliceRecordTimeLogged.TryGetValue(slice.Index, out string previous) || previous != raw)
             {
@@ -579,6 +584,7 @@ public partial class FlexBase
     {
         lock (_sliceRecorders)
         {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             // A state left over from an earlier connection describes a radio
             // that is gone; nothing it says about recording is true any more.
             foreach (var stale in _sliceRecorders.Where(p => !StateIsLive(p.Value)).Select(p => p.Key).ToList())
@@ -617,6 +623,7 @@ public partial class FlexBase
                     ObserveSlicePlayback(state, false, "slice-retired");
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
+                        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                         lock (_sliceRecorders)
                             if (_sliceRecorders.TryGetValue(slice, out var current) && ReferenceEquals(current, state))
                                 DropStateLocked(slice);
@@ -664,6 +671,7 @@ public partial class FlexBase
         RecorderOutcome finished = null;
         lock (_sliceRecorders)
         {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             // The radio finished the buffer on its own, or something else
             // stopped it: our state follows the radio's.
             if (state.Retired) return;

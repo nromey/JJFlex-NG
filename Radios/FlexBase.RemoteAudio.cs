@@ -2109,6 +2109,7 @@ namespace Radios
             if (RefusedForCheckTeardown("test tone")) return false;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (txToneGen.Engaged) return true;
                 if (_toneVoxLease != null || theRadio?.Connected != true || theRadio.SimpleVOXEnable)
                     return false;
@@ -2127,6 +2128,7 @@ namespace Radios
             VoxPauseOwner.Lease lease;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (txToneGen.Engaged) return true;
                 if (_toneVoxLease != null) return false;
                 radio = theRadio;
@@ -2145,6 +2147,7 @@ namespace Radios
                     .WaitAsync(SliceVoxOffWait).ConfigureAwait(false)) return FailToneArm(lease);
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (!ReferenceEquals(radio, theRadio) || radio.SimpleVOXEnable ||
                         !ReferenceEquals(_toneVoxLease, lease)) return FailToneArm(lease);
                     return StartToneWithLease(lease);
@@ -2161,6 +2164,7 @@ namespace Radios
         {
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (ReferenceEquals(_toneVoxLease, lease)) _toneVoxLease = null;
                 lease.Dispose();
                 return false;
@@ -2311,6 +2315,7 @@ namespace Radios
             bool waitForOff;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (_referenceVoxLease != null || theRadio?.Connected != true || !txFilePlayer.HasContent)
                     return false;
                 radio = theRadio;
@@ -2329,6 +2334,7 @@ namespace Radios
                 }
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (!ReferenceEquals(radio, theRadio) || radio.SimpleVOXEnable ||
                         !ReferenceEquals(_referenceVoxLease, lease)) return FailReferenceArm(lease);
                     // A file source cannot reach the air under a tune carrier
@@ -2350,6 +2356,7 @@ namespace Radios
         {
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (ReferenceEquals(_referenceVoxLease, lease)) _referenceVoxLease = null;
                 lease.Dispose();
                 return false;

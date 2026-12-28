@@ -126,6 +126,7 @@ namespace Radios
                 ReferenceSilenceEnd how;
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (generation != Volatile.Read(ref _referenceSilenceGeneration) || !TxReferenceEndSilenceHeld)
                         how = ReferenceSilenceEnd.AlreadyReleased;
                     else
