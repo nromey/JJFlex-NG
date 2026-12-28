@@ -389,6 +389,9 @@ namespace Radios
             private void Changed(object? sender, PropertyChangedEventArgs e)
             {
                 if (e.PropertyName != nameof(Radio.TelnetTraceOutput) || _disposed) return;
+                // FlexLib calls this holding its list of traced commands, which every
+                // traced command takes to be written, a tune off too: no wait on the log (#1486).
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 string? line;
                 var output = _radio.TelnetTraceOutput;
                 lock (output) line = output.Count == 0 ? null : output[^1];

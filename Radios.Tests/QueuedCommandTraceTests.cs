@@ -243,6 +243,49 @@ namespace Radios.Tests
             Assert.Equal(new[] { true }, underTheGate);                 // control: that line is written holding the gate
         }
 
+        /// <summary>
+        /// FlexLib tells its listeners a traced command was answered while it holds
+        /// its list of traced commands, and a tune off that is traced takes that list
+        /// to be written. So no listener of ours may wait on the log there: the one
+        /// that hears a VOX write's answer, the radio's main handler (a line for every
+        /// change, at the detailed level), and the push-to-talk source watch.
+        /// </summary>
+        [Theory]
+        [InlineData("VOX", "VOX write reply: ")]
+        [InlineData("main handler", "propertyChanged:Radio:TelnetTraceOutput")]
+        [InlineData("source watch", "PttSourceWatch: the radio reports source=")]
+        public void An_answer_heard_while_the_log_is_stalled_does_not_keep_both_offs(string listener, string line)
+        {
+            Tracing.TheSwitch.Level = listener == "main handler" ? TraceLevel.Verbose : TraceLevel.Info;
+            if (listener == "main handler") _r.Rig.WireStationHandlers(_r.Vendor.Radio);
+            using var watch = listener == "source watch" ? _r.Rig.WatchPttSource() : null;
+            BothUp();
+            _r.Vendor.Radio.SimpleVOXEnable = true;
+            _ = _r.Rig.VoxPauses.Acquire(FlexBase.VoxSetting.SimpleVox);
+            Drain();
+            int at = _r.Vendor.Transport.Commands.ToList().LastIndexOf("transmit set vox_enable=0");
+            Assert.True(at >= 0, "control: the VOX write went out, so its answer is traced");
+            int seq = _r.Vendor.Transport.SequenceOf(at);
+            var radio = _r.Vendor.Radio;
+            if (listener == "source watch")   // a report whose own notice the watch did not hear, so the answer's finds it
+                lock (radio.TelnetTraceOutput) radio.TelnetTraceOutput.Add("S0|interlock state=TRANSMITTING source=SW");
+
+            string[] offs = Array.Empty<string>();
+            bool readerFinished = false;
+            bool[] underTheList = LinesUnder(radio.TelnetTraceResponseSeqNums, line, () =>
+                offs = WhileTheLogIsStalled(() => _r.Vendor.ReplyOk(seq), () =>
+                {
+                    AskBothOffs();
+                    var worker = new Thread(Drain) { IsBackground = true };
+                    worker.Start();
+                    worker.Join(TimeSpan.FromSeconds(2));
+                    return Written("xmit 0", "transmit tune 0");
+                }, out readerFinished));
+            Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+            Assert.True(readerFinished, "the reader is waiting on the log");
+            Assert.Contains(true, underTheList);   // control: the line was written, and with the list held
+        }
+
         /// <summary>The connection changed with a VOX restore owed: said by whoever asks next, holding the gate.</summary>
         [Fact]
         public void A_VOX_restore_owed_on_an_old_connection_is_written_up_without_waiting_on_the_log()
