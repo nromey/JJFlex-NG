@@ -64,6 +64,55 @@ public class SettingsAppliedWithNoRadioTests
             Assert.Equal(0, output.Calls);
         });
 
+    /// <summary>
+    /// #1379: OK in Settings with no radio used to put the empty panadapter panel on
+    /// Home. Through the same method, whatever the setting says and whether or not the
+    /// last radio's settings are still held, as they are after a disconnect. With a
+    /// radio powered on the setting decides.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true, false, Visibility.Collapsed)]
+    [InlineData(false, true, true, Visibility.Collapsed)]
+    [InlineData(false, false, true, Visibility.Collapsed)]
+    [InlineData(true, true, true, Visibility.Visible)]
+    [InlineData(true, false, true, Visibility.Collapsed)]
+    public void The_panadapter_is_on_Home_only_with_a_radio_powered_on(
+        bool poweredOn, bool wanted, bool heldConfig, Visibility expected)
+        => WithWindow((window, morse, braille, output) =>
+        {
+            var chosen = new AudioOutputConfig { ShowPanadapter = wanted };
+            if (heldConfig) window.CurrentAudioConfig = chosen;
+            Set(window, "_radioPowerOn", poweredOn);
+            var panel = (Grid)typeof(MainWindow).GetField("PanadapterPanel", Any)!.GetValue(window)!;
+            panel.Visibility = expected == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+
+            window.ApplySettingsChanges(0, 0, chosen);
+
+            Assert.Equal(expected, panel.Visibility);
+        });
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, null, true)]
+    [InlineData(false, null, false)]
+    public void Whether_the_panadapter_is_shown(bool poweredOn, bool? wanted, bool shown)
+        => Assert.Equal(shown, MainWindow.PanadapterShown(poweredOn, wanted));
+
+    /// <summary>
+    /// The other reader: a panadapter line that arrives after the radio has gone put
+    /// the panel back. Read from the source, because the callback needs a live radio.
+    /// </summary>
+    [Fact]
+    public void A_late_panadapter_line_asks_the_same_question()
+    {
+        string source = File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        Assert.Contains("bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);", source);
+        Assert.DoesNotContain("ShowPanadapter ??", source);
+    }
+
     /// <summary>The one caller hands its settings over. Read from the source: the call is inside the dialog's own road.</summary>
     [Fact]
     public void Settings_hands_over_what_it_committed()

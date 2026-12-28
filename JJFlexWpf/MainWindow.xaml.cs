@@ -1543,13 +1543,21 @@ public partial class MainWindow : UserControl
     /// Sync PanadapterPanel.Visibility to CurrentAudioConfig.ShowPanadapter.
     /// Collapsed removes the panel from layout AND the tab order so users
     /// who don't use the waterfall aren't forced to Tab through it. Called
-    /// at startup and after Settings OK.
+    /// at power-on and after Settings OK.
     /// </summary>
     private void ApplyPanadapterVisibility()
     {
-        bool show = CurrentAudioConfig?.ShowPanadapter ?? true;
-        PanadapterPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    /// <summary>
+    /// Is the panadapter on Home? Only with a radio powered on: without one it is
+    /// an empty panel to Tab through (#1379). The radio decides first because the
+    /// last radio's settings are still held after a disconnect. Pure.
+    /// </summary>
+    /// <param name="wanted">The operator's setting, or null when none has loaded: shown.</param>
+    internal static bool PanadapterShown(bool radioPoweredOn, bool? wanted) => radioPoweredOn && (wanted ?? true);
 
     /// <summary>
     /// Previous SWR text for change detection.
@@ -7322,7 +7330,7 @@ public partial class MainWindow : UserControl
                 // re-enabling is instant — but we skip auto-showing the panel and
                 // suppress the braille push so we don't spam a braille display the user
                 // isn't looking at.
-                bool showPan = CurrentAudioConfig?.ShowPanadapter ?? true;
+                bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);
                 if (showPan && PanadapterPanel.Visibility != Visibility.Visible)
                     PanadapterPanel.Visibility = Visibility.Visible;
 
