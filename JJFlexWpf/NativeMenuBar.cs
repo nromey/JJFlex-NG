@@ -1670,64 +1670,6 @@ public partial class NativeMenuBar : IDisposable
     }
 
     /// <summary>
-    /// Build slice management items (Create/Release Slice).
-    /// Sprint 22 Phase 7.
-    /// </summary>
-    private void BuildSliceItems(IntPtr parent)
-    {
-        if (Rig == null) return;
-
-        AddWired(parent, "Create Slice", () =>
-        {
-            if (Rig == null) { SpeakNoRadio(); return; }
-            int countBefore = Rig.MyNumSlices;
-            if (Rig.NewSlice())
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.created",
-                    ("count", countBefore + 1)));
-            else
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.maximum_reached"));
-        });
-
-        AddWired(parent, "Release Slice", () =>
-        {
-            if (Rig == null) { SpeakNoRadio(); return; }
-            int numSlices = Rig.MyNumSlices;
-            if (numSlices <= 1)
-            {
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.cannot_release_only"));
-                return;
-            }
-            int toRemove = numSlices - 1;
-            var rig = Rig;
-            string letter = rig.VFOToLetter(toRemove);
-            // The last slice may be the active one: the same hold as Release
-            // Active Slice (#1123, slice-mode round).
-            var noiseAnswer = _window.Noise.HoldModeAnswer();
-            // #1177 (rulings repair 1): the radio refuses to release the active
-            // or the transmit slice, so move them off it first, exactly as
-            // Release Active Slice does; until now this row only said it failed.
-            bool wasSplit = rig.IsSplit;
-            MoveOffBeforeRelease(rig, toRemove);
-            SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1)), wasSplit)
-                : Radios.Lexicon.Get("settings.slice.release_failed"), rig, noiseAnswer);
-        });
-    }
-
-    /// <summary>
-    /// #1177: before releasing <paramref name="toRemove"/>, move the transmit and
-    /// then the active slice off it (<see cref="SliceReleasePlan"/>), the
-    /// order Release Active Slice has always used.
-    /// </summary>
-    private static void MoveOffBeforeRelease(Radios.FlexBase rig, int toRemove)
-    {
-        var plan = SliceReleasePlan.Before(toRemove, rig.MyNumSlices, rig.RXVFO, rig.TXVFO, rig.CanTransmit);
-        if (plan is not var (active, transmit)) return;
-        if (rig.CanTransmit && transmit != rig.TXVFO) rig.TXVFO = transmit;
-        if (active != rig.RXVFO) rig.RXVFO = active;
-    }
-
-    /// <summary>
     /// Build RX/TX antenna selection submenus. Dynamic — reads antenna lists from the radio.
     /// Sprint 22 Phase 6. QB Track I split the two halves into their own
     /// builders so the TX Antenna submenu can also live under Transmit
@@ -2733,7 +2675,7 @@ public partial class NativeMenuBar : IDisposable
                         // rows do; it was said before that sentence and again after.
                         var noiseAnswer = _window.Noise.HoldModeAnswer();
                         bool wasSplit = rig.IsSplit;
-                        MoveOffBeforeRelease(rig, toRemove);
+                        SliceReleasePlan.MoveOffBeforeRelease(rig, toRemove);
                         SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
                             ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
                                 ("letter", removedLetter), ("count", countBefore - 1)), wasSplit)
@@ -2809,9 +2751,6 @@ public partial class NativeMenuBar : IDisposable
             // play from computer are on the Audio menu.
             var recorderSub = AddSubmenu(slice, "Recorder");
             BuildSliceRecorderItems(recorderSub);
-
-            // Slice management
-            BuildSliceItems(slice);
 
             // Tuning — Sprint 26 Phase 8 expansion per Don's 2026-04-20 request.
             // "JJ Flexible in threes" pattern: every action on this submenu is

@@ -294,6 +294,7 @@ JJFlexWpf.Tests.SliceAudioChordsTests : keys-and-tuning
 JJFlexWpf.Tests.SliceKeyAnswerIntentTests : speech-and-sounds
 JJFlexWpf.Tests.SliceOverwriteWarningTests : takes-and-recordings
 JJFlexWpf.Tests.SliceRecordingLengthLabelsTests : takes-and-recordings
+JJFlexWpf.Tests.SliceReleaseDoorsTests : keys-and-tuning
 JJFlexWpf.Tests.SliceRowKeysTests : keys-and-tuning
 JJFlexWpf.Tests.SlotTallyTests : noise-engines
 JJFlexWpf.Tests.SoundTimingTests : speech-and-sounds

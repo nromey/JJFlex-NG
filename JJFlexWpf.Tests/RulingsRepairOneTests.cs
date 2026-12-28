@@ -92,17 +92,18 @@ public sealed class RulingsRepairOneTests
     }
 
     [Fact]
-    public void Both_release_rows_move_off_the_slice_through_the_one_plan_before_releasing()
+    public void The_release_row_and_Homes_button_move_off_the_slice_through_the_one_plan_before_releasing()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
-        string src = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "NativeMenuBar.cs"));
-        foreach (string row in new[] { "\"Release Slice\"", "\"Release Active Slice\"" })
+        // The Slice menu's own "Release Slice" row is gone (#1431): it let go the last slice, not yours.
+        foreach (var (file, door) in new[] { ("NativeMenuBar.cs", "AddWired(selSub, \"Release Active Slice\""), (Path.Combine("Controls", "ScreenFieldsPanel.xaml.cs"), "_releaseSliceButton.Click +=") })
         {
-            int at = src.IndexOf("AddWired(", src.IndexOf(row, System.StringComparison.Ordinal) - 40, System.StringComparison.Ordinal);
-            int remove = src.IndexOf("rig.RemoveSlice(toRemove)", at, System.StringComparison.Ordinal);
-            Assert.True(at >= 0 && remove > at, row + " not found");
+            string src = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", file));
+            int at = src.IndexOf(door, System.StringComparison.Ordinal);
+            int remove = at < 0 ? -1 : src.IndexOf("rig.RemoveSlice(toRemove)", at, System.StringComparison.Ordinal);
+            Assert.True(remove > at, door + " not found");
             string body = src.Substring(at, remove - at);
-            Assert.Contains("MoveOffBeforeRelease(rig, toRemove);", body);
+            Assert.Matches(@"SliceReleasePlan\.MoveOffBeforeRelease\(_?rig, toRemove\);", body);
             // Nothing else in the row writes the active or transmit slice.
             Assert.DoesNotMatch(new Regex(@"rig\.(RXVFO|TXVFO)\s*="), body);
         }

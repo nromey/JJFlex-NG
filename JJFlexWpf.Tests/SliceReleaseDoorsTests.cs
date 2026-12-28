@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using JJFlexWpf.Controls;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// One way to make a slice and one to let it go on the Slice menu, and Home's
+/// Release Slice button lets go the slice you are on (#1431). Both release
+/// buttons let go the last slice until then, whichever one you were on.
+/// </summary>
+/// <remarks>Windowless, as <see cref="SplitStateSentenceTests"/> is: a real panel that is never hosted, over a real FlexBase and a fake transport.</remarks>
+public sealed class SliceReleaseDoorsTests : IDisposable
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+
+    private readonly VerbosityLevel _verbosityWas = ScreenReaderOutput.CurrentVerbosity;
+
+    public SliceReleaseDoorsTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+    }
+
+    public void Dispose() => ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
+
+    private static T Get<T>(object o, string field) => (T)o.GetType().GetField(field, Any)!.GetValue(o)!;
+
+    /// <summary>Slice A on 14.100, B on 21.200 and, when asked for, C on 7.150; the panel's button in hand.</summary>
+    private static void On(int slices, int rx, int tx, Action<TuningDoorTargetTests.Station, Button> body) => FrequencyRowRig.OnSta(() =>
+    {
+        using var s = new TuningDoorTargetTests.Station(split: slices > 1);
+        typeof(FlexBase).GetProperty(nameof(FlexBase.CanTransmit))!.GetSetMethod(true)!.Invoke(s.Rig, new object[] { true });
+        if (slices > 2)
+            typeof(TuningDoorTargetTests.Station).GetMethod("Add", Any)!.Invoke(s, new object[] { 2, false, false, 7.150 });
+        typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(s.Rig, rx);
+        typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, tx);
+        s.RunQueue();
+        lock (s.R.Transport.Written) s.R.Transport.Written.Clear();
+        var panel = new ScreenFieldsPanel();
+        typeof(ScreenFieldsPanel).GetField("_rig", Any)!.SetValue(panel, s.Rig);
+        body(s, Get<Button>(panel, "_releaseSliceButton"));
+    });
+
+    private static List<string> Press(Button button) =>
+        FrequencyRowRig.Said(() => button.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent)));
+
+    /// <summary>The slices the radio was told to remove.</summary>
+    private static int[] Removed(TuningDoorTargetTests.Station s)
+    {
+        s.RunQueue();
+        lock (s.R.Transport.Written)
+            return s.R.Transport.Written.Select(w => Regex.Match(w, @"\|slice r(?:emove)? (\d+)")).Where(m => m.Success)
+                .Select(m => int.Parse(m.Groups[1].Value)).ToArray();
+    }
+
+    [Theory]
+    [InlineData(0, 1, "Slice A released, 2 active")]   // on A: A goes, not C
+    [InlineData(1, 0, "Slice B released, 2 active")]
+    [InlineData(2, 0, "Slice C released, 2 active")]   // the last slice, while it is the active one
+    public void Homes_button_releases_the_slice_you_are_on(int rx, int landsOn, string expected) => On(3, rx, tx: rx, (s, button) =>
+    {
+        Assert.Equal(new[] { expected }, Press(button));
+        Assert.Equal(new[] { rx }, Removed(s));
+        Assert.Equal(landsOn, s.Rig.RXVFO);
+        Assert.Equal(landsOn, s.Rig.TXVFO);
+    });
+
+    /// <summary>You listen on A and transmit on B: A goes, transmit stays on B, and split is off because you are on B now.</summary>
+    [Fact]
+    public void In_split_the_slice_you_listen_on_goes_and_transmit_stays() => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, Press(button));
+        Assert.Equal(new[] { 0 }, Removed(s));
+        Assert.Equal(1, s.Rig.RXVFO);
+        Assert.Equal(1, s.Rig.TXVFO);
+    });
+
+    [Fact]
+    public void The_only_slice_stays() => On(1, rx: 0, tx: 0, (s, button) =>
+    {
+        Assert.Equal(new[] { Lexicon.Get("audio.fields.cannot_release_only_slice") }, Press(button));
+        Assert.Empty(Removed(s));
+    });
+
+    /// <summary>The button's name must not say it lets go the last slice.</summary>
+    [Fact]
+    public void The_buttons_name_is_its_text() => On(1, rx: 0, tx: 0, (_, button) =>
+        Assert.Equal((string)button.Content, AutomationProperties.GetName(button)));
+
+    /// <summary>The menu's rows are built only for a window, so they are held from source.</summary>
+    [Fact]
+    public void The_slice_menu_has_one_row_to_make_a_slice_and_one_to_let_it_go()
+    {
+        string menu = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "NativeMenuBar.cs"));
+        int Rows(string pattern) => Regex.Matches(menu, @"AddWired\(\w+, """ + pattern + @"""").Count;
+        Assert.Equal(1, Rows("(New|Create) Slice"));
+        Assert.Equal(1, Rows("Release( Active)? Slice"));
+        Assert.Equal(1, Rows("New Slice"));
+        // The release row stands behind "we have more than one slice".
+        int row = menu.IndexOf("AddWired(selSub, \"Release Active Slice\"", StringComparison.Ordinal);
+        Assert.Contains("if (Rig.MyNumSlices > 1)", menu.Substring(row - 120, 120), StringComparison.Ordinal);
+    }
+}

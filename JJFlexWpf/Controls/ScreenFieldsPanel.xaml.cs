@@ -727,7 +727,7 @@ public partial class ScreenFieldsPanel : UserControl
             Padding = new Thickness(8, 4, 8, 4),
             HorizontalAlignment = System.Windows.HorizontalAlignment.Left
         };
-        System.Windows.Automation.AutomationProperties.SetName(_releaseSliceButton, Lexicon.Get("audio.fields.release_slice_name"));
+        System.Windows.Automation.AutomationProperties.SetName(_releaseSliceButton, Lexicon.Get("audio.fields.release_slice_button"));
         _releaseSliceButton.Click += (s, e) =>
         {
             if (_rig == null) return;
@@ -737,18 +737,22 @@ public partial class ScreenFieldsPanel : UserControl
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.cannot_release_only_slice"), VerbosityLevel.Terse);
                 return;
             }
-            // Release the last slice (highest index)
+            // The slice you are on, as the menu's row and the comma key do
+            // (#1431); it let go the last one, whichever you were on. The slice
+            // goes from our list only when the radio answers, so the count is
+            // the one before, less this one.
+            int toRemove = _rig.RXVFO;
+            string letter = _rig.VFOToLetter(toRemove);
             bool wasSplit = _rig.IsSplit;
-            bool ok = _rig.RemoveSlice(numSlices - 1);
-            if (ok)
-            {
-                int n = _rig.MyNumSlices;
-                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get(
-                    n == 1 ? "audio.fields.slice_released_one" : "audio.fields.slice_released_many",
-                    ("n", n)), wasSplit), VerbosityLevel.Terse);
-            }
+            SliceReleasePlan.MoveOffBeforeRelease(_rig, toRemove);
+            if (_rig.RemoveSlice(toRemove))
+                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get("settings.slice.released",
+                    ("letter", letter), ("count", numSlices - 1)), wasSplit), VerbosityLevel.Terse);
             else
+            {
+                _rig.RXVFO = toRemove; // refused: you stay where you were, as with the comma key
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
+            }
         };
         AudioContent.Children.Add(_releaseSliceButton);
 

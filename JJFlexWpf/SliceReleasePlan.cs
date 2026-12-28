@@ -4,10 +4,10 @@ namespace JJFlexWpf;
 /// #1177 (Sprint 49 Track H2, rulings repair 1): where the active and the
 /// transmit slice go before a slice is released. The radio refuses to release
 /// the active slice or the transmit slice (<c>FlexBase.RemoveSlice</c>), so a
-/// row that releases a slice which is either must move it first. Release Active
-/// Slice always did; the plain Release Slice row (which releases the LAST
-/// slice) did not, so with the last slice active it said only that the release
-/// failed. Both rows now ask this one plan, so they cannot drift apart again.
+/// door that releases a slice which is either must move it first. The Slice
+/// menu's Release Active Slice row and Home's Release Slice button both let go
+/// the slice you are on (#1431) and both ask this one plan. (A second menu row
+/// and the button used to let go the LAST slice instead; the row is gone.)
 /// </summary>
 internal static class SliceReleasePlan
 {
@@ -28,5 +28,17 @@ internal static class SliceReleasePlan
     {
         if (MoveTo(toRemove, sliceCount) is not int to) return null;
         return (active == toRemove ? to : active, canTransmit && transmit == toRemove ? to : transmit);
+    }
+
+    /// <summary>
+    /// Before releasing <paramref name="toRemove"/>, move the transmit and then
+    /// the active slice off it, the order Release Active Slice has always used.
+    /// </summary>
+    internal static void MoveOffBeforeRelease(Radios.FlexBase rig, int toRemove)
+    {
+        var plan = Before(toRemove, rig.MyNumSlices, rig.RXVFO, rig.TXVFO, rig.CanTransmit);
+        if (plan is not var (active, transmit)) return;
+        if (rig.CanTransmit && transmit != rig.TXVFO) rig.TXVFO = transmit;
+        if (active != rig.RXVFO) rig.RXVFO = active;
     }
 }

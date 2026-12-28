@@ -198,7 +198,7 @@ public sealed class SplitStateSentenceTests : IDisposable
     [Theory]
     [InlineData("FreqOutHandlers.cs", 2)]
     [InlineData("KeyCommands.cs", 1)]
-    [InlineData("NativeMenuBar.cs", 3)]
+    [InlineData("NativeMenuBar.cs", 2)]
     [InlineData("Controls/ScreenFieldsPanel.xaml.cs", 2)]
     public void Every_release_door_says_the_split_state_through_the_one_helper(string file, int doors)
     {
