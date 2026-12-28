@@ -2117,8 +2117,9 @@ public partial class MainWindow : UserControl
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
     /// point where Home becomes a no-radio Home however the radio went away.
-    /// An unexpected drop and a failed reconnect wait here. The operator's own
-    /// Disconnect does not (#1337, ruled by Noel 2026-12-07): see
+    /// A failed connect waits here, and so does any close that is not the
+    /// operator's own Disconnect. A connection that falls on its own does not
+    /// come here today. His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
     /// <see cref="DisconnectForOperator"/>.</para>
     /// </summary>
     private void BeginRescueCountdown()
@@ -2141,6 +2142,9 @@ public partial class MainWindow : UserControl
     /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
     private bool _operatorDisconnecting;
 
+    /// <summary>The operator's own Disconnect has let go of the radio's events, so a teardown that fails owes them back.</summary>
+    private bool _radioEventsLetGo;
+
     /// <summary>
     /// The operator's own Disconnect: close the radio, then offer a connection
     /// at once instead of after <see cref="RescueGracePeriod"/> (#1337, ruled
@@ -2158,6 +2162,8 @@ public partial class MainWindow : UserControl
         // WPF may have let the focus go by the time the page is up.
         bool homeHadFocus = IsKeyboardFocusWithin;
         bool pageWasUp = _rescueMode;
+        bool wasPowered = _radioPowerOn;
+        _radioEventsLetGo = false;
         _operatorDisconnecting = true;
         try
         {
@@ -2167,11 +2173,34 @@ public partial class MainWindow : UserControl
         finally
         {
             _operatorDisconnecting = false;
-            // The radio did not go: wait for it as after a drop.
-            if (!_rescueMode) BeginRescueCountdown();
+            // The teardown failed before the page was up. The countdown only
+            // counts for a radio that has gone; its tick checks.
+            if (!_rescueMode)
+            {
+                BeginRescueCountdown();
+                if (RigControl?.IsConnected == true) RadioStayed(wasPowered);
+            }
         }
         if (homeHadFocus && !pageWasUp && !IsKeyboardFocusWithin && !AnotherOwnWindowHasForeground())
             FocusRescuePage();
+    }
+
+    /// <summary>
+    /// The teardown failed with the radio still connected (#1337): what keys it
+    /// and what releases it come back together, by the rules a connect uses.
+    /// Nothing is said, and the rest of Home stays as the teardown left it.
+    /// </summary>
+    private void RadioStayed(bool wasPowered)
+    {
+        Tracing.TraceLine("Disconnect: the teardown failed and the radio is still connected; its buttons and events are back",
+            TraceLevel.Error);
+        if (_radioEventsLetGo)
+        {
+            SubscribeToRadio();
+            if (wasPowered) SubscribeToPoweredRadio();
+        }
+        _radioPowerOn = wasPowered;
+        ConfigureVariableControls();
     }
 
     private void CancelRescueCountdown()
@@ -4698,7 +4727,6 @@ public partial class MainWindow : UserControl
     {
         HideDisconnectedRecorderStop();
         if (RigControl == null) return;
-        WatchConnection(RigControl);
 
         // Sprint 42 Track D (#395): a connect is genuinely starting — this is
         // the one call every path makes before Start(), including auto-connect
@@ -4709,9 +4737,42 @@ public partial class MainWindow : UserControl
         // collecting this radio's facts for the composed statement.
         Radios.ConnectBriefing.Current.RadioChosen();
 
+        SubscribeToRadio();
+    }
+
+    /// <summary>
+    /// What the window listens to from the moment a radio is chosen.
+    /// <see cref="UnwireRadioEvents"/> lets it go again.
+    /// </summary>
+    private void SubscribeToRadio()
+    {
+        if (RigControl == null) return;
+        WatchConnection(RigControl);
         RigControl.PowerStatus += PowerStatusHandler;
         RigControl.NoSliceError += NoSliceErrorHandler;
         RigControl.FeatureLicenseChanged += FeatureLicenseChangedHandler;
+    }
+
+    /// <summary>
+    /// What the window listens to while the radio is on, the reports that end
+    /// a transmission among them.
+    /// </summary>
+    private void SubscribeToPoweredRadio()
+    {
+        if (RigControl == null) return;
+        WireDropHandler(RigControl);
+        RigControl.TransmitChange += TransmitChangeHandler;
+        RigControl.TransmitChange += TuneReminderTransmitEdge;
+        // The radio's own refusal warning, when spoken, gets the tune
+        // refusal's error tone (#1419). A property, so no unwiring is owed.
+        RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
+        RigControl.TuneCarrierFell += TuneCarrierFellHandler;
+        RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
+        RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+        RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+        RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
+        RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
+        RigControl.ConnectedEvent += ConnectedEventHandler;
     }
 
     /// <summary>
@@ -5245,6 +5306,7 @@ public partial class MainWindow : UserControl
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
         UnwireDropHandler();
+        _radioEventsLetGo = true;
         _powerOffCauses.Boundary();   // #564: this connection's teardown is complete
 
         FreqOut.Clear();
@@ -6766,22 +6828,7 @@ public partial class MainWindow : UserControl
         EnableDisableWindowControls(true);
 
         // Wire additional event handlers
-        if (RigControl != null)
-        {
-            WireDropHandler(RigControl);
-            RigControl.TransmitChange += TransmitChangeHandler;
-            RigControl.TransmitChange += TuneReminderTransmitEdge;
-            // The radio's own refusal warning, when spoken, gets the tune
-            // refusal's error tone (#1419). A property, so no unwiring is owed.
-            RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
-            RigControl.TuneCarrierFell += TuneCarrierFellHandler;
-            RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
-            RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
-            RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
-            RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
-            RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
-            RigControl.ConnectedEvent += ConnectedEventHandler;
-        }
+        SubscribeToPoweredRadio();
 
         // Status updates
         WriteStatus("Power", "On");
