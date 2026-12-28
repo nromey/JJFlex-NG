@@ -114,8 +114,12 @@ namespace JJFlexWpf
         /// <summary>The equaliser's previous and next band, which also puts the arrows, Tab and Space on the equaliser: the radio's, while it is the one under the arrows, otherwise ours.</summary>
         public const Keys PreviousBandKey = Keys.Left, NextBandKey = Keys.Right;
 
-        /// <summary>Add a band after the one you are on.</summary>
-        public const Keys AddBandKey = Keys.Insert;
+        /// <summary>
+        /// Add a band after the one you are on: the equals key, with Shift or
+        /// without, one key (#1316, ruled by Noel 2026-12-07). Insert is the
+        /// modifier of both NVDA and JAWS and never reached the layer.
+        /// </summary>
+        public const Keys AddBandKey = Keys.Oemplus;
 
         /// <summary>Remove the band you are on.</summary>
         public const Keys RemoveBandKey = Keys.Delete;
@@ -339,7 +343,7 @@ namespace JJFlexWpf
                     case Keys.Up: _noise.AdjustRadioEqualizerBand(side, _radioBand, +1, Source); return true;
                     case Keys.Down: _noise.AdjustRadioEqualizerBand(side, _radioBand, -1, Source); return true;
                     case Keys.Space: _noise.SayRadioEqualizerBand(side, _radioBand); return true;
-                    case AddBandKey: case RemoveBandKey: _noise.SayRadioEqualizerFixedBands(side); return true;
+                    case AddBandKey: case AddBandKey | Keys.Shift: case RemoveBandKey: _noise.SayRadioEqualizerFixedBands(side); return true;
                     case DefaultLevelKey: _noise.SayNoRadioDefault(NoiseController.RadioEqualizerBandName(_radioBand)); return true;
                 }
             }
@@ -347,7 +351,7 @@ namespace JJFlexWpf
             {
                 case PreviousBandKey: _cursor = StageCursor.Equalizer; _noise.SayInLayer(Eq(transmit).SelectBand(-1), side); return true;
                 case NextBandKey: _cursor = StageCursor.Equalizer; _noise.SayInLayer(Eq(transmit).SelectBand(+1), side); return true;
-                case AddBandKey: _cursor = StageCursor.Equalizer; _noise.SayInLayer(Eq(transmit).AddBand(), side); return true;
+                case AddBandKey: case AddBandKey | Keys.Shift: _cursor = StageCursor.Equalizer; _noise.SayInLayer(Eq(transmit).AddBand(), side); return true;
                 case RemoveBandKey: _cursor = StageCursor.Equalizer; _noise.SayInLayer(Eq(transmit).RemoveBand(), side); return true;
             }
             if (_cursor == StageCursor.Equalizer)

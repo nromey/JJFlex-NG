@@ -164,8 +164,12 @@ public sealed class NoiseLayerStageKeysTests
         // Fixed bands: the add and remove keys change nothing anywhere and say so.
         int writes = f.Radio.EqWrites.Count;
         var parametric = f.Noise.EqualizerSetup(rx).Bands.Count;
-        Assert.True(keys.Handle(NoiseLayerKeys.AddBandKey));
-        Assert.Contains("fixed bands", f.Spoken.Last);
+        foreach (var add in new[] { System.Windows.Forms.Keys.Oemplus, System.Windows.Forms.Keys.Oemplus | System.Windows.Forms.Keys.Shift })
+        {
+            f.Spoken.Clear();
+            Assert.True(keys.Handle(add));
+            Assert.Contains("fixed bands", f.Spoken.Last);
+        }
         Assert.True(keys.Handle(NoiseLayerKeys.RemoveBandKey));
         Assert.Contains("fixed bands", f.Spoken.Last);
         Assert.Equal(writes, f.Radio.EqWrites.Count);
