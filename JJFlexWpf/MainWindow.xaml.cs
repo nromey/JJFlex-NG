@@ -2116,7 +2116,7 @@ public partial class MainWindow : UserControl
     /// Home has no radio: start the countdown to the rescue page.
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
-    /// point where Home becomes a no-radio Home however the radio went away.
+    /// point where Home becomes a no-radio Home once its radio is closed.
     /// A failed connect waits here, and so does any close that is not the
     /// operator's own Disconnect. A connection that falls on its own does not
     /// come here today. His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
