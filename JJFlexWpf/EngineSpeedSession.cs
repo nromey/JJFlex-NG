@@ -157,7 +157,7 @@ namespace JJFlexWpf
                     _test(r =>
                     {
                         System.Diagnostics.Trace.WriteLine(TraceLine(r));
-                        Post(_words(r), spoken: true);
+                        Post(WordsToSay(r), spoken: true);
                     }, cancel.Token);
                     cancel.Token.ThrowIfCancellationRequested();
                     Post(Lexicon.Get("audio.diagnostics.speed.defaults_note"), spoken: false);
@@ -200,11 +200,40 @@ namespace JJFlexWpf
             _series = null;
         }
 
-        /// <summary>The trace line for one result.</summary>
+        private static bool MayBeShared(EngineSpeedResult r)
+        {
+            foreach (var id in r.EngineIds) if (!EngineTimings.MayBeShared(id)) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// A result's words, for the box and to be said. The speech channel
+        /// writes what it says into the diagnostic log and the output
+        /// transcript, so for an engine whose timings stay on this computer it
+        /// is told, before the words are said, what to write instead: the same
+        /// words up to the first figure, then the note.
+        /// </summary>
+        private string WordsToSay(EngineSpeedResult r)
+        {
+            string words = _words(r);
+            if (MayBeShared(r)) return words;
+            // The same result with figures nothing measured can be equal to: where
+            // the two sentences part is where the first figure begins.
+            string other = _words(r with { MedianMs = -10, P99Ms = -10 });
+            int at = 0;
+            while (at < words.Length && at < other.Length && words[at] == other[at]) at++;
+            if (at < words.Length) JJTrace.WithheldText.Withhold(words, at, words.Substring(0, at) + "(" + EngineTimings.Note + ")");
+            return words;
+        }
+
+        /// <summary>The trace line for one result: without its figures, and without the detail that gives a half's, for an engine whose timings stay on this computer.</summary>
         internal static string TraceLine(EngineSpeedResult r) =>
             "AudioWorkshop speed test: " + string.Join(" then ", r.EngineIds)
             + (r.Model != null ? " model " + r.Model : "") + ": " + r.Verdict
-            + (r.Figures is { } f ? FormattableString.Invariant($", mean {f.MeanMs:F3} ms, 99th percentile {f.P99Ms:F3} ms, worst {f.WorstMs:F3} ms over {f.Frames} packets") : "")
-            + (r.Detail != null ? ", " + r.Detail : "");
+            + (MayBeShared(r)
+                ? (r.Figures is { } f ? FormattableString.Invariant($", mean {f.MeanMs:F3} ms, 99th percentile {f.P99Ms:F3} ms, worst {f.WorstMs:F3} ms over {f.Frames} packets") : "")
+                    + (r.Detail != null ? ", " + r.Detail : "")
+                : r.Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind ? " (" + EngineTimings.Note + ")"
+                : r.Detail != null ? ", " + r.Detail : "");
     }
 }

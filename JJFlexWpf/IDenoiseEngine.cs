@@ -4,6 +4,25 @@ using System.Collections.Generic;
 namespace JJFlexWpf
 {
     /// <summary>
+    /// Whose timings may be written where they can leave this computer: the
+    /// diagnostic log, the output transcript, and everything that carries them.
+    /// NVIDIA's licence does not let anybody pass on how fast its runtime is or
+    /// how much it delays the audio (#768), so such a figure is never written
+    /// there: the line stands without it, with <see cref="Note"/> where it would
+    /// have been. That also covers a pair or a total NVIDIA's engine is part of.
+    /// What the operator is shown and told on this computer is not touched, and
+    /// how many frames were late may always be written.
+    /// </summary>
+    public static class EngineTimings
+    {
+        /// <summary>Stands in a log where a figure would be.</summary>
+        public const string Note = "WORDING PLACEHOLDER: (in a log, in place of a figure) NVIDIA's timings are left out because its licence does not allow sharing them";
+
+        /// <summary>False for an engine whose timings stay on this computer.</summary>
+        public static bool MayBeShared(string? engineId) => !string.Equals(engineId, "nvidia_afx", System.StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A mono, fixed-frame noise reducer: one channel in, one channel
     /// out, exactly <see cref="FrameLength"/> samples at a time.
     /// </summary>

@@ -297,6 +297,7 @@ namespace JJFlexWpf
             // Every engine's default parameters, made here rather than on the audio thread (repair round 1).
             foreach (var row in catalog.Entries) DefaultParameters(row.Id);
             _choice = new Choice(0, initialId, direction);
+            _delaysWithheld = !EngineTimings.MayBeShared(initialId);
             var entry = catalog.Find(initialId);
             _choice.Entry = entry;
             if (entry?.Factory != null && entry.Family == family && entry.Serves(Direction))
@@ -490,6 +491,7 @@ namespace JJFlexWpf
                 : !entry.Serves(Direction) ? "wrong-direction" : entry.Family != Family ? "wrong-family"
                 : entry.Factory == null ? "not-in-build" : null;
             if (refusal != null) return false;
+            if (!EngineTimings.MayBeShared(id)) _delaysWithheld = true;
             Choice choice;
             lock (_control)
             {
@@ -1099,8 +1101,21 @@ namespace JJFlexWpf
         public SharedDelayPlan SharedPlan
         {
             get => Volatile.Read(ref _plan);
-            set => Volatile.Write(ref _plan, value ?? SharedDelayPlan.None);
+            set
+            {
+                if (value != null && value.Members.Any(m => !EngineTimings.MayBeShared(m.EngineId))) _delaysWithheld = true;
+                Volatile.Write(ref _plan, value ?? SharedDelayPlan.None);
+            }
         }
+
+        /// <summary>
+        /// Whether this slot's log lines leave out the delays they would give
+        /// (<see cref="EngineTimings"/>). Set, before anything can be recorded,
+        /// when such an engine is chosen here or shares this slot's delay, and
+        /// never cleared: a switch away from it, a retime and a drain all still
+        /// give its delay as where they started. Read by the off-audio writer.
+        /// </summary>
+        private volatile bool _delaysWithheld;
 
         private static int _switchMute;
 
@@ -1863,11 +1878,15 @@ namespace JJFlexWpf
             if (r.Kind == TraceKind.Retime)
             {
                 var n = r.Note;
-                return $"PcDenoiseSlot: {Family} retimed to a new shared delay: from {n.From} to {n.To} samples, " +
+                return $"PcDenoiseSlot: {Family} retimed to a new shared delay: " +
+                    (_delaysWithheld ? $"({EngineTimings.Note}), " : $"from {n.From} to {n.To} samples, ") +
                     (n.Faded ? "faded" : "cut") + $", correlation {n.R0:0.000} and {n.R1:0.000}";
             }
             var e = r.Event;
             string head = $"PcDenoiseSlot: {Family} lag shifter: ";
+            if (_delaysWithheld)
+                return head + (r.OnOff > 0 ? "turned on" : r.OnOff < 0 ? "turned off" : r.Cause.ToString()) +
+                    (r.FellBack ? ", fell back to a cut" : "") + $" ({EngineTimings.Note})";
             string body = r.OnOff > 0
                 ? (r.FellBack ? $"turned on by a cut: the dry signal did not reach {r.Delay} samples in time (fell back)" : $"turned on, the dry signal grown to {r.Delay} samples, matched fade")
                 : r.OnOff < 0 ? $"turned off: the dry signal at {r.Delay} samples, matched fade, draining to none"
@@ -2046,7 +2065,8 @@ namespace JJFlexWpf
                     var n = r.Note;
                     Trace.WriteLine($"PcDenoiseSlot: {Family} switched to {choice.Id}: " +
                         (n.Mute ? "muted switch" : n.Aligned ? "aligned fade" : "unaligned switch") +
-                        $", correlation {n.R0:0.000} and {n.R1:0.000}, held at {n.Held} samples");
+                        $", correlation {n.R0:0.000} and {n.R1:0.000}, " +
+                        (_delaysWithheld ? $"({EngineTimings.Note})" : $"held at {n.Held} samples"));
                 }
                 EventHandler<DenoiseSelectionResult>? handler;
                 lock (_control)

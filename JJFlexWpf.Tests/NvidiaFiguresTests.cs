@@ -1,0 +1,385 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Threading;
+using JJFlexWpf.Tests.Infrastructure;
+using JJTrace;
+using Radios;
+using Radios.Speech;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, step 3: NVIDIA's timings never reach anything that leaves this
+/// computer. Each place that would write one is given a pretend figure nothing
+/// else can be equal to, and what it wrote is searched for it. The same is done
+/// for another engine every time, and there the figure has to be found, so a
+/// search that finds nothing means something.
+/// </summary>
+public sealed class NvidiaFiguresTests
+{
+    private const string Id = NvidiaRuntime.EngineId, Other = "rnnoise";
+    public NvidiaFiguresTests() => NoiseReductionPerChannelTests.AssertWindowless();
+
+    /// <summary>Everything written to the diagnostic log while it lives, as the log's own file would hold it.</summary>
+    private sealed class Log : IDisposable
+    {
+        private readonly string _path = Path.Combine(Path.GetTempPath(), "jjnvlog-" + Guid.NewGuid().ToString("N") + ".txt");
+        private readonly bool _was = Tracing.On;
+        private readonly TraceLevel _level = Tracing.TheSwitch.Level;
+        public Log()
+        {
+            Assert.Null(TraceCoordinator.CurrentSession);
+            Tracing.TraceFile = _path;
+            Tracing.TheSwitch.Level = TraceLevel.Verbose;
+            Tracing.On = true;
+        }
+        public string Close()
+        {
+            Tracing.On = _was;
+            Tracing.TheSwitch.Level = _level;
+            Tracing.TraceFile = null;
+            return File.Exists(_path) ? File.ReadAllText(_path) : "";
+        }
+        public void Dispose() { Close(); try { File.Delete(_path); } catch (IOException) { } }
+    }
+
+    private static string Written(Action write)
+    {
+        using var log = new Log();
+        write();
+        return log.Close();
+    }
+
+    /// <summary>The same thing written for NVIDIA's engine and for another: the figures are in the other's and in nothing of NVIDIA's.</summary>
+    private static void OnlyTheOthersFigures(Func<string, string> written, params string[] figures)
+    {
+        string other = written(Other), nvidias = written(Id);
+        Assert.All(figures, f => Assert.Contains(f, other, StringComparison.Ordinal));   // positive control: the search finds it
+        Assert.DoesNotContain(EngineTimings.Note, other, StringComparison.Ordinal);
+        Assert.All(figures, f => Assert.DoesNotContain(f, nvidias, StringComparison.Ordinal));
+        Assert.Contains(EngineTimings.Note, nvidias, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Only_NVIDIAs_timings_are_kept_back()
+    {
+        Assert.False(EngineTimings.MayBeShared(NvidiaRuntime.EngineId));
+        Assert.All(new DenoiseEngineCatalog().Entries.Where(e => e.Id != Id), e => Assert.True(EngineTimings.MayBeShared(e.Id), e.Id));
+        Assert.True(EngineTimings.MayBeShared(null));
+    }
+
+    // ── The log's own lines ──
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_keep_up_line(bool helper, bool delivery) =>
+        OnlyTheOthersFigures(id => Written(() => Trace.WriteLine("RxAudioPipeline: keep-up " +
+            new EngineKeepUpResult(DenoiseFamily.Neural, id, EngineKeepUpChange.FellBehind, helper, 91, 500, 71.93, 10, 3, delivery).Describe())), "71.93");
+
+    [Fact]
+    public void A_keep_up_line_still_counts_the_late_ones()
+    {
+        string line = new EngineKeepUpResult(DenoiseFamily.Neural, Id, EngineKeepUpChange.FellBehind, false, 91, 500, 71.93, 10).Describe();
+        Assert.Contains("91 late of 500", line, StringComparison.Ordinal);
+    }
+
+    /// <summary>The slot's minute, its stop, and the session's total: a session in which NVIDIA's engine ran at all gives no timing, whatever ran last.</summary>
+    [Fact]
+    public void The_running_tally_and_its_session_total()
+    {
+        const long Second = 1_000_000;
+        string Run(params string[] ids)
+        {
+            var tally = new SlotTally(DenoiseFamily.Neural, Second);
+            long now = 1;
+            foreach (var id in ids)
+                for (int i = 0; i < 250; i++) tally.Buffer(id, false, now += Second / 100, 1, i == 7 ? 1 : 0, false, 7193, Second / 100);
+            tally.FeedEnded(now);
+            var lines = new List<string>();
+            while (tally.TryTake(out var r)) lines.Add(r.Describe());
+            Assert.Equal(ids.Length + 1, lines.Count);
+            return string.Join("\n", lines);
+        }
+        OnlyTheOthersFigures(id => Run(id), "7.19");
+
+        var mixed = Run(Id, Other).Split('\n');
+        Assert.DoesNotContain("7.19", mixed[0], StringComparison.Ordinal);
+        Assert.Contains("7.19", mixed[1], StringComparison.Ordinal);          // the other engine's own period keeps its own
+        Assert.DoesNotContain("7.19", mixed[2], StringComparison.Ordinal);    // the total holds both
+        Assert.Contains(EngineTimings.Note, mixed[2], StringComparison.Ordinal);
+        Assert.All(mixed, l => Assert.Contains(" late of ", l, StringComparison.Ordinal));
+        // A new session forgets it.
+        Assert.Contains("7.19", Run(Other), StringComparison.Ordinal);
+    }
+
+    /// <summary>An engine whose reported delay moves while it runs.</summary>
+    private sealed class MovingEngine : IDenoiseEngine
+    {
+        private readonly float[] _held = new float[480];
+        public MovingEngine(string id) => Id = id;
+        public string Id { get; }
+        public int SampleRate => 48000;
+        public int FrameLength => 480;
+        public int LatencySamples { get; set; } = 480;
+        public bool IsAvailable => true;
+        public Unavailability Unavailability => Unavailability.None;
+        public string UnavailabilityDetail => "";
+        public IReadOnlyList<EngineSettingDescriptor> Settings => Array.Empty<EngineSettingDescriptor>();
+        public EngineSettingValue GetSetting(string name) => throw new ArgumentException(name);
+        public bool TrySetSetting(string name, EngineSettingValue value) => false;
+        public bool ProcessFrame(ReadOnlySpan<float> input, Span<float> output) { _held.CopyTo(output); input.CopyTo(_held); return true; }
+        public void Reset() { }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void A_changed_delay() => OnlyTheOthersFigures(id => Written(() =>
+    {
+        using var writer = new SettledOffAudioWriter();
+        MovingEngine engine = null!;
+        using var bank = new PerChannelDenoiserBank(() => engine = new MovingEngine(id), 1, writer);
+        bank.Process(new float[480], 1);
+        engine.LatencySamples = 7193;
+        bank.Process(new float[480], 1);
+        writer.Settle();
+    }), "7193");
+
+    /// <summary>
+    /// The receive slot's own lines: a switch, a change of the shared delay, and
+    /// turning off and on. NVIDIA's engine is in it either as one that runs or
+    /// only as one whose delay the others are held to.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void The_receive_slots_switches_and_changes_of_delay(bool shifter, bool runs)
+    {
+        string Run(string id)
+        {
+            DenoiseEngineEntry Row(string engine, int delay) =>
+                new(engine, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+                    (_, _) => new AlignedSwitchTests.DelayGainEngine(engine, delay, 1f), () => Unavailability.None);
+            SharedDelayPlan Plan(int samples) => new(samples, new[] { "a", "b", id }.Select(m => new ReceiveSharedDelay.Member(m, null)).ToArray());
+            return Written(() =>
+            {
+                using var writer = new SettledOffAudioWriter();
+                string second = runs ? id : "b";
+                using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { Row("a", 480), Row(second, 960) }), 0, writer);
+                var slot = pipeline.NeuralSlot;
+                slot.ShifterOverrideForTest = shifter;
+                slot.MuteOverrideForTest = false;
+                int at = 0;
+                void Feed(Func<bool> until, int least = 0)
+                {
+                    var audio = new float[960];
+                    long due = Environment.TickCount64 + 20_000;
+                    for (int n = 0; n < least || !until(); n++)
+                    {
+                        Assert.True(Environment.TickCount64 < due, "the slot never got there");
+                        for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at / 8388608f; // quiet, so a shorter delay is reached at once
+                        pipeline.Process(audio);
+                        writer.Settle();
+                        if (n % 20 == 0) Thread.Sleep(1);
+                    }
+                }
+                if (!runs) slot.SharedPlan = Plan(3917);
+                Assert.True(slot.Select("a", out _));
+                slot.Enabled = true;
+                Feed(() => slot.ProcessingEngineId == "a", 60);
+                if (runs) slot.SharedPlan = Plan(3917);
+                Feed(() => slot.HeldSamples == 3917 && !slot.DrainingForTest, 60);
+                Assert.True(slot.Select(second, out _));
+                Feed(() => slot.RunningEngineId == second && slot.ProcessingEngineId == second, 60);
+                slot.SharedPlan = Plan(1463);
+                Feed(() => slot.HeldSamples == 1463 && !slot.DrainingForTest, 60);
+                slot.Enabled = false;
+                Feed(() => true, 200);
+                slot.Enabled = true;
+                Feed(() => slot.ProcessingEngineId == second, 60);
+                slot.Enabled = false;
+                Feed(() => true, 5);
+            });
+        }
+        OnlyTheOthersFigures(Run, "3917", "1463");
+        string nvidias = Run(Id);
+        Assert.Contains("PcDenoiseSlot: Neural switched to ", nvidias, StringComparison.Ordinal);
+        Assert.Contains("PcDenoiseSlot: Neural retimed to a new shared delay", nvidias, StringComparison.Ordinal);
+        // No delay at all, from the first line on ("held at -1" is the one from before any engine ran).
+        Assert.DoesNotMatch(@"[0-9]{2,} samples", string.Join("\n", nvidias.Split('\n').Where(l => l.Contains("PcDenoiseSlot", StringComparison.Ordinal))));
+    }
+
+    /// <summary>With no shared delay at all: the slot is held to nothing, and the engine's own delay is what its lines give.</summary>
+    [Fact]
+    public void The_receive_slot_turning_on_and_off_with_only_the_engines_own_delay() => OnlyTheOthersFigures(id => Written(() =>
+    {
+        using var writer = new SettledOffAudioWriter();
+        var row = new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+            (_, _) => new AlignedSwitchTests.DelayGainEngine(id, 3917, 1f), () => Unavailability.None);
+        using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { row }), 0, writer);
+        var slot = pipeline.NeuralSlot;
+        slot.ShifterOverrideForTest = true;
+        slot.MuteOverrideForTest = false;
+        Assert.True(slot.Select(id, out _));
+        int at = 0;
+        foreach (bool on in new[] { true, false, true, false })
+        {
+            slot.Enabled = on;
+            for (int n = 0; n < 400; n++)
+            {
+                var audio = new float[960];
+                for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at / 8388608f;
+                pipeline.Process(audio);
+                writer.Settle();
+                if (n % 20 == 0) Thread.Sleep(1);
+            }
+        }
+    }), "3917 samples");
+
+    // ── The speed test: the line in the log, and the words said ──
+
+    private static readonly EngineSpeedFigures Figures = new(1000, 7.193, 8.264, 9.377, 0, 0, 1, 1, 1, 1);
+
+    private static EngineSpeedResult Timed(params string[] ids) =>
+        new(ids, null, EngineSpeedVerdict.KeepsUp, Figures, 7.193, 8.264);
+
+    private static string Name(string id) => id switch { Id => "NVIDIA noise reduction", _ => "Pretend engine " + id };
+
+    [Fact]
+    public void The_speed_tests_line_for_one_engine_for_a_pair_and_for_a_pairing_worked_out_from_two()
+    {
+        string[] figures = { "7.193", "8.264", "9.377" };
+        OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed(id)), figures);
+        OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed("nr4", id)), figures);
+        OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { "nr2", id }, null, EngineSpeedVerdict.Tight, null, 7.193, 8.264,
+            Detail: id + " timed here: mean 7.193 ms, 99th percentile 8.264 ms per stereo packet; the margin is the local half's", Source: EngineSpeedSource.Composed)), "7.193", "8.264");
+        Assert.Contains("nvidia_afx: KeepsUp", EngineSpeedSession.TraceLine(Timed(Id)), StringComparison.Ordinal);
+        // What went wrong is not a timing, and stays.
+        Assert.EndsWith("3 frames failed, 0 late", EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { Id }, null, EngineSpeedVerdict.Failed,
+            Figures, 7.193, 8.264, Detail: Id + ": 3 frames failed, 0 late")), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A whole speed test, said through the real speech channel. The operator
+    /// hears and sees the figures; the log, which quotes what was said in
+    /// several places, and the transcript do not have them.
+    /// </summary>
+    [Theory]
+    [InlineData(EngineSpeedVerdict.KeepsUp)]
+    [InlineData(EngineSpeedVerdict.Tight)]
+    [InlineData(EngineSpeedVerdict.FallsBehind)]
+    public void The_operator_is_told_and_neither_the_log_nor_the_transcript_is(EngineSpeedVerdict verdict)
+    {
+        string box = "";
+        string[] said = Array.Empty<string>();
+        string transcript = Path.Combine(Path.GetTempPath(), "jjnvsaid-" + Guid.NewGuid().ToString("N") + ".jsonl");
+        string Run(string id)
+        {
+            var results = new[] { Timed(id) with { Verdict = verdict }, Timed("nr4", id) with { Verdict = verdict } };
+            return Written(() =>
+            {
+                Dispatcher dispatcher = null!;
+                using var ready = new ManualResetEventSlim();
+                var thread = new Thread(() => { dispatcher = Dispatcher.CurrentDispatcher; ready.Set(); Dispatcher.Run(); }) { IsBackground = true };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                ready.Wait();
+                using var speech = new EngineSpeedDeliveryTests.ArbiterRig();
+                try
+                {
+                    var session = new EngineSpeedSession(dispatcher, t => box = t, () => false,
+                        (onResult, _) => { foreach (var r in results) onResult(r); return results; },
+                        r => EngineSpeedTest.Words(r, Name), speech.Voice, speech.NewSeries);
+                    dispatcher.Invoke(() => { _ = session.Start(); });
+                    long due = Environment.TickCount64 + 20_000;
+                    while (speech.SayOne() || dispatcher.Invoke(() => session.Running || session.Speaking) || speech.Queued().Length > 0)
+                    {
+                        Assert.True(Environment.TickCount64 < due, "the speed test was never all said");
+                        Thread.Sleep(2);
+                    }
+                }
+                finally { dispatcher.InvokeShutdown(); thread.Join(5000); }
+                said = speech.Delivered();
+                // What the pacing thread and the reader's side write of each, whole and by its start.
+                foreach (var text in said)
+                {
+                    Tracing.TraceLine($"PacedDelivery: #1 heard '{text}'", TraceLevel.Info);
+                    Trace.WriteLine("a line quoting '" + text.Substring(0, Math.Min(text.Length, text.Length * 3 / 4)) + "…'");
+                    OutputChannelRecorder.RecordSpeech(text, null, null, false, false, false, true, null);
+                    OutputChannelRecorder.RecordSpeechOutcome(1, text, "Completed", 1, 1, 5, null, null);
+                    OutputChannelRecorder.RecordBrailleOutput(text, false, true, null);
+                }
+            });
+        }
+        string WithTranscript(string id)
+        {
+            OutputChannelRecorder.Configure(render: false, record: true, transcript);
+            try
+            {
+                string log = Run(id);
+                string written = OutputChannelRecorder.TranscriptPath;
+                OutputChannelRecorder.Close();
+                string all = log + File.ReadAllText(written);
+                File.Delete(written);
+                return all;
+            }
+            finally { OutputChannelRecorder.Configure(render: false, record: false); }
+        }
+
+        string percent = "72 percent";
+        OnlyTheOthersFigures(WithTranscript, percent);
+        if (verdict != EngineSpeedVerdict.FallsBehind) OnlyTheOthersFigures(WithTranscript, percent, " 8.3 "); // with its spaces: a clock can read 58.348
+        // The last run was NVIDIA's: it was said and shown, figures and all, with nothing about them being left out.
+        Assert.Equal(2, said.Count(s => s.Contains(percent, StringComparison.Ordinal)));
+        Assert.Contains(percent, box, StringComparison.Ordinal);
+        Assert.DoesNotContain(EngineTimings.Note, box + string.Join(" ", said), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Nobody added a new line with a delay or a cost in it without asking: every
+    /// file of the app that writes to the log and knows an engine's delay or cost
+    /// is one of those dealt with here.
+    /// </summary>
+    [Fact]
+    public void Every_file_that_writes_to_the_log_and_reads_a_delay_or_a_cost_is_known()
+    {
+        var known = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["JJFlexWpf/ChainAuditionTwin.cs"] = "its delays go through DelayWords; NVIDIA's engine does not transmit yet, so it cannot be in one",
+            ["JJFlexWpf/ClaritySuggestFlow.cs"] = "reads a delay to line two renders up; writes none",
+            ["JJFlexWpf/Controls/ScreenFieldsPanel.Noise.cs"] = "shows the delay on Home; writes none",
+            ["JJFlexWpf/Controls/ScreenFieldsPanel.TransmitNoise.cs"] = "shows the delay on Home; writes none",
+            ["JJFlexWpf/DeepFilterNet3Engine.cs"] = "its own delay only",
+            ["JJFlexWpf/EngineSpeedSession.cs"] = "The_speed_tests_line and The_operator_is_told, above",
+            ["JJFlexWpf/EngineSpeedTest.cs"] = "writes only that a run failed, and why",
+            ["JJFlexWpf/NoiseController.Levers.cs"] = "shows delays; writes none",
+            ["JJFlexWpf/NoiseReductionProvider.cs"] = "the audition's; its own engines only, and no figure written",
+            ["JJFlexWpf/NvidiaNoiseEngine.cs"] = "says what it did and why it gave up, never how long anything took",
+            ["JJFlexWpf/PcDenoiseSlot.cs"] = "The_receive_slots_switches, above",
+            ["JJFlexWpf/PerChannelDenoiserBank.cs"] = "A_changed_delay, above",
+            ["JJFlexWpf/RnnoiseEngine.cs"] = "its own delay only",
+            ["JJFlexWpf/SpecbleachEngine.cs"] = "its own delay only",
+            ["JJFlexWpf/TxAudioConditioning.cs"] = "WDSP's expander only",
+            ["JJFlexWpf/TxNoiseChain.cs"] = "transmit only, and no figure written",
+            ["JJFlexWpf/WdspHelperEngine.cs"] = "the WDSP helper's engines only",
+            ["JJFlexWpf/WdspHost.cs"] = "the WDSP helper's engines only",
+        };
+        string root = NvidiaLoaderTests.Root();
+        var found = NvidiaLoaderTests.RepositoryFiles().Where(f => f.StartsWith("JJFlexWpf/", StringComparison.Ordinal) && f.EndsWith(".cs", StringComparison.Ordinal))
+            .Where(f =>
+            {
+                string text = File.ReadAllText(Path.Combine(root, f));
+                return System.Text.RegularExpressions.Regex.IsMatch(text, @"\bTrace\.WriteLine\(|\bTraceLine\(|\bWriteTrace\(")
+                    && System.Text.RegularExpressions.Regex.IsMatch(text, @"LatencySamples|HeldSamples|AverageMs|MeanMs|MedianMs|P99Ms|MsPer10|DelayFigure|DelayText");
+            }).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(known.Keys.Order(StringComparer.Ordinal), found);
+    }
+}

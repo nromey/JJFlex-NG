@@ -177,7 +177,8 @@ namespace JJFlexWpf
             for (int n = _ring.Count; n > 0 && _ring.TryTake(out var r); n--)
             {
                 if (r.Kind == LineKind.DelayChanged)
-                    Trace.WriteLine($"PerChannelDenoiserBank: channel {r.Channel} delay changed from {r.Before} to {r.After} samples.");
+                    Trace.WriteLine($"PerChannelDenoiserBank: channel {r.Channel} delay changed" +
+                        (EngineTimings.MayBeShared(r.EngineId) ? $" from {r.Before} to {r.After} samples." : $" ({EngineTimings.Note})."));
                 else
                 {
                     string failure = r.Failure == null ? "not available" : r.Failure.GetType().Name + ": " + r.Failure.Message;
@@ -598,7 +599,7 @@ namespace JJFlexWpf
             // line is recorded and written off it.
             _delay[channel] = new float[samples];
             _delayAt[channel] = 0;
-            RecordLine(new LineRecord { Kind = LineKind.DelayChanged, Channel = channel, Before = before, After = samples });
+            RecordLine(new LineRecord { Kind = LineKind.DelayChanged, Channel = channel, EngineId = _engines[channel].Id, Before = before, After = samples });
         }
 
         private void DelayFrame(int channel, float[] input, Span<float> output)

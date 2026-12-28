@@ -216,6 +216,14 @@ namespace JJFlexWpf
         // ── The render ──────────────────────────────────────────────────
 
         /// <summary>One enabled slot, as the setup asks for it.</summary>
+        /// <summary>A delay for the log, or the note in its place when an engine whose timings stay on this computer is part of it (<see cref="EngineTimings"/>).</summary>
+        private static string DelayWords(IEnumerable<SlotPlan> plans, int samples, string unit = "")
+        {
+            foreach (var plan in plans)
+                if (!EngineTimings.MayBeShared(plan.EngineId)) return "(" + EngineTimings.Note + ")";
+            return samples.ToString(CultureInfo.InvariantCulture) + unit;
+        }
+
         private sealed record SlotPlan(DenoiseFamily Family, string EngineId, string Name);
 
         public ChainProcessing Process(float[] rawMono, int sampleRate, CancellationToken cancel, Action<double>? progress)
@@ -364,8 +372,8 @@ namespace JJFlexWpf
 
                 // 9. Completeness: never a partly dry render presented as the chain's.
                 var incomplete = Completeness(chain, plans, buffers, latencyMoved, out string counts);
-                Trace.WriteLine("ChainAuditionTwin: noise pass over " + buffers + " buffers, delay " + (latency ?? 0)
-                    + " samples" + (latencyMoved ? " (MOVED)" : "") + "; " + counts);
+                Trace.WriteLine("ChainAuditionTwin: noise pass over " + buffers + " buffers, delay " + DelayWords(plans, latency ?? 0, " samples")
+                    + (latencyMoved ? " (MOVED)" : "") + "; " + counts);
                 if (incomplete != null) return incomplete;
 
                 // 6 and 7. The floor the threshold comes from, and the threshold.
@@ -546,7 +554,7 @@ namespace JJFlexWpf
                 if (limiterOn) stages.Add(TxAudioConditioner.StageIds.Limiter);
                 Trace.WriteLine("ChainAuditionTwin: rendered " + rawMono.Length + " samples, stages " + string.Join(",", stages) + ", gate "
                     + (gate.Enabled ? "on at " + F(reported!.Value) + " dB (" + source
-                        + (floor is float fl ? ", floor " + F(fl) + " LUFS" : "") + ")" : "off") + ", delay " + delay);
+                        + (floor is float fl ? ", floor " + F(fl) + " LUFS" : "") + ")" : "off") + ", delay " + DelayWords(plans, delay));
                 return ChainProcessing.Rendered(output, delay, gate.Enabled, gate.Enabled ? reported : null,
                     gate.Enabled ? source : null, gate.Enabled ? floor : null, live, cleanupOnly, stages);
             }
@@ -878,7 +886,7 @@ namespace JJFlexWpf
                 parts.Add(string.Format(CultureInfo.InvariantCulture,
                     "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
                     plan.Family, plan.EngineId, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
-                    bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples));
+                    bank.FallbackFrames, bank.LatchedFrames, DelayWords(new[] { plan }, bank.LatencySamples)));
                 bool complete = bank.EngineFrames == buffers && bank.LateFrames == expectedLate
                                 && bank.FallbackFrames == 0 && bank.LatchedFrames == 0;
                 if (!complete) verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
