@@ -38,10 +38,11 @@ namespace JJTrace
         /// <summary>Ask the drive. The timer's work; a test calls it to be sure of a figure.</summary>
         internal static void Ask()
         {
-            string path = _path;
-            if (path == null || Interlocked.Exchange(ref _asking, 1) != 0) return;
+            if (Interlocked.Exchange(ref _asking, 1) != 0) return;
             try
             {
+                string path = _path;
+                if (path == null) return;
                 long now = Environment.TickCount64;
                 _last = new Figure(RootOf(path), Tracing.FreeBytesAt(path), now);
             }
@@ -59,9 +60,12 @@ namespace JJTrace
                 ? last.Bytes : long.MaxValue;
         }
 
-        /// <summary>Tests only: a figure asked for this long ago.</summary>
+        /// <summary>Tests only: a figure asked for this long ago, and nobody asking
+        /// again, or a question still on its way would replace it with a fresh one.</summary>
         internal static void AgeForTests(int ms)
         {
+            Watch(null);
+            SpinWait.SpinUntil(() => Volatile.Read(ref _asking) == 0, 10_000);
             if (_last is { } last) _last = last with { AskedAt = last.AskedAt - ms };
         }
 
