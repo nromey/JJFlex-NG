@@ -156,7 +156,7 @@ public sealed class TransmitSliceNoticeTests
         // And the stop tones are owed only after their start tone played
         // (repair round 4: owed to the radio's receive report, not played at once).
         Assert.Contains("OweStopToneAtRealReceive(elsewhere ? FallingTone.Elsewhere : FallingTone.Chirp, ownKey: key);", ptt);   // round 9: anchored to our own key
-        Assert.Contains("info.KeyedElsewhere = true;\n            EarconPlayer.TxElsewhereStartTone();", sender.Replace("\r\n", "\n"));
+        Assert.Contains("info.KeyedElsewhere = true;\n                EarconPlayer.TxElsewhereStartTone();", sender.Replace("\r\n", "\n"));
     }
 
     /// <summary>

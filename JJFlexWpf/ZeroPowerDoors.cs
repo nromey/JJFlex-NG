@@ -144,8 +144,10 @@ internal static class ZeroPowerDoors
     /// its sibling <see cref="FlexBase.VoxOnWouldTurnOnBreakIn"/>, read from
     /// the TRANSMIT slice, the slice <see cref="FlexBase.Vox"/>'s setter
     /// writes through, and never from the selected slice's mode. With no
-    /// transmit slice neither is true and nothing is refused (the setter
-    /// writes nothing).</para>
+    /// transmit slice neither is true, and the door says that no transmit slice
+    /// is set (#1472): the setter writes nothing, and until then every door went
+    /// on to announce "VOX on". There is no mode to tell VOX from break-in by
+    /// there, so it is the one sentence for both.</para>
     /// <para><b>The callsign refusal comes first, at every door.</b> Each
     /// door asks this before its "tone running" refusal, and the setter asks
     /// in the same order, so when both apply the operator hears the callsign
@@ -157,9 +159,31 @@ internal static class ZeroPowerDoors
     /// </remarks>
     internal static bool RefuseVoxOn(FlexBase? rig, string door, bool afterMenu = false)
     {
+        if (!WouldTurnOnSimpleVox(rig) && !WouldTurnOnBreakIn(rig)) return RefuseVoxWithNoTransmitSlice(rig, door, afterMenu);
         if (!NoCallsign(rig)) return RefuseVoxOnForTransmitRules(rig, door, afterMenu);
-        if (!WouldTurnOnSimpleVox(rig) && !WouldTurnOnBreakIn(rig)) return false;
         return RefuseNoCallsign(rig, door, afterMenu);
+    }
+
+    /// <summary>
+    /// VOX or break-in on with no transmit slice (#1472): nothing would be
+    /// written, so the press is answered with that. Decided by the transmit slice
+    /// itself: "nothing would turn on" is also the answer for no radio and for a
+    /// question that failed, where this sentence would not be known to be true.
+    /// Said at Terse, as the Transmit Slice field says it.
+    /// </summary>
+    private static bool RefuseVoxWithNoTransmitSlice(FlexBase? rig, string door, bool afterMenu)
+    {
+        bool none;
+        try { none = rig != null && !rig.HasTransmitSlice; }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroPowerDoors: transmit slice at " + door + ": " + ex.Message, TraceLevel.Warning);
+            return false;   // not known, so not said
+        }
+        if (!none) return false;
+        Answer("no transmit slice: " + door, Lexicon.Get("settings.txslice.none_set"), afterMenu,
+            SpeechSubject.TransmitKeyRefused, "refused with no transmit slice: ");
+        return true;
     }
 
     /// <summary>For tests: stands in for the radio's transmit rules verdict at a door. The

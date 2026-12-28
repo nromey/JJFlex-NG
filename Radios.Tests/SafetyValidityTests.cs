@@ -401,9 +401,10 @@ namespace Radios.Tests
             string src = Ptt();
             // GoIdle's Urgent outcome: valid while no new transmission has begun.
             Assert.Contains("stillValid: forceSpeech ? _transmitEpisode.NoTransmissionSince() : null", src);
-            // The reflected-power warning and the about-to-end warning: valid
-            // while THIS transmission's RF is still on.
-            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(src,
+            // The reflected-power warning and the time limit's three warnings
+            // (the first two since #1515): valid while THIS transmission's RF
+            // is still on.
+            Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(src,
                 @"stillValid: _transmitEpisode\.StillThisTransmission\(\)").Count);
             // And no answer reads the state label as the RF: Idle under an
             // external watch IS a transmission.

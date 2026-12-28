@@ -88,6 +88,7 @@ JJFlexWpf.Tests.DialogLoadedFocusKeptTests : help-and-words
 JJFlexWpf.Tests.DialogTransmitKeysTests : transmit-safety
 JJFlexWpf.Tests.DocumentViewsWebView2FolderTests : desk-harness
 JJFlexWpf.Tests.EarconTrimReachTests : speech-and-sounds
+JJFlexWpf.Tests.EarlierTransmitWarningReplacedTests : transmit-safety
 JJFlexWpf.Tests.EngineKeepUpHelperTests : alone-busy
 JJFlexWpf.Tests.EngineKeepUpMeasurementTests : noise-helper
 JJFlexWpf.Tests.EngineKeepUpPipelineTests : noise-helper
@@ -266,7 +267,9 @@ JJFlexWpf.Tests.RulingsRepairOneTests : transmit-audio
 JJFlexWpf.Tests.RulingsRoundTests : transmit-audio
 JJFlexWpf.Tests.RxContentClassifierTests : noise-engines
 JJFlexWpf.Tests.RxDuckTimingTests : needs-a-window
+JJFlexWpf.Tests.SafetyStopsDropTheTuneCarrierTests : transmit-safety
 JJFlexWpf.Tests.SameFileStopSaidOnceTests : check-your-audio
+JJFlexWpf.Tests.SendKeyedAlwaysGetsItsTimerTests : transmit-safety
 JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio
 JJFlexWpf.Tests.SendsRound1030WindowlessTests : check-your-audio

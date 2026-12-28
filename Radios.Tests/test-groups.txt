@@ -495,6 +495,8 @@ Radios.Tests.QsoSignalCaptureStoreTests : takes-and-recordings
 Radios.Tests.QsoSignalCoverageTests : takes-and-recordings
 Radios.Tests.QsoSignalHeadlineTests : takes-and-recordings
 Radios.Tests.QualifiedUdpObservationTests : smartlink
+Radios.Tests.QueuedCommandTraceTests : transmit-safety
+Radios.Tests.QueuedKeyCallsignTests : transmit-safety
 Radios.Tests.RadioCarrierMarksTests : tune-and-power
 Radios.Tests.RadioConfigReadFailureTests : connecting
 Radios.Tests.RadioConfigStaticsIsolationTests : connecting
@@ -569,6 +571,8 @@ Radios.Tests.RxCatchUpQueueTests : receive-audio
 Radios.Tests.RxGapConcealmentTests : receive-audio
 Radios.Tests.RxLagShifterTests : receive-audio
 Radios.Tests.RxSeamJoinTests : receive-audio
+Radios.Tests.SendRefusedBySourceSaysWhyTests : transmit-safety
+Radios.Tests.SendUndoOwnershipTests : transmit-safety
 Radios.Tests.SettingsTabAccessKeyTests : facts-and-settings
 Radios.Tests.SMeterBandCalibrationTests : alarms-and-meters
 Radios.Tests.SMeterFromDbmTests : alarms-and-meters

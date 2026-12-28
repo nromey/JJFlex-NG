@@ -192,7 +192,8 @@ namespace Radios
         /// setter, so an ON is either sent before the later write's generation
         /// is taken, and its flag is then up for every door to see, or never.
         /// </summary>
-        /// <param name="held">Run instead of the write when an Audio Check teardown holds an ON.</param>
+        /// <param name="held">Run instead of the write when an Audio Check teardown,
+        /// or an operator with no callsign (#1477), holds an ON.</param>
         private void EnqueueTuneWrite(bool value, string what, Action held) =>
             EnqueueTuneWrite(value, what, held, ownCarrierOnly: false);
 
@@ -289,7 +290,7 @@ namespace Radios
                         if (latest) _tuneOnQueued = false;
                         return;
                     }
-                    if (value && (TeardownHeldSilently(what) || CheckHoldsTransmitterSilently(what)))
+                    if (value && (TeardownHeldSilently(what) || HeldForNoCallsignSilently(what) || CheckHoldsTransmitterSilently(what)))
                     {
                         if (latest) _tuneOnQueued = false;
                         held?.Invoke();
@@ -333,6 +334,8 @@ namespace Radios
                                 // Marked before the revocation question (#1455 repair round 3): see _latestTuneOnAtItsBytes.
                                 System.Threading.Interlocked.Exchange(ref _latestTuneOnAtItsBytes, onNumber);
                                 if (TuneOnRevoked(onNumber)) return "the radio's NotKeyed answer to this tune was already said";
+                                // The operator may have changed to one with no callsign (#1477).
+                                if (NoCallsignForQueuedKeyWhy() is { } noCallsign) return noCallsign;
                                 NoteOurTuneOnAtTheBytes(gen, onNumber);
                                 return null;
                             }) : null)

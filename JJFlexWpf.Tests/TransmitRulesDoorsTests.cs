@@ -179,9 +179,11 @@ public sealed class TransmitRulesDoorsTests : IDisposable
 
         _verdict = TransmitVerdict.Allowed;   // positive control
         Assert.False(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX menu"));
-        ZeroPowerDoors.BreakInOverride = _ => false;   // nothing would turn on: never refused
+        ZeroPowerDoors.BreakInOverride = _ => false;   // no transmit slice: the rules are not the reason (#1472)
         _verdict = TransmitVerdict.LockoutFrequency;
-        Assert.False(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX menu"));
+        Assert.False(_rig.HasTransmitSlice);
+        said = Said(() => Assert.True(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX menu")));
+        Assert.Equal(new[] { Lexicon.Get("settings.txslice.none_set") }, said);
     }
 
     // ---- repair round 1: a door says only the refusal, and never over a carrier ----

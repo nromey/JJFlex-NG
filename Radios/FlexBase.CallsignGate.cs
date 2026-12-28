@@ -193,6 +193,36 @@ namespace Radios
         internal static bool TurnsOnBreakIn(Flex.Smoothlake.FlexLib.Slice txSlice)
             => txSlice != null && txSlice.DemodMode == "CW";
 
+        /// <summary>
+        /// Why a key asked earlier may not go out now (#1477), or null when it
+        /// may: the callsign check is on and the operator there is now has no
+        /// callsign, or has just changed and is still being read. The answer the
+        /// microphone hold gives (<see cref="MicHoldReason()"/>), from the reading
+        /// the last operator change left, so it reads nothing but memory and can
+        /// be asked on the command worker and under the transport's write gate.
+        /// </summary>
+        /// <remarks>
+        /// A key is refused at its ask with the sentence
+        /// (<see cref="RefusedForNoCallsign"/>). One admitted there waits in the
+        /// command queue, and the operator can change to one with no callsign
+        /// before it is written; this is asked at its run and once more at its
+        /// bytes. Only ever asked of something that STARTS a transmission: an
+        /// off is never refused, held or delayed by it.
+        /// </remarks>
+        internal string? NoCallsignForQueuedKeyWhy() => MicHoldReason();
+
+        /// <summary>
+        /// The same question for a queued start at its run: true, traced and not
+        /// spoken, when <paramref name="what"/> may not go out now.
+        /// </summary>
+        private bool HeldForNoCallsignSilently(string what)
+        {
+            string? why = NoCallsignForQueuedKeyWhy();
+            if (why == null) return false;
+            Tracing.TraceLineDeferred("CallsignGate: " + what + " was dropped at its run, not sent - " + why, TraceLevel.Warning);
+            return true;
+        }
+
         private long _lastNoCallsignSpokenMs;
 
         /// <summary>

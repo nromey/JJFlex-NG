@@ -367,6 +367,9 @@ namespace JJTrace
 
         private static void Emit(string str, bool preferDebugWhenAttached)
         {
+            // This thread must not wait on the log just now (#1486).
+            if (DeferringOnThisThread) { EmitDeferred(str); return; }
+
             long tStart = Stopwatch.GetTimestamp();
             string line = TracePrefix() + str;
             long tPrefixed = Stopwatch.GetTimestamp();

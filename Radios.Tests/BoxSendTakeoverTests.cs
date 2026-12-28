@@ -130,6 +130,8 @@ namespace Radios.Tests
             public void FileStart() { Calls.Add("FileStart"); FilePlaying = true; }
             public void FileStartForVox() { Calls.Add("FileStartForVox"); FilePlaying = true; }
             public void FileStop() { Calls.Add("FileStop"); FilePlaying = false; }
+            public void StopOwnStart() => FileStop();
+            public void LetGoOfOwnKey() => Transmit = false;
             public bool VoxOn { get; set; } = true;
         }
 

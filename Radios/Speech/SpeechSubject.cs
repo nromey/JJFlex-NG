@@ -114,8 +114,9 @@ namespace Radios.Speech
         // condition, or it is not a replacement at all.
 
         /// <summary>
-        /// The transmit time limit: the warning that the transmission is about
-        /// to be ended, and the announcement that it HAS been ended, are one
+        /// The transmit time limit: the warnings that the transmission is about
+        /// to be ended (all three, since #1515, so a later one replaces an
+        /// earlier one), and the announcement that it HAS been ended, are one
         /// incident with one owner.
         ///
         /// <para>Sharing the subject is the point and is the only pairing of

@@ -2109,6 +2109,7 @@ namespace Radios
             if (RefusedForCheckTeardown("test tone")) return false;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (txToneGen.Engaged) return true;
                 if (_toneVoxLease != null || theRadio?.Connected != true || theRadio.SimpleVOXEnable)
                     return false;
@@ -2127,6 +2128,7 @@ namespace Radios
             VoxPauseOwner.Lease lease;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (txToneGen.Engaged) return true;
                 if (_toneVoxLease != null) return false;
                 radio = theRadio;
@@ -2145,6 +2147,7 @@ namespace Radios
                     .WaitAsync(SliceVoxOffWait).ConfigureAwait(false)) return FailToneArm(lease);
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (!ReferenceEquals(radio, theRadio) || radio.SimpleVOXEnable ||
                         !ReferenceEquals(_toneVoxLease, lease)) return FailToneArm(lease);
                     return StartToneWithLease(lease);
@@ -2161,6 +2164,7 @@ namespace Radios
         {
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (ReferenceEquals(_toneVoxLease, lease)) _toneVoxLease = null;
                 lease.Dispose();
                 return false;
@@ -2188,6 +2192,8 @@ namespace Radios
         /// <summary>Release the test tone and restore the microphone.</summary>
         public bool TxToneStop()
         {
+            // As TxFileStop: a kill calls this right after its two offs (#1486).
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             lock (_voxPauseGate)
             {
                 Tracing.TraceLine("TxToneStop", TraceLevel.Info);
@@ -2309,6 +2315,7 @@ namespace Radios
             bool waitForOff;
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (_referenceVoxLease != null || theRadio?.Connected != true || !txFilePlayer.HasContent)
                     return false;
                 radio = theRadio;
@@ -2327,6 +2334,7 @@ namespace Radios
                 }
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (!ReferenceEquals(radio, theRadio) || radio.SimpleVOXEnable ||
                         !ReferenceEquals(_referenceVoxLease, lease)) return FailReferenceArm(lease);
                     // A file source cannot reach the air under a tune carrier
@@ -2348,6 +2356,7 @@ namespace Radios
         {
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (ReferenceEquals(_referenceVoxLease, lease)) _referenceVoxLease = null;
                 lease.Dispose();
                 return false;
@@ -2372,13 +2381,37 @@ namespace Radios
         /// </remarks>
         public void TxFileStart() => TryStartSendFile(false);
 
+        /// <summary>
+        /// What already replaces the microphone, as the sentence that says so, or
+        /// null. In the sender's own order (<c>VoiceMessageSender</c>): the silence
+        /// after a reference's end first, because the reference still reads armed
+        /// there and is not.
+        /// </summary>
+        private string SourceInTheWayOfASend()
+        {
+            if (TxReferenceEndSilenceHeld) return Lexicon.Get("audio.check.reference_end_silence_busy");
+            if (TxReferenceArmed) return Lexicon.Get("audio.check.reference_already_armed");
+            if (TxFilePlaying) return Lexicon.Get("audio.check.send_already_playing");
+            return null;
+        }
+
         // Decoding can precede the VOX pause and the spoken notice. Loading
         // stops the current source, so defer it until admission, too.
         internal bool TryStartSendFile(bool vox, float[] samples = null, int rate = 0, string name = null)
         {
+            t_sendPassStartedHere = 0;
             if (RefusedForCheckTeardown("a recording")) return false;
             if (vox && RefusedForNoCallsign("a recording for VOX")) return false;
-            if (samples != null && (TxReferenceArmed || TxFilePlaying)) return false;
+            if (samples != null && SourceInTheWayOfASend() is { } inTheWay)
+            {
+                // Said here and nowhere after: the sender asks the same questions
+                // at its doors, but a recording is loaded after them, and one that
+                // came up meanwhile was refused without a word (#1567).
+                Tracing.TraceLine("TryStartSendFile: \"" + name + "\" not started: " + inTheWay, TraceLevel.Info);
+                ScreenReaderOutput.Speak(inTheWay, Speech.SpeechIntent.Interrupt,
+                    VerbosityLevel.Critical, subject: Speech.SpeechSubject.TransmitKeyRefused);
+                return false;
+            }
             if (CheckOwnsAudio())
             {
                 ScreenReaderOutput.Speak(CheckHoldsTransmitterRefusal, Speech.SpeechIntent.Interrupt,
@@ -2400,12 +2433,18 @@ namespace Radios
 
         private void TxFileStartPass(bool reference, bool vox = false)
         {
-            _txFileFlowsWhileReceiving = false;
-            StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
-            if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
-            else txFilePlayer.Start();
-            if (vox) _txFileFlowsWhileReceiving = true;
-            SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
+            // The pass and its flag are one step under the gate every stop takes,
+            // so a stop of the pass before this one has either finished or finds
+            // this one the latest (#1567). The line is written outside it.
+            lock (_voxPauseGate)
+            {
+                _txFileFlowsWhileReceiving = false;
+                StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
+                if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
+                else t_sendPassStartedHere = txFilePlayer.StartNumbered();
+                if (vox) _txFileFlowsWhileReceiving = true;
+                SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
+            }
             Tracing.TraceLine("TxFileStart: \"" + txFilePlayer.ContentName + "\", "
                 + txFilePlayer.ContentSeconds.ToString("F1") + " s at "
                 + txFilePlayer.ContentSampleRate + " Hz"
@@ -2445,6 +2484,26 @@ namespace Radios
         /// </remarks>
         public void TxFileStartForVox() => TryStartSendFile(true);
 
+        /// <summary>
+        /// The player's pass the calling thread's last <see cref="TryStartSendFile"/>
+        /// began, or 0 when it began none; told even when that call threw after the
+        /// start, as <see cref="KeyAskedOnThisThread"/> tells of a key (#1567).
+        /// </summary>
+        internal long SendPassStartedOnThisThread => t_sendPassStartedHere;
+        [ThreadStatic] private static long t_sendPassStartedHere;
+
+        /// <summary><see cref="TxFileStop"/>, only while the recording going out is the one <paramref name="pass"/> began (#1567).</summary>
+        internal void StopSendPass(long pass)
+        {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as TxFileStop
+            lock (_voxPauseGate)   // every pass begins under it, so none comes between the question and the stop
+            {
+                if (txFilePlayer.IsPass(pass)) { TxFileStop(); return; }
+                Tracing.TraceLine("StopSendPass: nothing stopped, because "
+                    + (pass == 0 ? "this send started no recording" : "its recording is no longer the one playing"), TraceLevel.Info);
+            }
+        }
+
         /// <summary>Stop transmitting the recording and restore the microphone.</summary>
         /// <remarks>
         /// Clears the deliberate-send flag FIRST, so the gate's next poll
@@ -2454,6 +2513,10 @@ namespace Radios
         /// </remarks>
         public void TxFileStop()
         {
+            // Nothing written while the gate is held waits on the log (#1486): a
+            // kill disarms here right after asking for its two offs, and the
+            // command worker takes this gate between them, in the Mox report.
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             lock (_voxPauseGate)
             {
                 Tracing.TraceLine("TxFileStop", TraceLevel.Info);

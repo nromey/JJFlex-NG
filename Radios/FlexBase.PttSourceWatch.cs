@@ -249,6 +249,9 @@ namespace Radios
                 if (latest == null || string.Equals(latest, _rawPttSource, StringComparison.Ordinal)) return;
                 _rawPttSource = latest;
             }
+            // FlexLib can be holding its list of traced commands here, which every traced
+            // command takes to be written, a tune off too: no wait on the log (#1486).
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             Tracing.TraceLine("PttSourceWatch: the radio reports source=" + latest
                 + (latest.IndexOf(',') >= 0 ? " (FlexLib reads a list as no source; read here as given)" : ""),
                 TraceLevel.Info);

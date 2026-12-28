@@ -257,7 +257,15 @@ namespace Radios
             }
             var binding = BindingFor(radio);
             var w = new StationHandlerWiring(radio, binding);
-            w.RadioProperty = (s, e) => { if (IsCurrentBinding(binding)) radioPropertyChangedHandler(s, e, binding); else DropStaleCallback(binding, "PropertyChanged " + e.PropertyName); };
+            w.RadioProperty = (s, e) =>
+            {
+                // FlexLib raises this one change holding its list of traced commands,
+                // which every traced command takes to be written, a tune off too: no
+                // wait on the log for the line either road writes (#1486).
+                using var nothingWaitsOnTheLog = e.PropertyName == nameof(Radio.TelnetTraceOutput)
+                    ? Tracing.DeferLinesOnThisThread() : default;
+                if (IsCurrentBinding(binding)) radioPropertyChangedHandler(s, e, binding); else DropStaleCallback(binding, "PropertyChanged " + e.PropertyName);
+            };
             w.ClientAdded = c => { if (IsCurrentBinding(binding)) guiClientAdded(c, binding); else DropStaleCallback(binding, "GUIClientAdded"); };
             w.ClientUpdated = c => { if (IsCurrentBinding(binding)) guiClientUpdated(c, binding); else DropStaleCallback(binding, "GUIClientUpdated"); };
             w.ClientRemoved = c => { if (IsCurrentBinding(binding)) guiClientRemoved(c, binding); else DropStaleCallback(binding, "GUIClientRemoved"); };

@@ -230,8 +230,9 @@ public sealed class CallsignDoorsTests : IDisposable
     /// Turning simple VOX on is refused with the same sentence (ruled by Noel
     /// 2026-11-09 20:28, night question J8), and in CW, where the same control
     /// switches break-in, so is break-in (ruled 2026-11-11 11:51, J4): the
-    /// doors ask both of the radio's answers, stood in for here. When neither
-    /// would be written (no transmit slice) nothing is refused.
+    /// doors ask both of the radio's answers, stood in for here. With no
+    /// transmit slice the callsign is not the reason, and the door says the one
+    /// that is (#1472).
     /// </summary>
     /// <remarks>Until J4 this test was <c>Turning_simple_VOX_on_is_refused_and_break_in_is_not</c>
     /// and pinned the opposite, as the open question then required.</remarks>
@@ -247,8 +248,9 @@ public sealed class CallsignDoorsTests : IDisposable
         Assert.Equal(new[] { NoCall }, Said(() => Assert.True(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX menu"))));
         Assert.Equal(new[] { "callsign: the VOX field", "callsign: the VOX menu" }, _answers);
 
-        _breakIn = false;                            // neither: no transmit slice, nothing written
-        Assert.Empty(Said(() => Assert.False(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX box"))));
+        _breakIn = false;                            // neither: this radio has no transmit slice (#1472)
+        Assert.Equal(new[] { NoSlice }, Said(() => Assert.True(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX box"))));
+        _answers.RemoveAt(2);
 
         _breakIn = true;
         _noCallsign = false;                         // the positive control: a callsign lets it through
@@ -258,15 +260,69 @@ public sealed class CallsignDoorsTests : IDisposable
         Assert.Equal(2, _answers.Count);
     }
 
+    private const string NoSlice = "No transmit slice is set";
+
     /// <summary>
-    /// With no transmit slice the setter writes nothing, so the door refuses
-    /// nothing: the real answer, read from an unconnected radio.
+    /// With no transmit slice the setter writes nothing, so the door says that
+    /// instead of letting its caller announce "VOX on" (#1472): the real answer,
+    /// read from an unconnected radio, with a callsign and without one.
+    /// </summary>
+    /// <remarks>Until #1472 this test was
+    /// <c>With_no_transmit_slice_the_VOX_door_refuses_nothing</c> and pinned the fault.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void With_no_transmit_slice_the_VOX_door_says_so_once(bool noCallsign)
+    {
+        _noCallsign = noCallsign;
+        Assert.False(_rig.HasTransmitSlice);
+        Assert.Equal(new[] { NoSlice }, Said(() => Assert.True(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX field"))));
+        Assert.Single(_answers);
+    }
+
+    /// <summary>
+    /// Asked of the transmit slice itself, never read out of "nothing would turn
+    /// on" (#1472): a radio that has one, whose two questions both say no, and no
+    /// radio at all are not told that no transmit slice is set.
     /// </summary>
     [Fact]
-    public void With_no_transmit_slice_the_VOX_door_refuses_nothing()
+    public void The_missing_transmit_slice_is_said_only_when_it_is_missing()
     {
-        Assert.False(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX field"));
+        ZeroPowerDoors.SimpleVoxOverride = _ => false;
+        ZeroPowerDoors.BreakInOverride = _ => false;
+        Assert.Empty(Said(() => Assert.False(ZeroPowerDoors.RefuseVoxOn(null, "the VOX field"))));
+
+        const BindingFlags f = Any;
+        var slices = (System.Collections.IList)typeof(FlexBase).GetField("mySlices", f)!.GetValue(_rig)!;
+        var at = typeof(FlexBase).GetField("_TXVFO", f)!;
+        object was = at.GetValue(_rig)!;
+        slices.Add(null);
+        at.SetValue(_rig, 0);
+        try
+        {
+            Assert.True(_rig.HasTransmitSlice);   // positive control: a transmit slice is set
+            Assert.Empty(Said(() => Assert.False(ZeroPowerDoors.RefuseVoxOn(_rig, "the VOX field"))));
+        }
+        finally { at.SetValue(_rig, was); slices.Clear(); }
         Assert.Empty(_answers);
+    }
+
+    /// <summary>
+    /// Turning VOX off never asks: each door asks only on the way on, pinned
+    /// below, and the box's way off writes with no question at all.
+    /// </summary>
+    [Fact]
+    public void Turning_VOX_off_at_the_box_asks_nothing()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        string src = File.ReadAllText(Path.Combine(dir!.FullName, "JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
+        string off = src.Split('\n').Single(l => l.Contains("_voxCheck.Unchecked +=", StringComparison.Ordinal));
+        // The whole line: a question anywhere in it would stand before the off.
+        // Written in two halves, so the check that finds every wording key named
+        // in the source does not read this copy of the line as a use of one.
+        Assert.Equal("_voxCheck.Unchecked += (s, e) => ToggleRig(Lexicon" + ".Get(\"audio.fields.vox\"), v => { if (_rig != null) _rig.Vox = v; }, false);", off.Trim());
     }
 
     /// <summary>
@@ -291,7 +347,7 @@ public sealed class CallsignDoorsTests : IDisposable
         string doors = Src("JJFlexWpf", "ZeroPowerDoors.cs");
         Assert.Contains("try { return rig.VoxOnWouldTurnOnSimpleVox; }", doors, StringComparison.Ordinal);
         Assert.Contains("try { return rig.VoxOnWouldTurnOnBreakIn; }", doors, StringComparison.Ordinal);
-        Assert.Contains("if (!WouldTurnOnSimpleVox(rig) && !WouldTurnOnBreakIn(rig)) return false;", doors, StringComparison.Ordinal);
+        Assert.Contains("if (!WouldTurnOnSimpleVox(rig) && !WouldTurnOnBreakIn(rig)) return RefuseVoxWithNoTransmitSlice(rig, door, afterMenu);", doors, StringComparison.Ordinal);
     }
 
     /// <summary>
