@@ -349,6 +349,7 @@ JJFlexWpf.Tests.TypedRadioOwnSettingsTests : facts-and-settings
 JJFlexWpf.Tests.UnboundNoteRoutesTests : keys-and-tuning
 JJFlexWpf.Tests.UndeliveredDetailsSurfaceTests : needs-a-window
 JJFlexWpf.Tests.UpdateExitCancelledTests : facts-and-settings
+JJFlexWpf.Tests.ValueFieldEscapeInDialogTests : needs-a-window
 JJFlexWpf.Tests.ValueFieldReaderAwayTests : speech-and-sounds
 JJFlexWpf.Tests.ValueLayerRoutingTests : keys-and-tuning
 JJFlexWpf.Tests.VerbositySaveBeforeLoadTests : speech-and-sounds

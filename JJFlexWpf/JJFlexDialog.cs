@@ -168,12 +168,14 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// ESC closes the dialog with DialogResult = false.
+        /// ESC closes the dialog with DialogResult = false, unless a number is
+        /// half typed in the value field with the keyboard: that Escape cancels
+        /// the number, and the next one closes (#1574).
         /// Subclasses can override for custom key handling but should call base.
         /// </summary>
         private void JJFlexDialog_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape && !Controls.ValueFieldControl.EscapeIsForANumber(e))
             {
                 CloseWithResult(false);
                 e.Handled = true;

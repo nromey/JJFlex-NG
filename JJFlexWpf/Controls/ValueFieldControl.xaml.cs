@@ -40,13 +40,26 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
     /// <summary>
     /// A window with keys of its own calls this before it acts on any: a key
-    /// that is no part of a number drops a waiting one first.
+    /// that is no part of a number drops a waiting one first. Never for Escape,
+    /// held with a modifier or not: unkeying and stopping come before anything
+    /// a field does, and the field drops its number when the key reaches it.
     /// </summary>
     internal static void BeforeAWindowActsOn(KeyEventArgs e)
     {
-        if (t_numberWaitingIn is { } field && !PartOfANumber(RealKey(e), Keyboard.Modifiers))
+        if (RealKey(e) != Key.Escape && t_numberWaitingIn is { } field && !PartOfANumber(RealKey(e), Keyboard.Modifiers))
             field.DropTypedNumber("a key that is no part of a number");
     }
+
+    /// <summary>
+    /// This Escape is on its way to a field with a number half typed, which
+    /// cancels the number with it. A window that closes on Escape asks first
+    /// and leaves this one alone. It asks about the field the key is going to,
+    /// not only whether a number waits, so no number left behind anywhere can
+    /// ever keep a window from closing.
+    /// </summary>
+    internal static bool EscapeIsForANumber(KeyEventArgs e) =>
+        t_numberWaitingIn is { } field && e.Key == Key.Escape && PartOfANumber(e.Key, Keyboard.Modifiers)
+        && e.OriginalSource is System.Windows.Media.Visual at && field.IsAncestorOf(at);
 
     private static Key RealKey(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
 
@@ -558,6 +571,9 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         }
 
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        // A key that could not continue a number cannot start one (#1574):
+        // Ctrl+7 dropped the number waiting and then began the next with a 7.
+        bool ofANumber = PartOfANumber(RealKey(e), Keyboard.Modifiers);
         int up = UpLowers ? -1 : 1;
 
         switch (e.Key)
@@ -599,7 +615,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             case Key.D5: case Key.D6: case Key.D7: case Key.D8: case Key.D9:
             case Key.NumPad0: case Key.NumPad1: case Key.NumPad2: case Key.NumPad3: case Key.NumPad4:
             case Key.NumPad5: case Key.NumPad6: case Key.NumPad7: case Key.NumPad8: case Key.NumPad9:
-                if (!shift) // Don't trigger on Shift+digit (special chars)
+                if (!shift && ofANumber) // Don't trigger on Shift+digit (special chars)
                 {
                     BeginNumberEntry(e.Key);
                     e.Handled = true;
@@ -611,7 +627,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             // RX RF gain; refusal speech per QB Track I). OemMinus with Shift
             // is underscore, so only the unshifted key counts.
             case Key.OemMinus:
-                if (!shift)
+                if (!shift && ofANumber)
                 {
                     if (_min < 0)
                         BeginNumberEntry(e.Key);
@@ -623,6 +639,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
             // NumPad Subtract is minus regardless of Shift (QB Track A).
             case Key.Subtract:
+                if (!ofANumber) break;
                 if (_min < 0)
                     BeginNumberEntry(e.Key);
                 else
@@ -633,7 +650,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             // QB Track I — decimal point can START entry on decimal fields
             // (".5" dBm). Integer fields speak the refusal.
             case Key.OemPeriod: case Key.Decimal:
-                if (!shift)
+                if (!shift && ofANumber)
                 {
                     if (DecimalPlaces > 0)
                         BeginNumberEntry(e.Key);

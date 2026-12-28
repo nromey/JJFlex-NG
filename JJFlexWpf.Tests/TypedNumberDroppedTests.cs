@@ -66,9 +66,16 @@ public sealed class TypedNumberDroppedTests
         /// <summary>A key on Home: the window's handler first, then down to the field.</summary>
         public KeyEventArgs Home(Key key)
         {
+            var e = InWindow(key);
+            Field.RaiseEvent(e);
+            return e;
+        }
+
+        /// <summary>Only the window's handler, the key not yet on its way down.</summary>
+        public KeyEventArgs InWindow(Key key)
+        {
             var e = Args(key);
             typeof(MainWindow).GetMethod("MainWindow_PreviewKeyDown", Any)!.Invoke(Window, new object[] { Window, e });
-            Field.RaiseEvent(e);
             return e;
         }
 
@@ -277,6 +284,125 @@ public sealed class TypedNumberDroppedTests
     [InlineData(Key.LeftCtrl, ModifierKeys.Control, true)]
     public void What_is_part_of_a_number(Key key, ModifierKeys mods, bool part) =>
         Assert.Equal(part, ValueFieldControl.PartOfANumber(key, mods));
+
+    // Only this test thread's own table of keys: nothing is pressed.
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
+
+    /// <summary>What WPF reads as held, on this thread, while <paramref name="body"/> runs.</summary>
+    private static void Holding(ModifierKeys mods, Action body)
+    {
+        var keys = new byte[256];
+        void Down(ModifierKeys mod, byte either, byte left)
+        {
+            if ((mods & mod) != 0) keys[either] = keys[left] = 0x80;
+        }
+        Down(ModifierKeys.Shift, 0x10, 0xA0);
+        Down(ModifierKeys.Control, 0x11, 0xA2);
+        Down(ModifierKeys.Alt, 0x12, 0xA4);
+        Assert.True(SetKeyboardState(keys));
+        try
+        {
+            Assert.Equal(mods, Keyboard.Modifiers);
+            body();
+        }
+        finally { SetKeyboardState(new byte[256]); }
+        Assert.Equal(ModifierKeys.None, Keyboard.Modifiers);
+    }
+
+    [Theory]
+    [InlineData(Key.D7, ModifierKeys.Control)]
+    [InlineData(Key.NumPad7, ModifierKeys.Control)]
+    [InlineData(Key.D7, ModifierKeys.Control | ModifierKeys.Shift)]
+    [InlineData(Key.OemMinus, ModifierKeys.Control)]
+    [InlineData(Key.Subtract, ModifierKeys.Control)]
+    [InlineData(Key.OemPeriod, ModifierKeys.Control)]
+    [InlineData(Key.D7, ModifierKeys.Alt)]
+    public void A_key_that_cannot_continue_a_number_cannot_start_one(Key key, ModifierKeys mods) => Run(rig =>
+    {
+        rig.Press(Key.D3);
+        KeyEventArgs? pressed = null;
+        var said = FrequencyRowRig.Said(() => Holding(mods, () => pressed = rig.Press(key)));
+        Assert.False(ValueFieldControl.ANumberIsWaiting);
+        Assert.False(pressed!.Handled, "the field took a key that was not for it");
+        Assert.Empty(said);
+        rig.Press(Key.D5);
+        rig.Press(Key.Enter);
+        Assert.Equal(new[] { 5 }, rig.Written);
+    });
+
+    [Fact]
+    public void Shift_with_a_digit_stays_as_it_was() => Run(rig =>
+    {
+        Holding(ModifierKeys.Shift, () => rig.Press(Key.D7));
+        Assert.False(ValueFieldControl.ANumberIsWaiting);
+        rig.Press(Key.D3);
+        Holding(ModifierKeys.Shift, () => rig.Press(Key.D7));
+        rig.Press(Key.Enter);
+        Assert.Equal(new[] { 37 }, rig.Written);
+    });
+
+    [Theory]
+    [InlineData(ModifierKeys.None)]
+    [InlineData(ModifierKeys.Shift)]
+    [InlineData(ModifierKeys.Control)]
+    public void Escape_does_the_windows_work_before_the_fields(ModifierKeys mods) => Run(rig =>
+    {
+        rig.Home(Key.D3);
+        rig.Ptt.PttDown();
+        Holding(mods, () =>
+        {
+            var e = rig.InWindow(Key.Escape);
+            Assert.False(rig.Ptt.IsTransmitting);
+            Assert.True(ValueFieldControl.ANumberIsWaiting, "the field did its own work before the radio was unkeyed");
+            rig.Field.RaiseEvent(e);
+        });
+        Assert.False(ValueFieldControl.ANumberIsWaiting);
+    });
+
+    /// <summary>A dialog's own Escape, unhosted: it either leaves the key or closes.</summary>
+    private static bool ADialogCloses(object at, ModifierKeys mods = ModifierKeys.None)
+    {
+        var dialog = (JJFlexDialog)RuntimeHelpers.GetUninitializedObject(typeof(JJFlexDialog));
+        var e = FrequencyRowRig.KeyDown(Key.Escape);
+        e.RoutedEvent = Keyboard.PreviewKeyDownEvent;
+        e.Source = at;
+        try
+        {
+            Holding(mods, () => typeof(JJFlexDialog).GetMethod("JJFlexDialog_PreviewKeyDown", Any)!
+                .Invoke(dialog, new object[] { dialog, e }));
+            return e.Handled;
+        }
+        catch (TargetInvocationException) { return true; }   // it went to close a window that is not there
+    }
+
+    /// <summary>
+    /// The dialog leaves the Escape to the field. That the field then cancels
+    /// and the window stays is <see cref="ValueFieldEscapeInDialogTests"/>',
+    /// which needs a window.
+    /// </summary>
+    [Fact]
+    public void A_dialog_leaves_the_first_Escape_to_the_number_and_closes_on_the_next() => Run(rig =>
+    {
+        Assert.True(ADialogCloses(rig.Field));
+        rig.Press(Key.D3);
+        Assert.False(ADialogCloses(rig.Field));
+        rig.Press(Key.Escape);
+        Assert.True(ADialogCloses(rig.Field));
+    });
+
+    [Fact]
+    public void A_number_left_in_another_field_never_keeps_a_dialog_open() => Run(rig =>
+    {
+        rig.Press(Key.D3);
+        Assert.True(ADialogCloses(new Button()));
+    });
+
+    [Fact]
+    public void A_dialog_closes_on_a_held_Escape_as_before() => Run(rig =>
+    {
+        rig.Press(Key.D3);
+        Assert.True(ADialogCloses(rig.Field, ModifierKeys.Control));
+    });
 
     [Fact]
     public void Ctrl_Enter_in_the_audio_check_still_finishes_the_number() => Run(rig =>
