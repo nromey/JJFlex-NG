@@ -552,6 +552,55 @@ public sealed class PcAudioAudioTabTests
         Assert.False(tab.Check.IsChecked);
     });
 
+    /// <summary>One repaint is about one radio. The program's radio changes while the
+    /// section is being redrawn: the checkbox, the choice box and the status line all
+    /// show the first, and the next repaint all show the second.</summary>
+    [Fact]
+    public void One_repaint_shows_one_radio_in_all_three_places() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        Seed(b, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        var second = Tab.Radio(b, pcAudioOn: false);
+        int asked = 0;
+        using var now = new CurrentRadio(() => asked++ == 0 ? tab.Rig : second);
+
+        void Shows(bool on, PcAudioOnConnectModes mode, string status, string next)
+        {
+            Assert.Equal(on, tab.Check.IsChecked);
+            Assert.Equal((int)mode, tab.AudioCombo.SelectedIndex);
+            Assert.StartsWith(Lexicon.Get(status), tab.Status.Text);
+            Assert.EndsWith(Next(next), tab.Status.Text);
+        }
+        tab.AudioTabShown();
+        Shows(true, PcAudioOnConnectModes.AlwaysOn, "settings.audio.pc_audio_on", "settings.audio.pc_audio_next_every_connect_on");
+        tab.AudioTabShown();
+        Shows(false, PcAudioOnConnectModes.AlwaysOff, "settings.audio.pc_audio_off", "settings.audio.pc_audio_next_every_connect_off");
+    });
+
+    /// <summary>The choice box saves by the serial of the settings it holds, so that
+    /// serial has to be the connected radio's too, not only the one the checkbox shows.</summary>
+    [Fact]
+    public void The_choice_box_saves_nothing_through_another_radios_settings() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        Seed(b, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        Put(tab.D, "_pcAudioRadioCfg", RadioConfig.LoadForRadio(b));
+        Put(tab.D, "_pcAudioRadioSerial", b);
+
+        var said = Said(() => tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff));
+
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+        Assert.Equal(1, said.Count(s => s == ModeNotSaved));
+        tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff);      // redrawn for A, so this one is A's
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, OnFile(a));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));
+    });
+
     private static readonly (Visibility, Visibility, Visibility) NoRadioShown =
         (Visibility.Collapsed, Visibility.Visible, Visibility.Collapsed);
 
