@@ -189,8 +189,9 @@ namespace Radios.Tests
 
             Interlock("READY");                            // control: receive writes it
             // The one withheld above is owed, and receive pays it from the queue's thread.
-            // Until it is out it can land inside the next put-back, which then stands down (#1561).
-            WaitFor(() => Writes("mic input").Contains("mic input MIC"), "the owed put-back");
+            // Until the app has recorded it, it can land inside the next put-back, which
+            // then rightly stands down for a mic input that is no longer PC (#1561).
+            WaitFor(() => _f.Vendor.Radio.MicInput == "MIC", "the owed put-back");
             PutBackMic(Swap("BAL"));
             Assert.Contains("mic input BAL", Writes("mic input"));
         }
