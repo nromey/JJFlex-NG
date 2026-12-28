@@ -346,7 +346,15 @@ namespace JJFlexWpf
             host == null ? () => WdspHelperEngine.Probe(engineId) : () => host.Probe(engineId);
 
         private static IDenoiseEngine NvidiaOffline(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
-            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true });
+            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
+            { WaitForAnswers = true, FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) });
+
+        private static IDenoiseEngine NvidiaLive(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
+            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
+            {
+                FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction),
+                Cost = direction == DenoiseDirection.Transmit ? NvidiaNoiseEngine.PublishTransmitCost : null,
+            });
 
         private static IEnumerable<DenoiseEngineEntry> DefaultEntries(WdspHost? host, bool offlineWait)
         {
@@ -397,14 +405,13 @@ namespace JJFlexWpf
                 SettingDescriptors: NnrMirror, ReductionSetting: "mask_floor_db");
             // NVIDIA noise reduction (#768) runs on a runtime the operator installs,
             // so the row is always listed and its probe says what is missing.
-            // Receive only until transmit has its own proof.
-            yield return new(NvidiaRuntime.EngineId, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Receive,
-                offlineWait ? NvidiaOffline : (initial, _) => new NvidiaNoiseEngine(NvidiaRuntime.Default, initial),
+            yield return new(NvidiaRuntime.EngineId, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Both,
+                offlineWait ? NvidiaOffline : NvidiaLive,
                 () => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
                 AfterLook = then => NvidiaRuntime.Default.AfterLook(then),
-                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = slot => NvidiaRuntime.Default.Tell(slot) };
+                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

@@ -211,6 +211,7 @@ JJFlexWpf.Tests.NvidiaRealRuntimeTests : noise-engines
 JJFlexWpf.Tests.NvidiaRuntimeTests : noise-engines
 JJFlexWpf.Tests.NvidiaStandInTests : noise-engines
 JJFlexWpf.Tests.NvidiaSurfaceTests : noise-engines
+JJFlexWpf.Tests.NvidiaTransmitTests : noise-engines
 JJFlexWpf.Tests.OfflineCatalogTests : noise-engines
 JJFlexWpf.Tests.OffsetFieldAnswerTests : keys-and-tuning
 JJFlexWpf.Tests.OffsetMarkRowTests : keys-and-tuning

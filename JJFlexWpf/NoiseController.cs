@@ -642,7 +642,7 @@ namespace JJFlexWpf
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot); }
+            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive); }
         }
 
         /// <summary>
@@ -1086,7 +1086,7 @@ namespace JJFlexWpf
             string? cwModel = ApplyModeRulesForChoice(e, slot, source);
             // The plan in force before the slot starts warming the new engine (#873).
             PublishSharedDelays();
-            bool answerWaits = !byApp && LookAgainFor(e, speak, replaced, mayOffer);
+            bool answerWaits = !byApp && LookAgainFor(e, speak, replaced, mayOffer, DenoiseDirection.Receive);
             slot.Select(e.Id, out _);
             slot.Enabled = true;
             // The engine pushed out of the slot is part of the same change (#1018
@@ -1158,7 +1158,7 @@ namespace JJFlexWpf
         private void SpeakUnavailable(DenoiseEngineEntry e, Unavailability reason, bool kept, string? replaced = null,
             DenoiseDirection direction = DenoiseDirection.Receive)
         {
-            if (e.LookAgain != null && direction == DenoiseDirection.Receive) _reasonSaid = reason;
+            if (e.LookAgain != null) Nv(direction).ReasonSaid = reason;
             Say(UnavailableSentence(e, reason, kept, replaced, direction),
                 direction == DenoiseDirection.Transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
         }
@@ -1351,15 +1351,16 @@ namespace JJFlexWpf
         /// </summary>
         public void OnSelectionResult(DenoiseSelectionResult result)
         {
+            if (result.Direction == DenoiseDirection.Transmit) { OnTransmitSelectionResult(result); return; }
             // A selection that now processes makes an earlier failure untrue (repair round 2).
             // A selection that now processes keeps a mode sentence that named its
             // engine on, and retires one whose refusal it made false (repair round 1, B2).
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
-            if (result.Processing && result.Direction == DenoiseDirection.Receive) PublishSharedDelays();
+            if (result.Processing) PublishSharedDelays();
             if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
-            if (result.EngineId == NvidiaRuntime.EngineId && result.Direction == DenoiseDirection.Receive && SayWhyNvidiaStopped()) return;
+            if (result.EngineId == NvidiaRuntime.EngineId && SayWhyNvidiaStopped(_nvRx)) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,

@@ -31,6 +31,9 @@ public sealed class NvidiaStandInTests
         private readonly List<DisplayAdapter> _fitted;
         public readonly List<DenoiseSelectionResult> Results = new();
 
+        /// <summary>A press's look, in place of the runtime's own.</summary>
+        public Action<Action?>? Look { get; set; }
+
         public Rig()
         {
             Card.Computer(out Computer);
@@ -40,7 +43,7 @@ public sealed class NvidiaStandInTests
             {
                 Factory = (initial, _) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true }),
                 Probe = () => Runtime.Probe(),
-                LookAgain = then => Runtime.LookBecauseChosen(then),
+                LookAgain = then => (Look ?? (t => Runtime.LookBecauseChosen(t)))(then),
                 AfterLook = then => Runtime.AfterLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
             };
@@ -249,6 +252,28 @@ public sealed class NvidiaStandInTests
         Assert.Empty(r.Said);
     }
 
+    /// <summary>Nothing could run at the start, so the slot stands empty: a card that comes and fails is not reported as another start that failed.</summary>
+    [Fact]
+    public void A_try_nobody_asked_for_that_fails_in_an_empty_slot_is_not_reported()
+    {
+        using var r = new Rig();
+        r.F.Dead[First] = r.F.Dead[Second] = true;
+        r.TakeTheCardOut();
+        r.Slot.Select(Id, out _);
+        r.Slot.Enabled = true;
+        r.PlayUntil(() => r.Results.Count > 0, "the start to fail");
+        r.PlayOn();
+        Assert.True(Assert.Single(r.Results).SlotStopped);
+        r.Results.Clear();
+        int tries = 0;
+        r.PutItBack(itWorks: false);
+        r.Card.OnCreate = () => { Interlocked.Increment(ref tries); return NvidiaAfxApi.GraphicsFault; };
+        r.Changed();
+        r.PlayUntil(() => Volatile.Read(ref tries) > 0, "the engine to be tried");
+        r.PlayOn();
+        Assert.Empty(r.Results);
+    }
+
     [Fact]
     public void A_press_is_answered_first_and_then_the_stand_in_is_named_each_time_it_is_chosen()
     {
@@ -266,6 +291,44 @@ public sealed class NvidiaStandInTests
             r.F.Noise.Toggle(Id, "test");
             r.Play(5);
         }
+    }
+
+    /// <summary>The look a press waits for takes longer than the stand-in does to start: what was pressed is still answered first.</summary>
+    [Fact]
+    public void A_stand_in_that_is_there_before_the_answer_waits_for_it()
+    {
+        using var r = new Rig();
+        r.TakeTheCardOut();
+        r.Runtime.Look("the test");
+        Action? ended = null;
+        r.Look = then => ended = then;
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        Assert.Empty(r.Said);
+        ended!();
+        r.PlayOn();
+        Assert.Equal(2, r.Said.Length);
+        Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.nosupportedgpu", ("engine", Name(Id))), r.Said[0]);
+        Assert.Equal(Started(First), r.Said[1]);
+    }
+
+    /// <summary>Another engine that could not start is not tried again because a card came.</summary>
+    [Fact]
+    public void A_change_of_the_card_is_nothing_to_another_engine()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.F.Dead[Second] = true;
+        r.Results.Clear();
+        r.F.Noise.Toggle(Second, "test");
+        r.PlayUntil(() => r.Results.Count > 0, "the other engine to fail");
+        r.PlayOn();
+        int built = r.F.Built.Count(id => id == Second);
+        r.Changed();
+        r.PlayOn();
+        Assert.Equal(built, r.F.Built.Count(id => id == Second));
     }
 
     [Fact]

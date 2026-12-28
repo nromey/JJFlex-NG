@@ -1115,11 +1115,11 @@ namespace JJFlexWpf
             bool selected = transmit ? TransmitIsOn(id) : IsOn(id);
             if (selected)
             {
-                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                 var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);
                 if (!transmit && _radio() is { PcAudioOn: false }) return L("audio.noise_surface.active.waiting_pc_audio", ("engine", name)).TrimEnd('.');
                 if (running?.StandInEngineId is { Length: > 0 } other && running.ProcessingEngineId == other)
                     return L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(other))).TrimEnd('.');
+                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                 if (running != null && running.ProcessingEngineId != id) return L("audio.noise_surface.active.waiting", ("engine", name));
             }
             return L("leader.help.list.name_state", ("name", name),

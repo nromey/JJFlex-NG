@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using JJTrace;
+using Radios;
 
 namespace JJFlexWpf
 {
@@ -57,6 +58,18 @@ namespace JJFlexWpf
         /// <summary>k on receive: one 10 ms frame. The live audio arrives one frame at a time, so this gives the card a whole frame's time to answer.</summary>
         public const int ReceiveFramesBehind = 1;
 
+        /// <summary>
+        /// k on transmit: two 10 ms frames. At 50 callbacks a second the microphone
+        /// arrives two frames at a time, so with one the second of each two would
+        /// ask for an answer to a frame left a moment before. Not enough for ten at a
+        /// time, which would need a tenth of a second of delay (ruled out 2026-11-18):
+        /// there the engine asks for the faster microphone instead (<see cref="Options.Cost"/>).
+        /// </summary>
+        public const int TransmitFramesBehind = 2;
+
+        /// <summary>k in a direction.</summary>
+        public static int FramesBehindIn(DenoiseDirection direction) => direction == DenoiseDirection.Transmit ? TransmitFramesBehind : ReceiveFramesBehind;
+
         private const int Rate = 48000, Frame = 480;
 
         /// <summary>Frames that can be waiting for the worker, 640 ms of them. With all of them waiting a new frame is dropped, and is late.</summary>
@@ -93,6 +106,13 @@ namespace JJFlexWpf
 
             /// <summary>Speech to measure the delay with: at least <see cref="EngineDelayFinder.SamplesNeeded"/> samples, or null when there is none.</summary>
             public Func<float[]?> Speech { get; init; } = ReferenceSpeech;
+
+            /// <summary>
+            /// Told, off the audio thread, what one frame costs here in nanoseconds, at
+            /// the 99th percentile, once this instance can run; and null when it has
+            /// ended. For the live transmit engine, which may need the faster microphone.
+            /// </summary>
+            public Action<NvidiaNoiseEngine, long?>? Cost { get; init; }
 
             /// <summary>Where a call that never returns is noticed from.</summary>
             public IOffAudioScheduler? Events { get; init; }
@@ -131,6 +151,7 @@ namespace JJFlexWpf
         private long _resetDone;
         private bool _hole;              // a frame before the next one never reached the model
         private long _dryUntil;          // answers below this may hold sound from before a hole, and are not given
+        private long _cost;              // one frame, 99th percentile, in nanoseconds, as measured while it was built
         private int _refill;             // frames the model takes to be filled again: its own delay, rounded up
         private int _framesSinceFault = FramesBetweenFaults;
         // Pinned: the runtime is given their addresses. The worker's own thread keeps
@@ -206,6 +227,9 @@ namespace JJFlexWpf
 
         /// <summary>k frames, plus the model's own delay as this computer measured it; 0 for an instance that never ran.</summary>
         public int LatencySamples => Volatile.Read(ref _latency);
+
+        /// <summary>Tests only: the worker is done with every frame left for it.</summary>
+        internal bool CaughtUpForTest => Volatile.Read(ref _finished) >= Volatile.Read(ref _published);
 
         public EngineSettingValue GetSetting(string name) => name == StrengthSetting
             ? new EngineSettingValue(BitConverter.Int64BitsToDouble(Volatile.Read(ref _strengthBits)))
@@ -306,6 +330,7 @@ namespace JJFlexWpf
         private void GiveUp(Unavailability reason, string detail)
         {
             if (Interlocked.Exchange(ref _failed, 1) != 0) return;
+            _options.Cost?.Invoke(this, null); // here too: its worker may be in a call that never returns
             if (Volatile.Read(ref _disposed) != 0) { Volatile.Write(ref _available, 0); return; } // nobody is listening to it any more
             _runtime.NoteFailure(reason, detail);
             Refuse(reason, detail);
@@ -354,6 +379,7 @@ namespace JJFlexWpf
                     if (Interlocked.CompareExchange(ref _state, Ready, Building) != Building) return; // the constructor stopped waiting
                     _built.Set();
                     _runtime.NoteRunning();
+                    _options.Cost?.Invoke(this, _cost);
                     Serve();
                 }
                 else if (Volatile.Read(ref _state) == Building) GiveUp(reason, detail);
@@ -373,6 +399,7 @@ namespace JJFlexWpf
                 Volatile.Write(ref _callDue, 0);
                 _events.Unregister(_watch!);
                 _answered?.Set();
+                _options.Cost?.Invoke(this, null);
             }
         }
 
@@ -510,16 +537,49 @@ namespace JJFlexWpf
             var speech = _options.Speech();
             if (speech == null || speech.Length < EngineDelayFinder.SamplesNeeded) { detail = "there is no speech to measure its delay with"; return false; }
             var cleaned = new float[speech.Length / Frame * Frame];
+            var took = new long[cleaned.Length / Frame];
             for (int at = 0; at < cleaned.Length; at += Frame)
             {
                 if (Stopping) { detail = "it was stopped while it was being built"; return false; }
                 Array.Copy(speech, at, _runIn, 0, Frame);
+                long from = Stopwatch.GetTimestamp();
                 if (Run() is int bad and not NvidiaAfxApi.Success) { detail = "running speech to measure its delay returned status " + bad; return false; }
+                took[at / Frame] = Stopwatch.GetTimestamp() - from;
                 Array.Copy(_runOut, 0, cleaned, at, Frame);
             }
             if (EngineDelayFinder.Find(speech, cleaned) is not int found) { detail = "its delay could not be measured"; return false; }
             own = found;
+            _cost = Cost99(took);
             return true;
+        }
+
+        /// <summary>The first frames after a load are not what a frame costs from then on.</summary>
+        private const int FramesBeforeCosting = 10;
+
+        /// <summary>The 99th percentile of what each frame took, in nanoseconds: the rule the noise helper's own benchmark goes by.</summary>
+        private static long Cost99(long[] took)
+        {
+            var settled = took.Skip(FramesBeforeCosting).OrderBy(t => t).ToArray();
+            if (settled.Length == 0) settled = took;
+            return (long)(settled[(int)Math.Ceiling(settled.Length * 0.99) - 1] * (1e9 / Stopwatch.Frequency));
+        }
+
+        private static readonly object s_costGate = new();
+        private static NvidiaNoiseEngine? s_costOf;
+
+        /// <summary>
+        /// The live transmit engine's cost, for the choice of the microphone's
+        /// callback rate, for as long as that engine is in use. A new one says its
+        /// own before the one it replaces ends, so only the last may take it back.
+        /// </summary>
+        internal static void PublishTransmitCost(NvidiaNoiseEngine engine, long? nanos)
+        {
+            lock (s_costGate)
+            {
+                if (nanos == null && !ReferenceEquals(s_costOf, engine)) return;
+                s_costOf = nanos == null ? null : engine;
+                TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note);
+            }
         }
 
         /// <summary>Live: every frame left, in order, until this instance is disposed or gives up.</summary>

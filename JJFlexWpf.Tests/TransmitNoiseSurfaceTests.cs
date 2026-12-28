@@ -412,8 +412,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         var (f, _) = Make();
         using var _f = f;
         var ids = f.Noise.TransmitEngines().Select(e => e.Id).ToList();
-        // NVIDIA noise reduction joins at #768's transmit step; until then it is receive only.
-        Assert.Equal(new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr" }.OrderBy(x => x), ids.OrderBy(x => x));
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr", "nvidia_afx" }.OrderBy(x => x), ids.OrderBy(x => x));
         Assert.All(f.Noise.TransmitEngines(DenoiseFamily.Spectral), e => Assert.Equal(DenoiseFamily.Spectral, e.Family));
         Assert.Empty(f.Noise.Levers("spectral_capture", true, DenoiseDirection.Transmit));
         Assert.Empty(f.Noise.Levers("radio_nrl", true, DenoiseDirection.Transmit));

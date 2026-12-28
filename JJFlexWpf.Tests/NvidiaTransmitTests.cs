@@ -1,0 +1,504 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Radios.Speech;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, step 6: NVIDIA noise reduction on transmit, through the transmit
+/// chain, keyed, with the microphone's frames in bursts as its callbacks hand
+/// them over. The card answers nothing while a burst is being taken and
+/// everything before the next one comes: the least it must manage, and no luck.
+/// </summary>
+[Collection(NvidiaTransmitTests.CostCollection)]
+public sealed class NvidiaTransmitTests : IDisposable
+{
+    internal const string CostCollection = "the microphone's rate is one for the whole program";
+    [CollectionDefinition(CostCollection, DisableParallelization = true)]
+    public sealed class Alone { }
+
+    private const string Id = NvidiaRuntime.EngineId, First = "deepfilternet3";
+    private readonly long? _costWas = TxCallbackRate.HelperFrameCostP99Nanos;
+    public NvidiaTransmitTests() { NoiseReductionPerChannelTests.AssertWindowless(); TxCallbackRate.HelperFrameCostP99Nanos = null; }
+    public void Dispose() => TxCallbackRate.HelperFrameCostP99Nanos = _costWas;
+
+    private sealed class Rig : IDisposable
+    {
+        public readonly PretendNvidiaRuntime Card = new() { Delay = 100 };
+        public readonly PretendNvidiaEnvironment Computer;
+        public readonly NvidiaRuntime Runtime;
+        public readonly NoiseFixture F;
+        public readonly ConcurrentQueue<string> FellBack = new();
+        public readonly ConcurrentQueue<string> Overs = new();
+        public readonly ConcurrentQueue<DenoiseSelectionResult> Results = new();
+        private readonly ConcurrentQueue<DenoiseSelectionResult> _toSay = new();
+        private readonly ManualResetEventSlim _answering = new(true);
+        private readonly List<DisplayAdapter> _fitted;
+        private readonly float[] _audio = new float[960];
+        private volatile int _fault;
+        private int _at;
+        public bool Keyed;
+
+        public Rig(int? framesBehind = null, Action<NvidiaNoiseEngine, long?>? cost = null)
+        {
+            Card.Computer(out Computer);
+            _fitted = Computer.Adapters!;
+            Card.OnRun = _ => { _answering.Wait(); return _fault; };
+            Card.OnCreate = () => _fault;
+            Runtime = new NvidiaRuntime(Computer) { AdapterSettle = TimeSpan.FromMilliseconds(20) };
+            var row = new DenoiseEngineCatalog().Find(Id)! with
+            {
+                Factory = (initial, direction) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options
+                { FramesBehind = framesBehind ?? NvidiaNoiseEngine.FramesBehindIn(direction), Cost = cost }),
+                Probe = () => Runtime.Probe(),
+                LookAgain = then => Runtime.LookBecauseChosen(then),
+                AfterLook = then => Runtime.AfterLook(then),
+                TellHardware = slot => Runtime.Tell(slot),
+            };
+            F = new NoiseFixture(nvidia: row);
+            Chain.KeySource = () => Keyed;
+            Chain.FellBackTogether += engines => { foreach (var (_, id) in engines) FellBack.Enqueue(id); };
+            Chain.OverReport += Overs.Enqueue;
+            Chain.SelectionResult += r => { Results.Enqueue(r); _toSay.Enqueue(r); };
+        }
+
+        public TxNoiseChain Chain => F.Transmit;
+        public PcDenoiseSlot Slot => Chain.NeuralSlot;
+        public PerChannelDenoiserBank Bank => Slot.RunningBank!;
+        public string[] Said => F.Spoken.Said.Select(s => s.Text).ToArray();
+
+        /// <summary>One callback of the microphone: so many frames back to back, and then the time until the next.</summary>
+        public void Burst(int frames)
+        {
+            var engine = Slot.RunningBank?.EngineFor(0) as NvidiaNoiseEngine;
+            if (engine != null) _answering.Reset();
+            for (int b = 0; b < frames; b++)
+            {
+                for (int i = 0; i < 480; i++) _audio[2 * i] = _audio[2 * i + 1] = MathF.Sin(_at++ * 0.05f) * 0.5f;
+                Chain.Process(_audio, 960, 48000, Keyed);
+            }
+            _answering.Set();
+            if (engine != null) PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest || engine.GaveUp, "the card to answer");
+            else Thread.Sleep(1);
+            while (_toSay.TryDequeue(out var r)) F.Noise.OnSelectionResult(r);
+            F.Clock.RunAll();
+        }
+
+        public void Over(int bursts, int frames) { Keyed = true; for (int i = 0; i < bursts; i++) Burst(frames); }
+        public void Receive(int bursts = 1) { Keyed = false; for (int i = 0; i < bursts; i++) Burst(2); }
+        public void ReceiveUntil(Func<bool> done, string what) => PretendNvidiaRuntime.Until(() => { Receive(); return done(); }, what);
+
+        public void Start()
+        {
+            F.Noise.TransmitToggle(Id, "test");
+            ReceiveUntil(() => Slot.ProcessingEngineId == Id && !Chain.ChangesWaiting, "the engine to run");
+            Receive(10);
+        }
+
+        public void TakeTheCardOut() { Computer.Adapters = _fitted.Where(a => !a.IsNvidia).ToList(); _fault = NvidiaAfxApi.GraphicsFault; }
+        public void Break() => _fault = 1;
+        public void PutItBack()
+        {
+            Computer.Adapters = _fitted;
+            _fault = 0;
+            Computer.AdaptersChanged!();
+        }
+
+        /// <summary>A little longer than a notice waits for another engine's.</summary>
+        public static void WaitForNotices() => Thread.Sleep(TxNoiseChain.NoticeGatherMs * 3);
+        public void Dispose() { _answering.Set(); F.Dispose(); }
+    }
+
+    private static string Name(string id) => Lexicon.Get("audio.denoise." + id);
+    private static string TxName => Lexicon.Get("audio.noise_surface.tx.engine", ("engine", Name(Id)));
+    private static string Started(string other) => Lexicon.Get("audio.noise_surface.stand_in_started", ("engine", TxName), ("other", Name(other)));
+    private static string Ended(string other) => Lexicon.Get("audio.noise_surface.stand_in_ended", ("engine", TxName), ("other", Name(other)));
+
+    [Fact]
+    public void In_bursts_of_two_a_healthy_over_is_cleaned_from_end_to_end_and_one_frame_behind_it_is_not()
+    {
+        using (var r = new Rig())
+        {
+            r.Start();
+            Assert.Equal(2 * 480 + 100, r.Slot.RunningLatencySamples);
+            for (int over = 0; over < 3; over++)
+            {
+                long latched = r.Bank.LatchedFrames, late = r.Bank.LateFrames;
+                r.Over(50, 2);
+                Assert.False(r.Bank.Latched);
+                Assert.Equal((latched, late), (r.Bank.LatchedFrames, r.Bank.LateFrames));
+                r.Receive(3);
+            }
+            Rig.WaitForNotices();
+            Assert.Empty(r.FellBack);
+        }
+        using (var r = new Rig(framesBehind: 1))
+        {
+            r.Start();
+            r.Over(3, 2);
+            Assert.True(r.Bank.Latched);
+            Rig.WaitForNotices();
+            Assert.Equal(Id, Assert.Single(r.FellBack));
+        }
+    }
+
+    [Fact]
+    public void In_bursts_of_ten_an_over_goes_to_the_plain_microphone_once_and_is_told_once()
+    {
+        using var r = new Rig();
+        r.Start();
+        long latches = r.Bank.Latches;
+        using var trace = new HelperTestRig.TraceCapture();
+        r.Over(6, 10);
+        Assert.True(r.Bank.Latched);
+        Assert.Equal(latches + 1, r.Bank.Latches);
+        Rig.WaitForNotices();
+        Assert.Equal(Id, Assert.Single(r.FellBack));
+        r.Receive(3);
+        // What the over's line in the log says of it is not how many frames were late.
+        PretendNvidiaRuntime.Until(() => !r.Overs.IsEmpty, "the over's line");
+        Assert.Contains($"{DenoiseFamily.Neural} {Id}: ({EngineTimings.Note})", r.Overs.ToArray()[0], StringComparison.Ordinal);
+        string line = Assert.Single(trace.Lines, l => l.Contains("latched to the unprocessed microphone", StringComparison.Ordinal));
+        Assert.Contains("(" + EngineTimings.Note + ")", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("missed", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_card_lost_mid_over_is_told_once_and_the_stand_in_is_there_from_the_next_over_until_the_card_is_back()
+    {
+        using var r = new Rig();
+        r.Start();
+        r.F.Spoken.Clear();
+        var bank = r.Bank;
+        r.Over(5, 2);
+        r.TakeTheCardOut();
+        r.Over(40, 2);
+        Rig.WaitForNotices();
+        r.Over(5, 2);
+        Assert.Equal(Id, Assert.Single(r.FellBack));
+        Assert.Same(bank, r.Bank);                       // nothing is changed while keyed
+        Assert.True(bank.Latched);
+        Assert.Empty(r.Said);
+
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
+        r.Receive(20);
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+        Assert.Equal((Id, First), (r.Chain.ChosenEngineId(DenoiseFamily.Neural), r.Slot.StandInEngineId));
+        Assert.True(r.F.Noise.TransmitIsOn(Id));
+        Assert.False(r.Chain.ChangesWaiting);
+        string stands = Lexicon.Get("audio.noise_surface.active.stand_in", ("engine", Name(Id)), ("other", Name(First)));
+        Assert.Contains(stands, r.F.Noise.TransmitActiveSummary(), StringComparison.Ordinal);
+        Assert.Equal(stands.TrimEnd('.'), r.F.Noise.EngineRowText(Id, DenoiseDirection.Transmit));
+        Assert.Equal(Id, r.Chain.CaptureSlots().Neural.EngineId);
+        long took = r.Bank.EngineFrames;
+        r.Over(20, 2);
+        Assert.False(r.Bank.Latched);
+        Assert.Equal(took + 40, r.Bank.EngineFrames);
+        Assert.Contains(stands, r.F.Noise.TransmitActiveSummary(), StringComparison.Ordinal);
+
+        // It comes back during an over, and waits for the unkey like every change.
+        r.F.Spoken.Clear();
+        int looks = r.Computer.Looks;
+        r.PutItBack();
+        PretendNvidiaRuntime.Until(() => { r.Over(1, 2); return r.Computer.Looks > looks && r.Slot.BuildDelivered(Id); }, "the engine to be ready");
+        Assert.Equal(First, r.Slot.RunningEngineId);
+        Assert.Empty(r.Said);
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
+        r.Receive(5);
+        Assert.Equal(Ended(First), Assert.Single(r.Said));
+        Rig.WaitForNotices();
+        Assert.Single(r.FellBack);
+    }
+
+    [Fact]
+    public void A_card_lost_while_receiving_is_put_right_before_the_next_over()
+    {
+        using var r = new Rig();
+        r.Start();
+        r.F.Spoken.Clear();
+        using var trace = new HelperTestRig.TraceCapture();
+        r.TakeTheCardOut();
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
+        r.Receive(5);
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+        // Asked for once, however many buffers come before it is there.
+        Assert.Single(trace.Lines, l => l.Contains("an engine stopped while receiving", StringComparison.Ordinal));
+        r.Over(10, 2);
+        Assert.False(r.Bank.Latched);
+        Rig.WaitForNotices();
+        Assert.Empty(r.FellBack);
+    }
+
+    /// <summary>With nothing able to stand in, the reason is said, and said again when it happens again after the engine has run.</summary>
+    [Fact]
+    public void A_card_lost_twice_with_nothing_to_stand_in_is_explained_twice()
+    {
+        using var r = new Rig();
+        r.F.Dead[First] = r.F.Dead["rnnoise"] = true;
+        r.Start();
+        for (int time = 0; time < 2; time++)
+        {
+            r.F.Spoken.Clear();
+            r.TakeTheCardOut();
+            r.ReceiveUntil(() => r.Said.Length > 0, "the reason");
+            r.Receive(20);
+            Assert.Single(r.Said);
+            Assert.Null(r.Slot.RunningBank);
+            r.PutItBack();
+            r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
+            r.Receive(5);
+        }
+    }
+
+    /// <summary>For what only the operator can put right nothing stands in: the plain microphone, and why.</summary>
+    [Fact]
+    public void An_engine_that_breaks_says_why_once_and_is_tried_again_when_it_is_turned_on_again()
+    {
+        using var r = new Rig();
+        r.Start();
+        r.F.Spoken.Clear();
+        r.Computer.Files.Clear();
+        r.Break();
+        r.ReceiveUntil(() => r.Said.Length > 0, "the reason");
+        r.Receive(20);
+        Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), Assert.Single(r.Said));
+        Assert.Equal("", r.Slot.StandInEngineId);
+        Assert.Null(r.Slot.RunningBank);
+        r.Over(5, 2);
+        r.Receive(5);
+        Assert.Single(r.Said);
+
+        r.F.Noise.TransmitToggle(Id, "test");
+        r.Receive(2);
+        r.F.Spoken.Clear();
+        foreach (var (file, version) in PretendNvidiaEnvironment.Ready().Files) r.Computer.Files[file] = version;
+        r.PutItBack();
+        r.F.Noise.TransmitToggle(Id, "test");            // the answer waits for the look, which finds the runtime
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
+        r.Receive(5);
+        Assert.Equal(Lexicon.Get("audio.noise_surface.on", ("engine", TxName)), r.Said[0]);
+        Assert.DoesNotContain(r.Said, s => s.Contains(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_press_on_transmit_offers_the_page_for_a_runtime_that_is_missing_and_never_while_transmitting()
+    {
+        using var r = new Rig();
+        r.Computer.Files.Clear();
+        r.Runtime.Look("the test");
+        int asked = 0;
+        r.F.Noise.PageOffer = (reason, _) => { asked++; Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), reason); return NvidiaPageAnswer.Declined; };
+        void Press()
+        {
+            r.F.Spoken.Clear();
+            r.F.Noise.TransmitToggle(Id, "test");
+            PretendNvidiaRuntime.Until(() => { r.F.Clock.RunAll(); return r.Said.Length > 0; }, "an answer");
+        }
+        Press();
+        Assert.Equal(1, asked);
+        Press();                                         // off
+        r.F.Radio.Transmitting = true;
+        Press();
+        Assert.Equal(1, asked);
+        Assert.Contains(r.Said, s => s.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Its_delay_on_transmit_is_said_once_it_runs_and_kept_out_of_the_log()
+    {
+        using var r = new Rig();
+        r.F.Spoken.Verbosity = VerbosityLevel.Chatty;
+        r.Start();
+        string clause = Lexicon.Get("audio.noise_surface.tx.delay_clause", ("ms", (int)Math.Round((2 * 480 + 100) / 48.0)));
+        void SaidOnce()
+        {
+            var said = Assert.Single(r.Said, s => s.Contains(clause, StringComparison.Ordinal));
+            Assert.NotEqual(said, r.Said[0]);            // not in the press's answer
+            Assert.DoesNotContain(clause, JJTrace.WithheldText.Shared(said), StringComparison.Ordinal);
+        }
+        SaidOnce();
+        // And when it is turned on again, with its delay known from before.
+        r.F.Noise.TransmitToggle(Id, "test");
+        r.Receive(2);
+        r.F.Spoken.Clear();
+        r.F.Noise.TransmitToggle(Id, "test");
+        r.ReceiveUntil(() => r.Said.Any(s => s.Contains(clause, StringComparison.Ordinal)), "the delay");
+        r.Receive(5);
+        SaidOnce();
+    }
+
+    /// <summary>The 0 key, and a whole setup, are not a press on this engine: its page is not opened for them.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_press_overtaken_by_the_zero_key_or_a_setup_offers_nothing(bool setup)
+    {
+        using var r = new Rig();
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "jjflex-nvtx-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new TxNoiseSetupStore(root);
+            r.F.Noise.TransmitSetupStore = () => store;
+            r.F.Radio.Serial = "1234-5678-9012-3456";
+            r.F.Noise.PageOffer = (_, _) => NvidiaPageAnswer.Declined;
+            r.Computer.Files.Clear();
+            r.Runtime.Look("the test");
+            r.F.Noise.TransmitToggle(Id, "test");
+            Assert.True(r.F.Noise.SaveTransmitSetup("Desk", replace: false, "test").Succeeded);
+            r.F.Noise.TransmitToggle(Id, "test");
+            r.ReceiveUntil(() => !r.Chain.ChangesWaiting, "it to be off");
+            r.Receive(20);
+            r.F.Spoken.Clear();
+            int asked = 0;
+            r.F.Noise.PageOffer = (_, _) => { asked++; return NvidiaPageAnswer.Declined; };
+            r.F.Noise.TransmitToggle(Id, "test");
+            if (setup)
+            {
+                r.F.Noise.TransmitSetSlotOn(DenoiseFamily.Spectral, true, "test");
+                r.F.Noise.ApplyTransmitSetup("Desk", "test");
+            }
+            else { r.F.Noise.TransmitComputerOffAndBack("test"); r.F.Noise.TransmitComputerOffAndBack("test"); }
+            Assert.True(r.F.Noise.TransmitIsOn(Id));
+            string reason = Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName));
+            r.ReceiveUntil(() => r.Said.Any(s => s.StartsWith(reason, StringComparison.Ordinal)), "the reason");
+            r.Receive(10);
+            Assert.Equal(0, asked);
+        }
+        finally { try { System.IO.Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public void Nothing_is_allocated_where_the_microphone_is_taken()
+    {
+        using var r = new Rig();
+        r.Start();
+        r.Over(20, 2);
+        r.Receive(5);
+        var audio = new float[960];
+        long bytes = 0;
+        r.Keyed = true;
+        for (int i = 0; i < 100; i++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            r.Chain.Process(audio, 960, 48000, true);
+            bytes += GC.GetAllocatedBytesForCurrentThread() - before;
+            var engine = (NvidiaNoiseEngine)r.Bank.EngineFor(0);
+            PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "the card to answer");
+        }
+        Assert.Equal(0, bytes);
+    }
+
+    /// <summary>Listening to what a send will be: this engine is waited for, so every frame is its own; and with the card away it is the stand-in's.</summary>
+    [Fact]
+    public void An_audition_hears_what_will_go_on_the_air()
+    {
+        string Audition(bool cardAway, out bool heard)
+        {
+            var card = new PretendNvidiaRuntime { Delay = 100 };
+            var runtime = card.Computer(out var computer);
+            if (cardAway) { computer.Adapters = computer.Adapters!.Where(a => !a.IsNvidia).ToList(); runtime.Look("the test"); }
+            var catalog = new DenoiseEngineCatalog(new[]
+            {
+                new DenoiseEngineCatalog().Find(Id)! with
+                {
+                    Factory = (initial, direction) => new NvidiaNoiseEngine(runtime, initial, new NvidiaNoiseEngine.Options
+                    { WaitForAnswers = true, FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) }),
+                    Probe = () => runtime.Probe(), LookAgain = null, AfterLook = null, TellHardware = null,
+                },
+                new DenoiseEngineEntry(First, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + First, new[] { DenoiseDirection.Transmit },
+                    (_, _) => new ChainAuditionTwinTests.Fake(), () => Unavailability.None),
+            });
+            using var trace = new HelperTestRig.TraceCapture();
+            var result = new ChainAuditionTwin(() => ChainAuditionTwinTests.Setup(neural: Id), () => null, () => catalog, TimeSpan.FromSeconds(20))
+                .Process(new float[48000], 48000, CancellationToken.None, null);
+            heard = result.Available;
+            return string.Join("\n", trace.Lines.Where(l => l.Contains("ChainAuditionTwin", StringComparison.Ordinal)));
+        }
+        string own = Audition(cardAway: false, out bool ownHeard);
+        Assert.True(ownHeard, own);
+        Assert.Contains($"Neural {Id}: complete ({EngineTimings.Note})", own, StringComparison.Ordinal);
+        string other = Audition(cardAway: true, out bool otherHeard);
+        Assert.True(otherHeard, other);
+        Assert.Contains($"Neural {First}: engine frames ", other, StringComparison.Ordinal);
+    }
+
+    // ── The microphone's rate ──
+
+    [Fact]
+    public void What_a_frame_costs_asks_for_the_faster_microphone_for_as_long_as_the_engine_is_transmits()
+    {
+        var card = new PretendNvidiaRuntime();
+        var runtime = card.Computer(out _);
+        NvidiaNoiseEngine Make() => new(runtime, null, new NvidiaNoiseEngine.Options { FramesBehind = 2, Cost = NvidiaNoiseEngine.PublishTransmitCost });
+        Assert.Null(TxCallbackRate.HelperFrameCostP99Nanos);
+        using (var engine = Make())
+        {
+            PretendNvidiaRuntime.Until(() => TxCallbackRate.HelperFrameCostP99Nanos != null, "the cost");
+            using (var next = Make()) Assert.True(next.IsAvailable);         // one that replaced it came and went
+            PretendNvidiaRuntime.Until(() => card.Alive == 1, "it to end");
+        }
+        PretendNvidiaRuntime.Until(() => TxCallbackRate.HelperFrameCostP99Nanos == null, "the cost to be taken back");
+
+        // A frame of 8 ms: the sleep is at least that, so the cost is too.
+        card.OnRun = _ => { Thread.Sleep(8); return 0; };
+        using var slow = Make();
+        PretendNvidiaRuntime.Until(() => TxCallbackRate.HelperFrameCostP99Nanos >= 7_900_000, "the cost of a slow card");
+        // The engine replaced ends after the new one has said its own: that stays.
+        card.OnRun = _ => 0;
+        using var fast = Make();
+        PretendNvidiaRuntime.Until(() => TxCallbackRate.HelperFrameCostP99Nanos < 7_900_000, "the cost of a fast one");
+        slow.Dispose();
+        PretendNvidiaRuntime.Until(() => card.Alive == 1, "the slow one to end");
+        Thread.Sleep(20);
+        Assert.NotNull(TxCallbackRate.HelperFrameCostP99Nanos);
+    }
+
+    /// <summary>One whose worker is in a call that never returns ends too, given up or let go of.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_stuck_engine_does_not_hold_the_microphone_to_its_cost(bool letGoOf)
+    {
+        using var stuck = new ManualResetEventSlim();
+        using var writer = new SettledOffAudioWriter();
+        var card = new PretendNvidiaRuntime();
+        var engine = new NvidiaNoiseEngine(card.Computer(out _), null, new NvidiaNoiseEngine.Options
+        {
+            FramesBehind = 2, Cost = NvidiaNoiseEngine.PublishTransmitCost, Events = writer,
+            Limits = new NvidiaLimits(TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(300)),
+        });
+        try
+        {
+            PretendNvidiaRuntime.Until(() => TxCallbackRate.HelperFrameCostP99Nanos != null, "the cost");
+            int built = card.Runs;
+            card.OnRun = _ => { stuck.Wait(); return 0; };
+            engine.ProcessFrame(new float[480], new float[480]);
+            PretendNvidiaRuntime.Until(() => card.Runs > built, "the worker to be inside the frame");
+            if (letGoOf) engine.Dispose();
+            PretendNvidiaRuntime.Until(() => { writer.Settle(); return TxCallbackRate.HelperFrameCostP99Nanos == null; }, "the cost to be taken back");
+        }
+        finally { stuck.Set(); engine.Dispose(); }
+    }
+
+    [Fact]
+    public void Only_the_live_transmit_row_says_what_it_costs()
+    {
+        // The rows' own factories, on this computer, which has no card: what is read is what they ask for.
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf", "DenoiseEngineCatalog.cs"));
+        Assert.Contains("Cost = direction == DenoiseDirection.Transmit ? NvidiaNoiseEngine.PublishTransmitCost : null", source, StringComparison.Ordinal);
+        Assert.Equal((1, 2), (NvidiaNoiseEngine.FramesBehindIn(DenoiseDirection.Receive), NvidiaNoiseEngine.FramesBehindIn(DenoiseDirection.Transmit)));
+    }
+
+    private static string RepoRoot()
+    {
+        var at = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (at != null && !System.IO.File.Exists(System.IO.Path.Combine(at.FullName, "JJFlexRadio.sln"))) at = at.Parent;
+        return at!.FullName;
+    }
+}

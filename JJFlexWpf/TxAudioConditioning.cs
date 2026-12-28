@@ -325,7 +325,11 @@ namespace JJFlexWpf
             chain.OverReport += line => Trace.WriteLine(line);
             // S17: the live choices persist across a restart; the app saves on this.
             chain.IntentChanged += () => IntentChanged?.Invoke();
+            chain.SelectionResult += r => SelectionResult?.Invoke(r);
         }
+
+        /// <summary>What came of choosing a transmit engine or building one again (<see cref="TxNoiseChain.SelectionResult"/>), for the noise controller to say. Off the audio thread; the listener goes to the UI's.</summary>
+        public static event Action<DenoiseSelectionResult>? SelectionResult;
 
         /// <summary>
         /// Raised after any transmit noise choice has changed: either slot, an

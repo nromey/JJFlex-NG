@@ -182,6 +182,13 @@ namespace JJFlexWpf
         /// <summary>What runs is what was chosen, or stands in for it.</summary>
         internal bool RunsChosenEngine => Serves(Volatile.Read(ref _runningBuild), Volatile.Read(ref _choice));
 
+        /// <summary>
+        /// What was chosen has taken effect: it runs, with the settings it has now,
+        /// or its stand-in does, which is all there is to wait for while the
+        /// hardware is away.
+        /// </summary>
+        internal bool ChoiceTookEffect => StandInEngineId.Length > 0 || RunningIsCurrent(ChosenEngineId);
+
         private static bool Serves(RunningBuild? run, Choice choice) => run != null && (run.Id == choice.Id || run.For == choice.Id);
         private static string? StandInOf(RunningBuild? run, Choice choice) => run != null && run.Id != choice.Id && run.For == choice.Id ? run.Id : null;
 

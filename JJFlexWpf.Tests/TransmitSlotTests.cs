@@ -119,11 +119,9 @@ public sealed class TransmitSlotTests
         // RNNoise model) are OFFERED on transmit, never locked out; only
         // Captured noise is receive-only by its nature.
         var catalog = new DenoiseEngineCatalog();
-        // NVIDIA noise reduction is not here yet: receive only until its transmit
-        // half is proven (#768, step 6), which puts it back in this list.
-        foreach (var id in new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr" })
+        // NVIDIA noise reduction is one of them since #768's step 6.
+        foreach (var id in new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr", "nvidia_afx" })
             Assert.True(catalog.Find(id)!.Serves(DenoiseDirection.Transmit), id);
-        Assert.False(catalog.Find("nvidia_afx")!.Serves(DenoiseDirection.Transmit));
         Assert.False(catalog.Find("spectral_capture")!.Serves(DenoiseDirection.Transmit));
         Assert.All(catalog.Entries.Where(e => e.Side == DenoiseSide.Radio), e => Assert.False(e.Serves(DenoiseDirection.Transmit), e.Id));
     }

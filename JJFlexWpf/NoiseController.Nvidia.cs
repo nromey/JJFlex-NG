@@ -12,20 +12,31 @@ namespace JJFlexWpf
     /// </summary>
     public sealed partial class NoiseController
     {
-        /// <summary>A press is answered by a look still to come: a slot's failure until then says nothing of its own.</summary>
-        private bool _lookOwesAnswer;
-        /// <summary>Which press asked for the newest look; an older look's answer is dropped.</summary>
-        private long _lookAsked;
-        /// <summary>The reason already said for the present choice, so its slot's failure does not say it twice.</summary>
-        private Unavailability _reasonSaid = Unavailability.None;
-        /// <summary>The present choice was a press that turned the engine on, so NVIDIA's page may be offered, once.</summary>
-        private bool _pageOfferOwed;
-        /// <summary>The present choice was spoken, so its delay is said, once, when the engine runs and it is known.</summary>
-        private bool _delayOwed;
-        private bool _asking;
-        /// <summary>The engine said to be running in its place while the card is away; null once NVIDIA noise reduction has been said to be back, or was chosen anew.</summary>
-        private string? _standInSaid;
+        /// <summary>What is owed and has been said about it in one direction; each has its own press, engine and slot.</summary>
+        private sealed class NvidiaSide
+        {
+            public required DenoiseDirection Direction { get; init; }
+            public bool Transmit => Direction == DenoiseDirection.Transmit;
+            /// <summary>A press is answered by a look still to come: a slot's failure until then says nothing of its own.</summary>
+            public bool LookOwesAnswer;
+            /// <summary>Which press asked for the newest look; an older look's answer is dropped.</summary>
+            public long LookAsked;
+            /// <summary>The reason already said for the present choice, so its slot's failure does not say it twice.</summary>
+            public Unavailability ReasonSaid = Unavailability.None;
+            /// <summary>The present choice was a press that turned the engine on, so NVIDIA's page may be offered, once.</summary>
+            public bool PageOfferOwed;
+            /// <summary>The present choice was spoken, so its delay is said, once, when the engine runs and it is known.</summary>
+            public bool DelayOwed;
+            /// <summary>The engine said to be running in its place while the card is away; null once NVIDIA noise reduction has been said to be back, or was chosen anew.</summary>
+            public string? StandInSaid;
+            /// <summary>Transmit only: when the press whose answer waits takes effect.</summary>
+            public TxChangeResult Timing = TxChangeResult.Now;
+        }
+        private readonly NvidiaSide _nvRx = new() { Direction = DenoiseDirection.Receive }, _nvTx = new() { Direction = DenoiseDirection.Transmit };
+        private NvidiaSide Nv(DenoiseDirection direction) => direction == DenoiseDirection.Transmit ? _nvTx : _nvRx;
 
+        /// <summary>The window that offers the page is open; there is one, whichever direction asked.</summary>
+        private bool _asking;
         /// <summary>How the offer is made: the app's window, unless a test gives its own.</summary>
         internal NvidiaPageOffer.Offer? PageOffer { get; set; }
 
@@ -42,48 +53,55 @@ namespace JJFlexWpf
         /// once, as for any engine; if the look then finds one, the slot's failure
         /// says it.
         /// </returns>
-        private bool LookAgainFor(DenoiseEngineEntry e, bool speak, string? replaced, bool mayOffer)
+        private bool LookAgainFor(DenoiseEngineEntry e, bool speak, string? replaced, bool mayOffer, DenoiseDirection direction)
         {
+            var side = Nv(direction);
             if (e.LookAgain is not { } look) return false;
             bool answerWaits = speak && _quiet == 0 && SafeAvailability(e) != Unavailability.None;
-            long asked = ++_lookAsked;
-            _reasonSaid = Unavailability.None;
-            _standInSaid = null;
+            long asked = ++side.LookAsked;
+            side.ReasonSaid = Unavailability.None;
+            side.StandInSaid = null;
             bool spoken = speak && _quiet == 0;
-            _pageOfferOwed = mayOffer && spoken;
+            side.PageOfferOwed = mayOffer && spoken;
             // As for the other engines, whose delay is part of the sentence that
             // says they are on: not while PC audio is off, and not when the operator
             // has switched off what is said when one engine takes over from another.
-            _delayOwed = spoken && _radio() is not { PcAudioOn: false } && (replaced == null || _config()?.NoiseSwitchSpeech != false);
-            _lookOwesAnswer = answerWaits;
+            // Neither concerns transmit.
+            side.DelayOwed = spoken && (side.Transmit || (_radio() is not { PcAudioOn: false } && (replaced == null || _config()?.NoiseSwitchSpeech != false)));
+            side.LookOwesAnswer = answerWaits;
             look(() =>
             {
                 if (!spoken) return;
                 // On the look's own thread: the rest belongs to the UI's.
                 _scheduler.After(TimeSpan.Zero, () =>
                 {
-                    if (asked != _lookAsked) return;
-                    _lookOwesAnswer = false;
-                    if (!StillChosen(e)) return; // turned off again, or replaced
+                    if (asked != side.LookAsked) return;
+                    side.LookOwesAnswer = false;
+                    if (!StillChosen(e, side)) return; // turned off again, or replaced
                     if (!answerWaits)
                     {
                         // The press was answered. A reason found now is said now, not
                         // when a slot next tries, which with PC audio off can be hours
                         // later; with none there is nothing to offer.
-                        if (SafeAvailability(e) == Unavailability.None) _pageOfferOwed = false;
-                        else SayReason(e);
+                        if (SafeAvailability(e) == Unavailability.None) side.PageOfferOwed = false;
+                        else SayReason(e, side);
                         return;
                     }
-                    if (OfferPage(e, replaced)) return;
-                    using (OneUtterance()) SpeakComputerOn(e, replaced);
-                    SayNvidiaDelay();
-                    SayStandIn(); // it may have started while the answer was owed
+                    if (OfferPage(e, replaced, side)) return;
+                    using (OneUtterance())
+                    {
+                        if (side.Transmit) SpeakTransmitOn(e, replaced, side.Timing);
+                        else SpeakComputerOn(e, replaced);
+                    }
+                    SayNvidiaDelay(side);
+                    SayStandIn(side); // it may have started while the answer was owed
                 });
             });
             return answerWaits;
         }
 
-        private bool StillChosen(DenoiseEngineEntry e) => SlotFor(e) is { Enabled: true } slot && slot.ChosenEngineId == e.Id;
+        private bool StillChosen(DenoiseEngineEntry e, NvidiaSide side) =>
+            side.Transmit ? TransmitIsOn(e.Id) : SlotFor(e) is { Enabled: true } slot && slot.ChosenEngineId == e.Id;
 
         /// <summary>
         /// The operator, a preset, a mode or a disconnect changed the computer's
@@ -92,41 +110,60 @@ namespace JJFlexWpf
         /// look at the computer ends or the engine starts or fails.
         /// </summary>
         /// <param name="slot">The one slot the operator changed, or null for all: after a press in the other slot this one's is still answered.</param>
-        private void ForgetNvidiaPress(DenoiseFamily? slot)
+        private void ForgetNvidiaPress(DenoiseFamily? slot, DenoiseDirection direction)
         {
-            _pageOfferOwed = false;
-            _delayOwed = false;
+            var side = Nv(direction);
+            side.PageOfferOwed = false;
+            side.DelayOwed = false;
             if (slot is { } one && one != _catalog.Find(NvidiaRuntime.EngineId)?.Family) return;
-            _lookOwesAnswer = false;
-            _lookAsked++;
+            side.LookOwesAnswer = false;
+            side.LookAsked++;
         }
 
         /// <summary>A slot says an engine processes: when it is NVIDIA noise reduction it needs no offer, and its delay is known now.</summary>
         private void SayNvidiaStarted(DenoiseSelectionResult result)
         {
-            if (result.EngineId != NvidiaRuntime.EngineId || result.Direction != DenoiseDirection.Receive) return;
-            _pageOfferOwed = false;
-            if (result.StandIn != null) { _delayOwed = false; SayStandIn(); return; }
-            if (_standInSaid is { } other)
+            if (result.EngineId != NvidiaRuntime.EngineId) return;
+            var side = Nv(result.Direction);
+            side.PageOfferOwed = false;
+            if (result.StandIn != null) { side.DelayOwed = false; SayStandIn(side); return; }
+            side.ReasonSaid = Unavailability.None; // it runs: a later failure is news again
+            if (side.StandInSaid is { } other)
             {
-                _standInSaid = null;
-                if (_catalog.Find(NvidiaRuntime.EngineId) is { } e && StillChosen(e))
-                    SayAfter(L("audio.noise_surface.stand_in_ended", ("engine", Lexicon.Get(e.LabelKey)), ("other", NameOf(other))), SpeechSubject.NoiseHelperState);
+                side.StandInSaid = null;
+                if (_catalog.Find(NvidiaRuntime.EngineId) is { } e && StillChosen(e, side))
+                    SayAfter(L("audio.noise_surface.stand_in_ended", ("engine", NvidiaName(e, side)), ("other", NameOf(other))), NvidiaSubject(side));
             }
-            SayNvidiaDelay();
+            SayNvidiaDelay(side);
         }
+
+        /// <summary>
+        /// A transmit slot's result (<see cref="TxAudioConditioning.SelectionResult"/>).
+        /// Only NVIDIA noise reduction says anything here: that its card went or
+        /// came back, or why it could not start. What an over lost while it was on
+        /// the air is the fallback notice's, already given.
+        /// </summary>
+        private void OnTransmitSelectionResult(DenoiseSelectionResult result)
+        {
+            if (result.EngineId != NvidiaRuntime.EngineId) return;
+            if (result.Processing) SayNvidiaStarted(result);
+            else if (result.SlotStopped && !SayWhyNvidiaStopped(_nvTx) && _catalog.Find(result.EngineId) is { } e && StillChosen(e, _nvTx)) SayItFailed(e, _nvTx);
+        }
+
+        private string NvidiaName(DenoiseEngineEntry e, NvidiaSide side) => side.Transmit ? TxName(e.Id) : Lexicon.Get(e.LabelKey);
+        private static string NvidiaSubject(NvidiaSide side) => side.Transmit ? SpeechSubject.TransmitNoiseFallback : SpeechSubject.NoiseHelperState;
 
         /// <summary>
         /// The card is away and another engine runs in its place: said once for
         /// as long as that lasts, and again when the operator chooses NVIDIA noise
         /// reduction anew. A press's own answer comes first.
         /// </summary>
-        private void SayStandIn()
+        private void SayStandIn(NvidiaSide side)
         {
-            if (_lookOwesAnswer || _catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e)
-                || SlotFor(e)?.StandInEngineId is not { Length: > 0 } other || other == _standInSaid) return;
-            _standInSaid = other;
-            SayAfter(L("audio.noise_surface.stand_in_started", ("engine", Lexicon.Get(e.LabelKey)), ("other", NameOf(other))), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            if (side.LookOwesAnswer || _catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e, side)
+                || SlotFor(e, side.Direction)?.StandInEngineId is not { Length: > 0 } other || other == side.StandInSaid) return;
+            side.StandInSaid = other;
+            SayAfter(L("audio.noise_surface.stand_in_started", ("engine", NvidiaName(e, side)), ("other", NameOf(other))), NvidiaSubject(side), VerbosityLevel.Critical);
         }
 
         /// <summary>
@@ -136,16 +173,18 @@ namespace JJFlexWpf
         /// verbosity, after whatever is being said, and never written to the log or
         /// the transcript.
         /// </summary>
-        private void SayNvidiaDelay()
+        private void SayNvidiaDelay(NvidiaSide side)
         {
-            if (!_delayOwed || _lookOwesAnswer) return; // the press's own answer comes first
-            if (_catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e) || !HasDelay(e.Id, out int? ms) || ms is not int known) return;
-            _delayOwed = false;
-            if (!Chatty || _config()?.NoiseSayDelays == false) return;
-            string name = Lexicon.Get(e.LabelKey) + ". ";
-            string words = name + L("audio.noise_surface.delay_clause", ("ms", known));
+            if (!side.DelayOwed || side.LookOwesAnswer) return; // the press's own answer comes first
+            if (_catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e, side) || !HasDelay(e.Id, out int? ms, side.Direction) || ms is not int known) return;
+            side.DelayOwed = false;
+            // Each direction says it from the verbosity the other engines' delay is said from.
+            if (_speaker.Verbosity < (side.Transmit ? VerbosityLevel.Terse : VerbosityLevel.Chatty) || _config()?.NoiseSayDelays == false) return;
+            string name = NvidiaName(e, side) + ". ";
+            string words = name + L(!side.Transmit ? "audio.noise_surface.delay_clause"
+                : Chatty ? "audio.noise_surface.tx.delay_clause" : "audio.noise_surface.tx.delay_clause_short", ("ms", known));
             JJTrace.WithheldText.Withhold(words, name.Length, name + "(" + EngineTimings.Note + ")");
-            SayAfter(words, SpeechSubject.NoiseHelperState, VerbosityLevel.Chatty);
+            SayAfter(words, NvidiaSubject(side), side.Transmit ? VerbosityLevel.Terse : VerbosityLevel.Chatty);
         }
 
         /// <summary>
@@ -154,29 +193,39 @@ namespace JJFlexWpf
         /// already. False leaves the sentence every engine has for a start that
         /// failed, which is all there is to say when it is only that.
         /// </summary>
-        private bool SayWhyNvidiaStopped()
+        private bool SayWhyNvidiaStopped(NvidiaSide side)
         {
             if (_catalog.Find(NvidiaRuntime.EngineId) is not { } e) return false;
-            _delayOwed = false;
-            if (_lookOwesAnswer) return true;
+            side.DelayOwed = false;
+            if (side.LookOwesAnswer) return true;
             // The computer is still being looked at for a truer reason: say it when that has ended.
-            long asked = _lookAsked;
+            long asked = side.LookAsked;
             if (e.AfterLook?.Invoke(() => _scheduler.After(TimeSpan.Zero, () =>
                 {
-                    if (asked == _lookAsked && StillChosen(e) && !SayReason(e)) SayStartFailed();
+                    if (asked == side.LookAsked && StillChosen(e, side) && !SayReason(e, side)) SayItFailed(e, side);
                 })) == true) return true;
-            return SayReason(e);
+            // A transmit slot that is off has nothing to say; receive's holds its own back.
+            return (side.Transmit && !StillChosen(e, side)) || SayReason(e, side);
+        }
+
+        /// <summary>It failed, and there is no more to say than that: receive has a sentence for it, and transmit says which engine cannot start.</summary>
+        private void SayItFailed(DenoiseEngineEntry e, NvidiaSide side)
+        {
+            if (!side.Transmit) { SayStartFailed(); return; }
+            if (side.ReasonSaid == Unavailability.InitFailed) return;
+            side.ReasonSaid = Unavailability.InitFailed;
+            SayAfter(UnavailableSentence(e, Unavailability.InitFailed, kept: true, replaced: null, DenoiseDirection.Transmit), NvidiaSubject(side), VerbosityLevel.Critical);
         }
 
         /// <summary>Say what keeps it from running, or offer the page that mends it. False when there is no more to say than that it failed.</summary>
-        private bool SayReason(DenoiseEngineEntry e)
+        private bool SayReason(DenoiseEngineEntry e, NvidiaSide side)
         {
             var reason = SafeAvailability(e);
-            if (reason != Unavailability.None && reason == _reasonSaid) return true;
+            if (reason != Unavailability.None && reason == side.ReasonSaid) return true;
             if (reason is Unavailability.None or Unavailability.InitFailed) return false;
-            if (OfferPage(e, replaced: null)) return true;
-            _reasonSaid = reason;
-            SayAfter(UnavailableSentence(e, reason, kept: true, replaced: null, DenoiseDirection.Receive), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            if (OfferPage(e, replaced: null, side)) return true;
+            side.ReasonSaid = reason;
+            SayAfter(UnavailableSentence(e, reason, kept: true, replaced: null, side.Direction), NvidiaSubject(side), VerbosityLevel.Critical);
             return true;
         }
 
@@ -188,20 +237,20 @@ namespace JJFlexWpf
         /// choice made by moving through a list.
         /// </summary>
         /// <returns>False when nothing was offered, and the reason is still to be said.</returns>
-        private bool OfferPage(DenoiseEngineEntry e, string? replaced)
+        private bool OfferPage(DenoiseEngineEntry e, string? replaced, NvidiaSide side)
         {
-            bool owed = _pageOfferOwed;
-            _pageOfferOwed = false;
+            bool owed = side.PageOfferOwed;
+            side.PageOfferOwed = false;
             var reason = SafeAvailability(e);
             if (!owed || _asking || reason is not (Unavailability.RuntimeMissing or Unavailability.RuntimeTooOld or Unavailability.DriverTooOld)) return false;
             if (_radio() is { Transmitting: true }) return false;
-            _reasonSaid = reason;
+            side.ReasonSaid = reason;
             _asking = true;
             NvidiaPageAnswer answer;
             try
             {
                 answer = (PageOffer ?? NvidiaPageOffer.App)(
-                    UnavailableSentence(e, reason, kept: true, replaced, DenoiseDirection.Receive),
+                    UnavailableSentence(e, reason, kept: true, replaced, side.Direction),
                     () => _radio() is { Transmitting: true });
             }
             finally { _asking = false; }
@@ -212,7 +261,7 @@ namespace JJFlexWpf
                 NvidiaPageAnswer.CouldNotOpen => "audio.noise_offer.nvidia.browser_failed",
                 _ => "audio.noise_offer.nvidia.declined",
             });
-            void SayIt() => Say(text, SpeechSubject.NoiseUnavailable);
+            void SayIt() => Say(text, side.Transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
             if (AfterWindowSettles is { } later) later(SayIt); else SayIt();
             return true;
         }

@@ -317,14 +317,15 @@ namespace JJFlexWpf
         {
             upstream = new UpstreamAudio();
             // 3. An engine reported unavailable is said at once, in the words
-            // the rest of the app already uses for it, with its name.
+            // the rest of the app already uses for it, with its name. Not when
+            // another stands in for it (#768): the slot puts that one in, as on the air.
             foreach (var plan in plans)
             {
                 var row = catalog.Find(plan.EngineId);
                 var reason = row == null || row.Factory == null || row.Side != DenoiseSide.Pc || row.Family != plan.Family
                              || !row.Serves(DenoiseDirection.Transmit)
                     ? Unavailability.LibraryMissing : row.Availability();
-                if (reason != Unavailability.None)
+                if (reason != Unavailability.None && row?.StandInsWhen?.Invoke(reason) == null)
                 {
                     Trace.WriteLine("ChainAuditionTwin: " + plan.EngineId + " is unavailable (" + reason + "); nothing rendered");
                     return ChainProcessing.Unavailable(EngineUnavailableKey, ("engine", plan.Name),
@@ -843,7 +844,7 @@ namespace JJFlexWpf
                         Trace.WriteLine("ChainAuditionTwin: " + plan.EngineId + " could not be built: " + failure);
                         return ChainProcessing.Unavailable(EngineFailedKey, ("engine", plan.Name));
                     }
-                    if (!slot.RunningIsCurrent(plan.EngineId) && !slot.BuildDelivered(plan.EngineId)) waiting = plan;
+                    if (!slot.ChoiceTookEffect && !slot.BuildDelivered(plan.EngineId)) waiting = plan;
                 }
                 if (waiting == null) return null;
                 if (clock.Elapsed >= _buildWait)
@@ -871,7 +872,10 @@ namespace JJFlexWpf
             {
                 var slot = chain.SlotOf(plan.Family);
                 var bank = slot.RunningBank;
-                if (bank == null || slot.RunningEngineId != plan.EngineId)
+                // With its hardware away the engine that stands in for it is what goes
+                // on the air (#768), so it is what is heard here.
+                string ran = slot.StandInEngineId is { Length: > 0 } other ? other : plan.EngineId;
+                if (bank == null || slot.RunningEngineId != ran)
                 {
                     parts.Add(plan.Family + " " + plan.EngineId + ": no bank ran (running '" + slot.RunningEngineId + "')");
                     verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
@@ -885,12 +889,12 @@ namespace JJFlexWpf
                 long expectedLate = ExpectedLate(bank);
                 bool complete = bank.EngineFrames == buffers && bank.LateFrames == expectedLate
                                 && bank.FallbackFrames == 0 && bank.LatchedFrames == 0;
-                parts.Add(EngineTimings.MayBeShared(plan.EngineId)
+                parts.Add(EngineTimings.MayBeShared(ran)
                     ? string.Format(CultureInfo.InvariantCulture,
                         "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
-                        plan.Family, plan.EngineId, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
+                        plan.Family, ran, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
                         bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples)
-                    : plan.Family + " " + plan.EngineId + (complete ? ": complete (" : ": not complete (") + EngineTimings.Note + ")");
+                    : plan.Family + " " + ran + (complete ? ": complete (" : ": not complete (") + EngineTimings.Note + ")");
                 if (!complete) verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
             }
             if (latencyMoved && verdict == null)

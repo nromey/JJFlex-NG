@@ -92,7 +92,7 @@ public sealed class NvidiaFiguresTests
         Assert.Contains("nvidia_afx: FellBehind (", Line(Id), StringComparison.Ordinal);
     }
 
-    /// <summary>What an over and an audition write: no engine of NVIDIA's transmits yet, and when one does its counts are left out.</summary>
+    /// <summary>What an over and an audition write: the counts of NVIDIA's engine are left out.</summary>
     [Fact]
     public void The_lines_of_an_over_and_of_an_audition()
     {

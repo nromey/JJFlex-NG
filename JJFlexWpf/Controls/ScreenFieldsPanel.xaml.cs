@@ -293,11 +293,16 @@ public partial class ScreenFieldsPanel : UserControl
 
         // Track I: wire the TX conditioning chain (noise gate + TX noise
         // reduction + residual monitor) — same lifecycle as the RX pipeline.
+        TxAudioConditioning.SelectionResult -= OnTransmitSelectionResult; // once, however often a radio is connected
+        TxAudioConditioning.SelectionResult += OnTransmitSelectionResult;
         TxAudioConditioning.Attach(rig);
 
         // Force initial poll to populate values
         PollUpdate();
     }
+
+    private void OnTransmitSelectionResult(DenoiseSelectionResult result) =>
+        Dispatcher.BeginInvoke(() => FindMainWindow()?.Noise.OnSelectionResult(result));
 
     /// <summary>
     /// An AGC field write was refused on the command loop because the AGC

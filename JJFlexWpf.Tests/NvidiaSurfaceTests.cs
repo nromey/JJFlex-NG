@@ -326,17 +326,20 @@ public sealed class NvidiaSurfaceTests
     }
 
     [Fact]
-    public void The_live_row_reaches_the_runtimes_answer_and_is_receive_only()
+    public void The_live_row_reaches_the_runtimes_answer_in_both_directions()
     {
         var row = new DenoiseEngineCatalog().Find(Id)!;
         Assert.NotNull(row.Factory);
-        Assert.Equal(new[] { DenoiseDirection.Receive }, row.Directions);
+        Assert.Equal(new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, row.Directions);
         Assert.Equal(NvidiaNoiseEngine.StrengthSetting, row.ReductionSetting);
         Assert.Equal(NvidiaNoiseEngine.SettingDescriptors, row.Settings);
         NvidiaRuntime.Default.Look("a test");
         Assert.Equal(Unavailability.NoSupportedGpu, row.Availability()); // the test run's computer has no card
-        using var engine = row.Factory!(new Dictionary<string, EngineSettingValue>(), DenoiseDirection.Receive);
-        Assert.Equal(Unavailability.NoSupportedGpu, Assert.IsType<NvidiaNoiseEngine>(engine).Unavailability);
+        foreach (var direction in row.Directions)
+        {
+            using var engine = row.Factory!(new Dictionary<string, EngineSettingValue>(), direction);
+            Assert.Equal(Unavailability.NoSupportedGpu, Assert.IsType<NvidiaNoiseEngine>(engine).Unavailability);
+        }
         Assert.Null(DenoiseEngineCatalog.ExpectedEngineDelayMs(Id, null));
     }
 

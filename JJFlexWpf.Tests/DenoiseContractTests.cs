@@ -26,8 +26,7 @@ public sealed class DenoiseContractTests
             Assert.NotEqual(entry.LabelKey, Lexicon.Get(entry.LabelKey));
             Assert.NotEmpty(entry.Directions);
             if (entry.Side == DenoiseSide.Pc) Assert.NotNull(entry.Family);
-            // NVIDIA noise reduction is receive only until its transmit half is proven (#768, step 6).
-            if (entry.Side == DenoiseSide.Radio || entry.Id is "spectral_capture" or "nvidia_afx")
+            if (entry.Side == DenoiseSide.Radio || entry.Id == "spectral_capture")
                 Assert.Equal(new[] { DenoiseDirection.Receive }, entry.Directions);
             else Assert.Contains(DenoiseDirection.Transmit, entry.Directions);
         }
