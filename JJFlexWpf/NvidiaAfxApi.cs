@@ -82,7 +82,7 @@ namespace JJFlexWpf
         };
 
         /// <summary>The helpers runtime 1.6.1.2 has beside it: one that is missing there can still come from elsewhere.</summary>
-        private static readonly string[] HelperNames =
+        internal static readonly string[] HelperNames =
             { "cublas64_12.dll", "cublasLt64_12.dll", "cufft64_11.dll", "libcrypto-3-x64.dll", "nvinfer_10.dll", "nvrtc64_120_0.dll" };
 
         /// <summary>
