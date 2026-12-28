@@ -299,8 +299,8 @@ public sealed class NvidiaRealRuntimeTests
                 Assert.True(Offline(engine, audio, new float[audio.Length]) == 0, "a frame had no answer");
                 Healthy(b, engine);
             }
-            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref b.Computer.Destroyed) == i, 20_000), "the effect was not destroyed");
-            Assert.Equal(i, b.Computer.Created);
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref b.Computer.Destroyed) == 2 * i, 20_000), "an effect was not destroyed");
+            Assert.Equal(2 * i, b.Computer.Created);        // one to measure its delay on, and the one that ran
         }
         using var process = Process.GetCurrentProcess();
         var modules = process.Modules.Cast<ProcessModule>().Select(m => m.FileName).ToArray();
@@ -459,6 +459,89 @@ public sealed class NvidiaRealRuntimeTests
             Assert.True(Math.Abs(heard - engine.LatencySamples) <= 1, "after many resets what comes out is not as late as the engine says");
         }
         Assert.True(found * 2 > asked, "after many resets the delay could not be told in most of the voice");
+    }
+
+    /// <summary>
+    /// What the model heard before the first live frame must not make it cut the voice:
+    /// the first five seconds of a recording off the air, through a new engine, and
+    /// through one that has run and was reset, have no more silent tenths of a second in
+    /// them than through an effect with nothing before it.
+    /// </summary>
+    [Fact]
+    public void The_first_seconds_are_not_cut_more_than_by_an_effect_with_nothing_before_it()
+    {
+        if (Begin("9-first-seconds") is not { } b) return;
+        const int Tenth = Rate / 10, Tenths = 50, Clearly = 5;
+        var recordings = Material(b, 6).Where(r => r.Name != "reference-voice").ToArray();
+        Assert.True(recordings.Length > 0, "there is no recording in the input folder");
+        Assert.All(recordings, r => Assert.True(r.Audio.Length >= 6 * Rate, r.Name + " is shorter than six seconds"));
+        var voice = Mono48k(ReferenceVoice.FilePath, 3);
+        var found = Need(b.Runtime);
+        var api = b.Computer.LoadRuntime(found.LibraryPath!);
+        var worse = new List<string>();
+        foreach (var (name, audio) in recordings)
+        {
+            // How many tenths come out 40 dB or more under what went in, of those that had something in them.
+            int Silent(float[] output, int delay)
+            {
+                int count = 0;
+                for (int t = 0; t < Tenths; t++)
+                {
+                    double given = Rms(audio.AsSpan(t * Tenth, Tenth));
+                    if (given > 1e-6 && Rms(output.AsSpan(t * Tenth + delay, Tenth)) < 0.01 * given) count++;
+                }
+                return count;
+            }
+            var ours = new float[audio.Length];
+            var after = new float[audio.Length];
+            int latency;
+            using (var engine = b.Engine(wait: true))
+            {
+                latency = engine.LatencySamples;
+                Assert.True(Offline(engine, audio, ours) == 0, name + ": a frame had no answer");
+                Assert.True(Offline(engine, voice, new float[voice.Length]) == 0, "a frame had no answer");
+                engine.Reset();
+                Assert.True(Offline(engine, audio, after) == 0, name + ": a frame had no answer after a reset");
+                Healthy(b, engine);
+            }
+            var fresh = Bare(api, found.ModelPath!, audio);
+            int most = Silent(fresh, latency - Frame), now = Silent(ours, latency), reset = Silent(after, latency);
+            b.Note($"{name}: of the first {Tenths} tenths of a second, silent: {now} through a new engine, {reset} after a reset, {most} through an effect with nothing before it");
+            Write(b, name + "-first-new", ours);
+            Write(b, name + "-first-reset", after);
+            Write(b, name + "-first-bare", fresh);
+            if (now > most + Clearly) worse.Add(name + " through a new engine");
+            if (reset > most + Clearly) worse.Add(name + " after a reset");
+        }
+        Assert.True(worse.Count == 0, "clearly more of it was cut than by an effect with nothing before it: " + string.Join(", ", worse));
+    }
+
+    /// <summary>Audio through an effect made here and given nothing before it, at full strength; what comes out is as late as the model makes it.</summary>
+    private static float[] Bare(NvidiaAfxApi api, string model, float[] audio)
+    {
+        static void Done(int status, string what) => Assert.True(status == NvidiaAfxApi.Success, what + " failed: status " + status);
+        var output = new float[audio.Length];
+        float[] from = GC.AllocateArray<float>(Frame, pinned: true), to = GC.AllocateArray<float>(Frame, pinned: true);
+        IntPtr[] froms = GC.AllocateArray<IntPtr>(1, pinned: true), tos = GC.AllocateArray<IntPtr>(1, pinned: true);
+        froms[0] = Marshal.UnsafeAddrOfPinnedArrayElement(from, 0);
+        tos[0] = Marshal.UnsafeAddrOfPinnedArrayElement(to, 0);
+        Done(api.Create(NvidiaAfxApi.Denoiser, out var effect), "creating the bare effect");
+        try
+        {
+            Done(api.SetString(effect, NvidiaAfxApi.ModelPath, model), "setting its model");
+            Done(api.SetU32(effect, NvidiaAfxApi.UseDefaultGpu, 1), "letting it choose the card");
+            Done(api.SetFloat(effect, NvidiaAfxApi.Intensity, 1), "setting its strength");
+            Done(api.Load(effect), "loading it");
+            for (int at = 0; at < audio.Length; at += Frame)
+            {
+                Array.Copy(audio, at, from, 0, Frame);
+                Done(api.Run(effect, Marshal.UnsafeAddrOfPinnedArrayElement(froms, 0), Marshal.UnsafeAddrOfPinnedArrayElement(tos, 0), Frame, 1), "a frame of it");
+                Array.Copy(to, 0, output, at, Frame);
+            }
+        }
+        finally { api.Destroy(effect); }
+        GC.KeepAlive(from); GC.KeepAlive(to); GC.KeepAlive(froms); GC.KeepAlive(tos);
+        return output;
     }
 
     [Fact]

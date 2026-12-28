@@ -29,6 +29,7 @@ public sealed class NvidiaNoiseEngineTests
         _runtime = _afx.Computer(out _computer);
     }
 
+    private static readonly Dictionary<string, EngineSettingValue> Full = new() { [NvidiaNoiseEngine.StrengthSetting] = new(1) };
     private static readonly NvidiaLimits Short = new(TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(300));
 
     private NvidiaNoiseEngine Make(double? strength = null, bool wait = false, NvidiaLimits? limits = null, IOffAudioScheduler? events = null, int behind = 1) =>
@@ -56,10 +57,12 @@ public sealed class NvidiaNoiseEngineTests
         private readonly List<float> _given = new();
         private readonly float[] _out = new float[Frame];
         private readonly int _memory;
+        private readonly int _plain;
         private int _from;
         public int Answers, Late;
         /// <param name="memory">How much further back the stand-in remembers faintly (<see cref="PretendNvidiaRuntime.Memory"/>).</param>
-        public Timeline(NvidiaNoiseEngine engine, int memory = 0) => (_engine, _memory) = (engine, memory);
+        public Timeline(NvidiaNoiseEngine engine, int memory = 0) =>
+            (_engine, _memory, _plain) = (engine, memory, PlainAtFirst(engine.LatencySamples - Frame));
         /// <summary>From here on nothing given before may be heard.</summary>
         public void Reset() { _engine.Reset(); _from = _given.Count; }
         public bool Next()
@@ -72,7 +75,9 @@ public sealed class NvidiaNoiseEngineTests
             float At(int i) => i < _from ? 0 : _given[i];
             for (int i = 0; i < Frame; i++)
             {
-                float expected = At(start + i) + (_memory == 0 ? 0 : PretendNvidiaRuntime.Faintness * At(start + i - _memory));
+                // The first answers of a new or reset model are the plain signal: they have no trace of anything.
+                bool plain = _given.Count / Frame - 2 < _from / Frame + _plain;
+                float expected = At(start + i) + (_memory == 0 || plain ? 0 : PretendNvidiaRuntime.Faintness * At(start + i - _memory));
                 if (Math.Abs(expected - _out[i]) > 1e-6) Assert.Fail($"frame {_given.Count / Frame - 1}, sample {i}: {_out[i]}, not {expected}");
             }
             return true;
@@ -83,6 +88,88 @@ public sealed class NvidiaNoiseEngineTests
             int until = Answers + answers;
             PretendNvidiaRuntime.Until(() => { Next(); return Answers >= until; }, answers + " answers");
         }
+    }
+
+    /// <summary>How many answers are the plain signal at the same delay after a start or a reset, so that nothing of the noise the model was woken with is heard.</summary>
+    private static int PlainAtFirst(int own) => (own + Frame - 1) / Frame + NvidiaNoiseEngine.FramesRemembered;
+
+    /// <summary>Not silence, and quieter than anything a radio or a microphone gives.</summary>
+    private static bool IsQuietNoise(float[] frame) => frame.Distinct().Count() > Frame / 2 && frame.All(v => Math.Abs(v) < 0.01f);
+
+    // ── What the live effect has heard ──
+
+    /// <summary>
+    /// A model that has heard clean speech, or digital silence, takes what the radio
+    /// gives it afterwards for noise and cuts the voice. So the
+    /// effect that goes live is not the one the delay was measured on, and has heard only
+    /// quiet noise. None of that is heard, at any strength.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(700, 1)]
+    [InlineData(960, 2)]
+    public void The_effect_that_goes_live_has_heard_no_speech_and_no_silence(int own, int behind)
+    {
+        (_afx.Delay, _afx.Memory) = (own, 960);
+        using var engine = Make(strength: 0, wait: true, behind: behind);
+        Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
+        var live = _afx.EffectsInOrder[^1];
+        Assert.NotEmpty(live.Fed);
+        Assert.All(live.Fed, f => Assert.True(IsQuietNoise(f)));
+        // Positive control: the one the delay was measured on did hear speech, and it is gone.
+        var measured = _afx.EffectsInOrder[0];
+        Assert.Contains(measured.Fed, f => f.Any(v => Math.Abs(v) > 0.05f));
+        Assert.True(measured.Destroyed);
+        Assert.Equal((1, 2, 0), (_afx.Alive, _afx.Created, _afx.Silences));
+        Assert.Equal(behind * Frame + own, engine.LatencySamples);
+
+        // And with silence given to it, nothing at all comes out.
+        var output = new float[Frame];
+        for (int i = 0; i < 40; i++)
+        {
+            Assert.True(engine.ProcessFrame(new float[Frame], output));
+            Assert.All(output, v => Assert.Equal(0, v));
+        }
+    }
+
+    /// <summary>The same after a reset, and after the effect was built again: quiet noise and never silence goes through the model, and none of it is heard.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Nor_has_it_after_a_reset_or_a_graphics_fault(bool fault)
+    {
+        _afx.Memory = 960;
+        using var engine = Make(strength: 0, wait: true);
+        var output = new float[Frame];
+        var loud = Enumerable.Repeat(0.5f, Frame).ToArray();
+        for (int i = 0; i < 20; i++) engine.ProcessFrame(loud, output);
+        int delay = engine.LatencySamples, already = _afx.EffectsInOrder[^1].Fed.Count, created = _afx.Created;
+        if (fault) { int at = _afx.Runs + 1; _afx.OnRun = n => n == at ? NvidiaAfxApi.GraphicsFault : 0; engine.ProcessFrame(loud, output); already = 0; }
+        else engine.Reset();
+        for (int i = 0; i < 10; i++) engine.ProcessFrame(loud, output);
+        var live = _afx.EffectsInOrder[^1];
+        var fed = live.Fed.Skip(already).ToArray();
+        int noise = fed.TakeWhile(IsQuietNoise).Count();
+        Assert.True(noise >= PlainAtFirst(_afx.Delay), noise + " frames of noise");
+        Assert.All(fed.Skip(noise), f => Assert.Equal(0.5f, f[0]));
+        Assert.Equal(0, _afx.Silences);
+        Assert.Equal(created + (fault ? 1 : 0), _afx.Created);
+        Assert.Equal(delay, engine.LatencySamples);
+        for (int i = 0; i < 20; i++) engine.ProcessFrame(loud, output);
+        Assert.All(output, v => Assert.Equal(0.5f + 0.5f * PretendNvidiaRuntime.Faintness, v, 5));
+    }
+
+    /// <summary>Four fifths, on receive and on transmit, for an engine nobody has set. Its delay is measured at full strength all the same.</summary>
+    [Fact]
+    public void Nobody_having_set_it_the_strength_is_four_fifths()
+    {
+        Assert.Equal(0.8, Assert.Single(NvidiaNoiseEngine.SettingDescriptors).Default.Number);
+        var given = new List<float>();
+        using var engine = Make(wait: true);
+        Assert.Equal(0.8, engine.GetSetting(NvidiaNoiseEngine.StrengthSetting).Number);
+        Assert.Equal((1f, 0.8f), (_afx.EffectsInOrder[0].Strength, _afx.EffectsInOrder[^1].Strength));
+        using var set = Make(strength: 1, wait: true);
+        Assert.Equal(1f, _afx.EffectsInOrder[^1].Strength);
     }
 
     // ── Health ──
@@ -109,7 +196,8 @@ public sealed class NvidiaNoiseEngineTests
         {
             float remembered = memory == 0 || i < late + memory ? 0 : PretendNvidiaRuntime.Faintness * input[i - late - memory];
             // Of the speech its delay was measured with nothing is left, not even faintly.
-            Assert.Equal(i < late ? 0 : (input[i - late] + remembered) * 0.5f, output[i], 6);
+            bool plain = i / Frame - behind < PlainAtFirst(own);
+            Assert.Equal(i < late ? 0 : plain ? input[i - late] : (input[i - late] + remembered) * 0.5f, output[i], 6);
         }
     }
 
@@ -126,7 +214,7 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(0, bank.FallbackFrames);
         Assert.Equal(200, bank.EngineFrames);
         Assert.Equal(Frame + _afx.Delay, bank.EngineLatencySamples);
-        Assert.Equal(2, _afx.Created); // one effect per channel
+        Assert.Equal(2, _afx.Alive); // one effect per channel
     }
 
     [Fact]
@@ -140,7 +228,7 @@ public sealed class NvidiaNoiseEngineTests
             engine.TrySetSetting(NvidiaNoiseEngine.StrengthSetting, new(0.5));
             for (int i = 0; i < 20; i++) engine.ProcessFrame(a, a.ToArray());
         }
-        PretendNvidiaRuntime.Until(() => _afx.Destroyed == 1, "the effect to be destroyed");
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed");
         Assert.Single(_afx.Threads);
         Assert.DoesNotContain(Environment.CurrentManagedThreadId, _afx.Threads.Keys);
         Assert.Equal(0, _afx.UnknownEffect);
@@ -154,7 +242,7 @@ public sealed class NvidiaNoiseEngineTests
     {
         using var engine = Make(strength: 0, wait: true);
         int Given() { lock (_afx.Calls) return _afx.Calls.Count(c => c.StartsWith("intensity_ratio", StringComparison.Ordinal)); }
-        Assert.Equal(0, _afx.Effects.Single().Strength);    // built at the strength it was given, though its delay is measured at full
+        Assert.Equal(0, _afx.EffectsInOrder[^1].Strength);    // built at the strength it was given, though its delay is measured at full
         int given = Given();
         var ones = Enumerable.Repeat(0.5f, Frame).ToArray();
         var output = new float[Frame];
@@ -172,7 +260,7 @@ public sealed class NvidiaNoiseEngineTests
     }
 
     /// <summary>
-    /// The runtime's own reset is never used (it is faulty): silence goes through the
+    /// The runtime's own reset is never used (it is faulty): quiet noise goes through the
     /// model instead. Nothing of the sound before is left, not even faintly, and
     /// the delay is the one there was, however often it is done.
     /// </summary>
@@ -216,16 +304,18 @@ public sealed class NvidiaNoiseEngineTests
         var output = new float[Frame];
         for (int i = 0; i < 10; i++) engine.ProcessFrame(loud, output);
         Assert.Equal(0.9f, output[0], 6);                   // positive control: the loud frames were coming out
-        int silences = _afx.Silences;
+        int runs = _afx.Runs;
         engine.Reset();
         Assert.True(engine.ProcessFrame(quiet, output));
         Assert.All(output, v => Assert.Equal(0, v));        // as a new engine: silence first, not the last loud frame
         Assert.True(engine.ProcessFrame(quiet, output));
         Assert.All(output, v => Assert.Equal(0.1f, v, 6));
-        int once = _afx.Silences - silences;
+        PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "both frames to be run");
+        int once = _afx.Runs - runs - 2;
         Assert.True(once > 0);
         for (int i = 0; i < 10; i++) engine.ProcessFrame(quiet, output);
-        Assert.Equal(once, _afx.Silences - silences);       // once, not before every frame
+        PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "the frames to be run");
+        Assert.Equal(once, _afx.Runs - runs - 12);          // once, not before every frame
     }
 
     // ── The audio thread ──
@@ -279,11 +369,11 @@ public sealed class NvidiaNoiseEngineTests
             Assert.Equal(Unavailability.InitFailed, _runtime.Probe());
             Assert.False(engine.ProcessFrame(input, output));
             engine.Dispose();                                 // returns, and leaves the stuck effect alone
-            Assert.Equal(0, _afx.Destroyed);
+            Assert.Equal(1, _afx.Alive);
         }
         finally { stuck.Set(); }
         PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed once the call came back");
-        Assert.Equal(1, _afx.Destroyed);
+        Assert.Equal(2, _afx.Destroyed);                      // and the one its delay was measured on
         Assert.Equal(0, _afx.DestroyedTwice);
     }
 
@@ -354,7 +444,7 @@ public sealed class NvidiaNoiseEngineTests
     public void In_a_bank_nothing_from_before_a_stop_is_heard_after_it_however_long_the_model_remembers(int own, int behind)
     {
         var card = new PretendNvidiaRuntime { Delay = own, Memory = 2 * Frame };
-        using var bank = new PerChannelDenoiserBank(() => new NvidiaNoiseEngine(card.Computer(out _), options: new() { WaitForAnswers = true, FramesBehind = behind }), 1);
+        using var bank = new PerChannelDenoiserBank(() => new NvidiaNoiseEngine(card.Computer(out _), Full, new() { WaitForAnswers = true, FramesBehind = behind }), 1);
         int delay = behind * Frame + own;
         var buffer = new float[Frame];
         void Play(int frames, float level) { for (int b = 0; b < frames; b++) { Array.Fill(buffer, level); bank.Process(buffer, 1f); } }
@@ -395,7 +485,7 @@ public sealed class NvidiaNoiseEngineTests
         using var stuck = new ManualResetEventSlim(true);
         card.OnRun = _ => { stuck.Wait(); return 0; };
         NvidiaNoiseEngine engine = null!;
-        using var bank = new PerChannelDenoiserBank(() => engine = new NvidiaNoiseEngine(card.Computer(out _), options: new() { FramesBehind = behind }), 1) { LatchFallback = true };
+        using var bank = new PerChannelDenoiserBank(() => engine = new NvidiaNoiseEngine(card.Computer(out _), Full, new() { FramesBehind = behind }), 1) { LatchFallback = true };
         var buffer = new float[Frame];
         void Play(float level)
         {
@@ -474,8 +564,8 @@ public sealed class NvidiaNoiseEngineTests
         int fault = _afx.Runs + 5;
         _afx.OnRun = n => n == fault ? NvidiaAfxApi.GraphicsFault : 0;
         audio.On(50);
-        Assert.Equal(2, _afx.Created);
-        Assert.Equal(1 + (own + Frame - 1) / Frame, audio.Late); // the lost frame, and as many as its own delay takes to fill
+        Assert.Equal((3, 1), (_afx.Created, _afx.Alive));
+        Assert.Equal(1 + PlainAtFirst(own), audio.Late); // the lost frame, and as many as it takes until the noise it was woken with is gone
     }
 
     [Theory]
@@ -685,8 +775,8 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(1, _afx.Alive);                         // the one being loaded
         slow.Set();
         PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the second effect to be destroyed");
-        Assert.Equal(2, _afx.Created);
-        Assert.Equal(2, _afx.Destroyed);
+        Assert.Equal(3, _afx.Created);                       // one for measuring, one that ran, one after the fault
+        Assert.Equal(3, _afx.Destroyed);
         Assert.Equal(0, _afx.DestroyedTwice);
         Assert.Equal(Unavailability.None, _runtime.Probe()); // ending it is not a failure
     }
@@ -706,6 +796,21 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Contains("status " + status, engine.UnavailabilityDetail);
         PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the refused effect to be destroyed");
         Assert.Equal(1, _afx.Destroyed);
+    }
+
+    /// <summary>The same when it is the second load, of the effect that would go live, that is refused.</summary>
+    [Theory]
+    [InlineData(11, Unavailability.GpuTooOld)]
+    [InlineData(12, Unavailability.NoSupportedGpu)]
+    [InlineData(8, Unavailability.InitFailed)]
+    public void A_refusal_of_the_effect_that_would_go_live_gives_the_true_reason_too(int status, Unavailability reason)
+    {
+        _afx.OnLoad = () => _afx.Loads == 2 ? status : 0;
+        using var engine = Make();
+        Assert.False(engine.IsAvailable);
+        Assert.Equal(reason, engine.Unavailability);
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "both effects to be destroyed");
+        Assert.Equal((2, 0), (_afx.Destroyed, _afx.DestroyedTwice));
     }
 
     [Theory]
@@ -768,7 +873,7 @@ public sealed class NvidiaNoiseEngineTests
         using var engine = Make(strength: 0.5);
         int fault = _afx.Runs + 5;
         _afx.OnRun = n => n == fault ? NvidiaAfxApi.GraphicsFault : 0;
-        FeedUntil(engine, () => _afx.Created == 2 && _afx.Runs > fault + 20, "the effect to be built again and to run");
+        FeedUntil(engine, () => _afx.Created == 3 && _afx.Runs > fault + NvidiaNoiseEngine.FramesOfNoise + 20, "the effect to be built again and to run");
         Assert.True(engine.IsAvailable);
         Assert.False(engine.GaveUp);
         Assert.Equal(0.5f, _afx.Effects.Single(e => !e.Destroyed).Strength);
@@ -776,7 +881,7 @@ public sealed class NvidiaNoiseEngineTests
         _afx.OnRun = n => n == second ? NvidiaAfxApi.GraphicsFault : 0;
         FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
         Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
-        Assert.Equal(2, _afx.Created);
+        Assert.Equal(3, _afx.Created);
     }
 
     [Fact]
@@ -809,7 +914,7 @@ public sealed class NvidiaNoiseEngineTests
         FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
         Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
         Assert.Contains("status 15", engine.UnavailabilityDetail);
-        Assert.Equal(1, _afx.Created);                        // not a graphics fault: nothing is built again
+        Assert.Equal(2, _afx.Created);                        // not a graphics fault: nothing is built again
         PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed");
     }
 

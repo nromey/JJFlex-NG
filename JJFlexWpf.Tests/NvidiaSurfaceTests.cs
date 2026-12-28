@@ -352,7 +352,7 @@ public sealed class NvidiaSurfaceTests
         var shown = r.F.Noise.Levers(Id, includeAdvanced: false);
         var strength = Assert.Single(shown);
         Assert.Equal(NvidiaNoiseEngine.StrengthSetting, strength.Key);
-        Assert.Equal(100, r.F.Noise.NumberOf(strength));
+        Assert.Equal(80, r.F.Noise.NumberOf(strength));
         var floor = r.F.Noise.Levers(Id, includeAdvanced: true).Single(l => l.Kind == NoiseLeverKind.Floor);
         Assert.True(floor.Advanced);
         Assert.Equal(0, r.F.Noise.NumberOf(floor));
@@ -361,6 +361,26 @@ public sealed class NvidiaSurfaceTests
         Assert.Equal(0.45, r.F.Pipeline.NeuralSlot.GetSetting(Id, NvidiaNoiseEngine.StrengthSetting).Number, 6);
         Assert.Equal(45, r.F.Noise.NumberOf(strength));
         Assert.Equal(21, r.F.Noise.LeverSteps(strength).Count); // 0 to 100 by 5
+    }
+
+    /// <summary>Where it starts is for whoever never set it. What somebody chose stays, also where it used to start.</summary>
+    [Theory]
+    [InlineData(null, 80)]
+    [InlineData(100, 100)]
+    [InlineData(95, 95)]
+    public void A_level_somebody_set_is_kept_and_one_nobody_set_starts_at_80(int? set, int then)
+    {
+        var config = new AudioOutputConfig();
+        using (var r = new Rig(Unavailability.None))
+        {
+            r.F.Noise.Toggle(Id, "test");
+            if (set is int percent) r.F.Noise.Set(r.F.Noise.Levers(Id, includeAdvanced: false).Single(), percent, null, "test");
+            ReceiveDenoiseConfig.Map(config, r.F.Pipeline, save: true);
+        }
+        using var again = new Rig(Unavailability.None);
+        ReceiveDenoiseConfig.Map(config, again.F.Pipeline, save: false);
+        Assert.Equal(Id, again.F.Pipeline.NeuralSlot.ChosenEngineId);
+        Assert.Equal(then, again.F.Noise.NumberOf(again.F.Noise.Levers(Id, includeAdvanced: false).Single()));
     }
 
     // ── A real engine, over the pretend runtime, in the receive pipeline ──
@@ -521,7 +541,7 @@ public sealed class NvidiaSurfaceTests
         };
         var live = Live(runtime);
         var ready = new ManualResetEventSlim();
-        var row = live with { Factory = (initial, direction) => { var e = live.Factory!(initial, direction); if (afx.Created == 2) { Volatile.Write(ref allowed, afx.Runs); ready.Set(); } return e; } };
+        var row = live with { Factory = (initial, direction) => { var e = live.Factory!(initial, direction); if (afx.Created == 4) { Volatile.Write(ref allowed, afx.Runs); ready.Set(); } return e; } };
         var other = new DenoiseEngineEntry("a", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
             (_, _) => new AlignedSwitchTests.DelayGainEngine("a", 480, 1f), () => Unavailability.None);
         using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { row, other }), 0, writer);

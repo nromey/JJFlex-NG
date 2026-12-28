@@ -21,6 +21,9 @@ internal sealed class PretendNvidiaRuntime
         public string Model = "";
         public bool Loaded, Destroyed;
         public readonly Queue<float> Line = new(), Faint = new();
+        /// <summary>What it was given, frame by frame, as far as <see cref="Remembered"/> frames.</summary>
+        public readonly List<float[]> Fed = new();
+        internal const int Remembered = 2000;
     }
 
     private readonly ConcurrentDictionary<IntPtr, Effect> _effects = new();
@@ -45,6 +48,8 @@ internal sealed class PretendNvidiaRuntime
     public readonly List<string> Calls = new();
     public readonly ConcurrentDictionary<int, byte> Threads = new();
     public IEnumerable<Effect> Effects => _effects.Values;
+    /// <summary>In the order they were made.</summary>
+    public Effect[] EffectsInOrder => _effects.OrderBy(e => e.Key.ToInt64()).Select(e => e.Value).ToArray();
     public int Alive => _effects.Values.Count(e => !e.Destroyed);
 
     private Effect Note(string call, IntPtr handle)
@@ -103,6 +108,7 @@ internal sealed class PretendNvidiaRuntime
             var frame = new float[samples];
             Marshal.Copy(Marshal.ReadIntPtr(input), frame, 0, frame.Length);
             if (Array.TrueForAll(frame, v => v == 0)) Interlocked.Increment(ref Silences);
+            lock (e.Fed) if (e.Fed.Count < Effect.Remembered) e.Fed.Add((float[])frame.Clone());
             for (int i = 0; i < frame.Length; i++)
             {
                 e.Line.Enqueue(frame[i]);

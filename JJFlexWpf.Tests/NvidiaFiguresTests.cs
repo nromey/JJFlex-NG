@@ -494,6 +494,73 @@ public sealed class NvidiaFiguresTests
         else Assert.Contains(EngineTimings.Note, after, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The app's own order, as its log had it on the bench: connected with the slot off
+    /// and the engine every slot starts with in it, NVIDIA's chosen only at the first press
+    /// or saved from the last time, and the first plan made of what the others are
+    /// expected to have. At the press that other engine still runs, so the turning on may
+    /// give the delay that one is held to. NVIDIA's own is in no line, its samples or its
+    /// milliseconds.
+    /// </summary>
+    [Theory]
+    [InlineData(Other, false, false)]
+    [InlineData(Other, true, false)]
+    [InlineData(Other, true, true)]
+    [InlineData(Id, false, false)]
+    [InlineData(Id, true, false)]
+    [InlineData(Id, true, true)]
+    public void The_first_press_after_a_connect_gives_no_delay_of_NVIDIAs(string saved, bool favourite, bool known)
+    {
+        const int Own = 4511;       // 94.0 ms, and below what is left out of a shared delay
+        // Chosen at the press, it loads for longer than the turning on takes.
+        using var loaded = new ManualResetEventSlim(saved == Id);
+        DenoiseEngineEntry Row(string id, int own) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+            (_, _) => { if (id == Id) loaded.Wait(20_000); return new AlignedSwitchTests.DelayGainEngine(id, own, 1f); }, () => Unavailability.None);
+        SharedDelayPlan Plan(int? nvidias) => ReceiveSharedDelay.PlanFor((favourite ? new[] { Other, "b", Id } : new[] { Other, "b" }).Select(m => new ReceiveSharedDelay.Member(m, null)),
+            m => m.EngineId switch { Other => 960, "b" => 3408, _ => nvidias }, out _);
+        string log = Written(() =>
+        {
+            using var writer = new SettledOffAudioWriter();
+            using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { Row(Other, 960), Row("b", 3408), Row(Id, Own) }), 0, writer);
+            var slot = pipeline.NeuralSlot;
+            slot.ShifterOverrideForTest = true;
+            slot.MuteOverrideForTest = false;
+            slot.SharedPlan = Plan(known ? Own : null);
+            int at = 0;
+            void Feed(Func<bool> until, int least)
+            {
+                var audio = new float[960];
+                long due = Environment.TickCount64 + 20_000;
+                for (int n = 0; n < least || !until(); n++)
+                {
+                    Assert.True(Environment.TickCount64 < due, "the slot never got there");
+                    for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at / 8388608f;
+                    pipeline.Process(audio);
+                    writer.Settle();
+                    if (n % 20 == 0) Thread.Sleep(1);
+                }
+            }
+            if (saved == Id) Assert.True(slot.Select(Id, out _));
+            Feed(() => true, 200);                              // connected, and off
+            Assert.Equal((Other, ""), (slot.RunningEngineId, slot.ProcessingEngineId));
+            Trace.WriteLine("PcDenoiseSlot: PRESS");
+            if (saved != Id) Assert.True(slot.Select(Id, out _));
+            slot.Enabled = true;
+            if (saved != Id) Feed(() => slot.ProcessingEngineId == Other && !slot.TurningForTest, 200);
+            loaded.Set();
+            Feed(() => slot.RunningEngineId == Id && slot.ProcessingEngineId == Id && !slot.DrainingForTest && !slot.TurningForTest, 200);
+            slot.SharedPlan = Plan(Own);                        // it has run, so its delay is known
+            Feed(() => !slot.DrainingForTest, 200);
+            slot.Enabled = false;
+            Feed(() => !slot.DrainingForTest && !slot.TurningForTest, 200);
+        });
+        string[] lines = log[log.IndexOf("PcDenoiseSlot: PRESS", StringComparison.Ordinal)..].Split('\n').Where(l => l.Contains("PcDenoiseSlot: Neural", StringComparison.Ordinal)).ToArray();
+        Assert.Contains(lines, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
+        Assert.All(new[] { Own.ToString(System.Globalization.CultureInfo.InvariantCulture), "94.0" }, f => Assert.DoesNotContain(f, log, StringComparison.Ordinal));
+        // A turning on with a figure is the other engine's, held to a delay that is nobody's but the others'.
+        if (saved == Other) Assert.Equal(!known, lines.Any(l => l.Contains("turned on, the dry signal grown to 3408 samples", StringComparison.Ordinal)));
+    }
+
     /// <summary>With no shared delay at all: the slot is held to nothing, and the engine's own delay is what its lines give.</summary>
     [Fact]
     public void The_receive_slot_turning_on_and_off_with_only_the_engines_own_delay() => OnlyTheOthersFigures(id => Written(() =>
