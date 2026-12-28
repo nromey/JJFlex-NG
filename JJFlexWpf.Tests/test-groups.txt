@@ -160,6 +160,7 @@ JJFlexWpf.Tests.LayerKeyListTests : keys-and-tuning
 JJFlexWpf.Tests.LayerKeyListWindowTests : needs-a-window
 JJFlexWpf.Tests.LayerNearMissTests : needs-a-window
 JJFlexWpf.Tests.LayerOutsideItsWindowTests : keys-and-tuning
+JJFlexWpf.Tests.LayerSliceJumpSentenceTests : keys-and-tuning
 JJFlexWpf.Tests.LayerWindowRealizedTests : needs-a-window
 JJFlexWpf.Tests.LayerWindowSessionTests : keys-and-tuning
 JJFlexWpf.Tests.LeaderFocusLossTests : transmit-safety
