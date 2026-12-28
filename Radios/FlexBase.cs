@@ -2698,6 +2698,9 @@ namespace Radios
             // Nor an open an earlier connection committed (repair round 7):
             // an Escape during this one's dial must be heard.
             ForgetOpenCommit();
+            // Nor an earlier connect the operator cancelled on this same rig:
+            // a teardown of THIS connect is only quiet for its own cancel.
+            lock (_openDecisionGate) _operatorCancelledThisConnect = false;
 
             // Fresh connection, fresh client identity: the previous session's
             // local-PTT observation must not vouch for this one.
@@ -3982,6 +3985,7 @@ namespace Radios
             lock (_openDecisionGate)
             {
                 _cancelRequested = false;
+                _operatorCancelledThisConnect = false;
                 _openCommitted = false;
             }
             // But not the ATTEMPT's (#1405, #1436, repair round 5; Codex's
@@ -3995,6 +3999,7 @@ namespace Radios
             if (AttemptCancelledElsewhere())
             {
                 _cancelRequested = true;
+                lock (_openDecisionGate) _operatorCancelledThisConnect = true;
                 Tracing.TraceLine("Start: the operator cancelled this connect attempt before the open began; it ends as cancelled", TraceLevel.Info);
             }
 
@@ -4332,6 +4337,10 @@ namespace Radios
         /// </summary>
         public void Disconnect()
         {
+            // A connect the operator cancelled, asked before anything below: this
+            // method raises the cancel flag itself, so asked any later every
+            // disconnect would look cancelled and none would be said.
+            bool cancelledConnect = TearingDownACancelledConnect();
             Tracing.TraceLine("Disconnect:" + (string)((theRadio == null) ? "null" : theRadio.Serial), TraceLevel.Info);
             // The session's last speech counts, before the radio goes (#506).
             Speech.SpeechTally.Shared.Write("disconnect");
@@ -4510,7 +4519,14 @@ namespace Radios
             // unexpected drops (onRadioConnectedChanged when this rig's own
             // connection falls from external causes) get a different signal —
             // see project_stuck_modal_escape_design.md.
-            if (!SuppressSpeech)
+            //
+            // Not after a connect the operator cancelled: it never opened, the
+            // cancel has its own sentence, held for the return when they have
+            // switched away, and nothing is said over another program (ruled
+            // by Noel 2026-12-27). The Morse sign-off below is the same news.
+            if (cancelledConnect)
+                Tracing.TraceLine("Disconnect: the operator cancelled this connect before it opened; its own sentence says so, and no disconnect is announced", TraceLevel.Info);
+            if (!SuppressSpeech && !cancelledConnect)
             {
                 string msg = Lexicon.Get("connect.disconnect.announcement", ScreenReaderOutput.CurrentVerbosity);
                 // INTERRUPT, deliberately - and this was briefly QUEUE on
@@ -4567,7 +4583,7 @@ namespace Radios
             // already allows: a wedged audio device must never be able to stop a
             // disconnect, let alone an application exit.
             Task farewell = null;
-            if (ScreenReaderOutput.CwNotificationsEnabled)
+            if (ScreenReaderOutput.CwNotificationsEnabled && !cancelledConnect)
             {
                 farewell = ScreenReaderOutput.PlayCwSK?.Invoke();
                 // Mark SK played for this session so the app-exit Shutdown handler
@@ -6349,6 +6365,25 @@ namespace Radios
         private bool _openCommitted;
 
         /// <summary>
+        /// The OPERATOR ended this connect before it opened. Not
+        /// <see cref="_cancelRequested"/>, which <see cref="Disconnect"/> also
+        /// raises to stop a Start in flight, and which stays up until the next
+        /// Start. Cleared when a connect or an open begins. Under the gate.
+        /// </summary>
+        private bool _operatorCancelledThisConnect;
+
+        /// <summary>
+        /// The radio being let go of belongs to a connect the operator cancelled
+        /// before it opened, by this rig's Escape or its attempt's: that has its
+        /// own sentence, so a disconnect is not announced over it.
+        /// </summary>
+        private bool TearingDownACancelledConnect()
+        {
+            lock (_openDecisionGate)
+                return !_openCommitted && (_operatorCancelledThisConnect || AttemptCancelledElsewhere());
+        }
+
+        /// <summary>
         /// A local auto-connect's "Connected", owed to its open's successful
         /// commit (#1405, #1436, repair round 8): the transport coming up is
         /// not the open, which an Escape can still cancel. Null when none.
@@ -6377,6 +6412,7 @@ namespace Radios
                 if (_cancelRequested || AttemptCancelledElsewhere() || !AttemptAgreesToCommit())
                 {
                     _cancelRequested = true;
+                    _operatorCancelledThisConnect = true;
                     Tracing.TraceLine($"OpenCommit ({what}): the operator cancelled before the open was committed; it ends as cancelled",
                         TraceLevel.Info);
                     return false;
@@ -6420,6 +6456,7 @@ namespace Radios
                     return false;
                 }
                 _cancelRequested = true;
+                _operatorCancelledThisConnect = true;
             }
             Tracing.TraceLine("RequestCancel: cancel flag set", TraceLevel.Info);
             ConnectionProfiler.Current?.RecordEvent("cancel_requested");

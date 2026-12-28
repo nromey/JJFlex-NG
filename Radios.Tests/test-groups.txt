@@ -91,6 +91,7 @@ Radios.Tests.BoxSendTests : check-your-audio
 Radios.Tests.BuildIdentityTests : connecting
 Radios.Tests.CallsignCheckSwitchTests : facts-and-settings
 Radios.Tests.CallsignGateTests : facts-and-settings
+Radios.Tests.CancelledConnectTeardownSpeechTests : connecting
 Radios.Tests.CapabilityGateTests : connecting
 Radios.Tests.CaptureArchiveNoticeTests : facts-and-settings
 Radios.Tests.CaptureArchiveTests : facts-and-settings
