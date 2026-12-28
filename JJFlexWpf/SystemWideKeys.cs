@@ -296,6 +296,72 @@ namespace JJFlexWpf
                 unhookOnHookThread: UnhookOnHookThread);
         }
 
+        /// <summary>Asks Windows about one chord. The shipped one is <see cref="HotkeyOwnershipProbe.Probe"/>.</summary>
+        internal delegate HotkeyOwnershipProbe.Verdict AskOwner(WinFormsKeys chord, out int win32Error);
+
+        /// <summary>The keys left to another program at this start, for this run only. Never saved.</summary>
+        private static volatile SystemWideRole[] _leftAtStart = Array.Empty<SystemWideRole>();
+        private static string? _leftNotice;
+
+        /// <summary>
+        /// At start, once: a key still at its default that another program has
+        /// already reserved with Windows is left to that program for this run
+        /// (#1578; an operator's JAWS start key). A key the operator chose is
+        /// theirs, because the check at choosing told them, so it is not asked
+        /// about. When Windows cannot say, nothing changes. A second copy of
+        /// this program takes its keys with a hook, which Windows does not
+        /// report, so it never looks like another program here.
+        /// </summary>
+        /// <returns>The set to put in force. The operator's file is not touched.</returns>
+        internal static SystemWideKeySet LeaveTakenKeys(SystemWideKeySet set, AskOwner ask)
+        {
+            var left = new List<SystemWideRole>();
+            var said = new List<string>();
+            foreach (var role in SystemWideKeySet.AllRoles)
+            {
+                var chord = set.For(role);
+                if (chord == WinFormsKeys.None || !set.IsOn(role) || chord != SystemWideKeySet.Defaults.For(role)) continue;
+
+                HotkeyOwnershipProbe.Verdict verdict;
+                int error = 0;
+                try { verdict = ask(chord, out error); }
+                catch (Exception ex)
+                {
+                    verdict = HotkeyOwnershipProbe.Verdict.CouldNotCheck;
+                    Tracing.TraceLine("SystemWideKeys: asking about " + Describe(chord) + " failed: " + ex.Message, TraceLevel.Warning);
+                }
+                bool taken = verdict == HotkeyOwnershipProbe.Verdict.OwnedByAnotherProgram;
+                Tracing.TraceLine("SystemWideKeys: at start Windows says " + verdict + " for " + Describe(chord)
+                    + " (" + role + (error != 0 ? ", error " + error : "") + ")"
+                    + (taken ? "; left to the other program for this run" : ""), TraceLevel.Info);
+                if (!taken) continue;
+
+                left.Add(role);
+                said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start",
+                    ("chord", KeyManifest.FormatKey(chord)), ("role", RoleName(role))));
+            }
+            if (left.Count > 0) said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start_where"));
+
+            _leftAtStart = left.ToArray();
+            System.Threading.Volatile.Write(ref _leftNotice, left.Count > 0 ? string.Join(" ", said) : null);
+            return WithoutKeysLeftAtStart(set);
+        }
+
+        /// <summary>
+        /// <paramref name="set"/> less any key left at start and still at its
+        /// default: changing another key in Settings must not take it back.
+        /// </summary>
+        internal static SystemWideKeySet WithoutKeysLeftAtStart(SystemWideKeySet set)
+        {
+            foreach (var role in _leftAtStart)
+                if (set.For(role) == SystemWideKeySet.Defaults.For(role))
+                    set = set.With(role, WinFormsKeys.None);
+            return set;
+        }
+
+        /// <summary>What to tell the operator about the keys left at start. Given once, then null.</summary>
+        internal static string? TakeLeftNotice() => System.Threading.Interlocked.Exchange(ref _leftNotice, null);
+
         /// <summary>
         /// Put a new set of chords in force. Live, from the dialog's OK; a
         /// hold in flight keeps its key code so its release still matches.

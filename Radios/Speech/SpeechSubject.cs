@@ -677,6 +677,13 @@ namespace Radios.Speech
         public const string SystemWideKeyPicker = "system-wide-key-picker";
 
         /// <summary>
+        /// A system-wide key was left to another program at start, and where
+        /// to choose another (#1578). Said once a launch and true for all of
+        /// it, so nothing covers it.
+        /// </summary>
+        public const string SystemWideKeyLeft = "system-wide-key-left";
+
+        /// <summary>
         /// The system-wide JJ key was asked to open a layer from another
         /// program, and it did not open. One sentence, true until the operator
         /// presses the JJ key again; the next JJ key press covers it.

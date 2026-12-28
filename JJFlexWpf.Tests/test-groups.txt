@@ -315,6 +315,7 @@ JJFlexWpf.Tests.StepSizeMemoryTests : keys-and-tuning
 JJFlexWpf.Tests.StrandedTuneNoticeTests : transmit-safety
 JJFlexWpf.Tests.SweepContainmentTests : needs-a-window
 JJFlexWpf.Tests.SwitchRendersTests : noise-engines
+JJFlexWpf.Tests.SystemWideKeysAtStartTests : keys-and-tuning
 JJFlexWpf.Tests.TestGroupListTests : desk-harness
 JJFlexWpf.Tests.TrackingNotchKeepTests : keys-and-tuning
 JJFlexWpf.Tests.TransmitGainBindingTests : transmit-audio

@@ -23,6 +23,8 @@ namespace Radios
         ProfileStewardship = 0,
         /// <summary>The radio's mic-profile selection: repaired, or empty and warned about.</summary>
         MicProfileOnRadio = 1,
+        /// <summary>A system-wide key was left to the program that already has it.</summary>
+        SystemWideKeyLeft = 5,
         /// <summary>What the per-radio PC audio policy did.</summary>
         PcAudio = 2,
         /// <summary>Instrumentation running that the operator cannot see.</summary>

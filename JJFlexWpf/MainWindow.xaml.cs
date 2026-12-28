@@ -385,7 +385,7 @@ public partial class MainWindow : UserControl
             SystemWideKeys.LeaderHelpLetGo = KeyCommands.SystemWideLeaderHelpLetGo;
             Dialogs.SystemWideKeysDialog.InAppConflictsSource =
                 key => KeyCommandsRef?.DescribeBindingsOf(key) ?? Array.Empty<string>();
-            SystemWideKeys.Install(systemWide.ToKeySet(), Dispatcher);
+            SystemWideKeys.Install(SystemWideKeys.LeaveTakenKeys(systemWide.ToKeySet(), HotkeyOwnershipProbe.Probe), Dispatcher);
             SystemWideKeys.HoldKeysForLayerWindow();
         }
         catch (Exception ex)
@@ -770,10 +770,28 @@ public partial class MainWindow : UserControl
         if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn)) return false;
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
+        NoteSystemWideKeysLeft();
         return admitted;
     }
 
-    private static void NoteInstrumentationOnReturn() => NoteRunningInstrumentation(ReadRunningNotice());
+    private static void NoteInstrumentationOnReturn()
+    {
+        NoteRunningInstrumentation(ReadRunningNotice());
+        NoteSystemWideKeysLeft();
+    }
+
+    /// <summary>
+    /// A system-wide key left to another program at start is said behind
+    /// Home's arrival, once a launch (#1578). Critical, because the key will
+    /// do nothing for us and nothing else would say so.
+    /// </summary>
+    private static void NoteSystemWideKeysLeft()
+    {
+        if (SystemWideKeys.TakeLeftNotice() is not { } left) return;
+        Radios.ConnectBriefing.Current.Note(new Radios.ConnectFact(
+            Radios.ConnectFactKind.SystemWideKeyLeft, left, left,
+            Radios.VerbosityLevel.Critical, Radios.Speech.SpeechSubject.SystemWideKeyLeft));
+    }
 
     private static string? ReadRunningNotice()
     {
