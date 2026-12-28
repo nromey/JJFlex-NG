@@ -553,13 +553,16 @@ internal static class VoiceMessageSender
     /// A send keyed the radio itself: what its notice said is now known, and
     /// the three-note tone marks a key on a slice other than the selected one
     /// (#863). Its unkey plays the falling one in <see cref="Settle"/>. An error
-    /// is traced and goes no further, as in <see cref="HandOffNow"/> (#1567).
+    /// is traced and goes no further, as in <see cref="HandOffNow"/> (#1567). A
+    /// send that has already ended owes no rising tone: its falling one is past.
     /// </summary>
     private static void KeyedWithNotice(SendInfo info, TransmitSliceNotice.Notice? notice)
     {
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as in Launch
         try
         {
             TransmitSliceNotice.Keyed(notice);
+            if (!ReferenceEquals(_current, info)) return;
             // The same chirp switch push to talk's tones obey (ruled 2026-11-04 06:51).
             bool chirps = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke()?.ChirpEnabled ?? true;
             if (notice != null && TransmitSliceNotice.PlaysTones(TransmitSliceNotice.Setting, chirps, notice.Announced))
@@ -608,8 +611,9 @@ internal static class VoiceMessageSender
             KeepPausedPlace(info);
             return;
         }
+        if (!WatchFromTheKey(info, send, holds)) return;
         HandOffNow(info);
-        Launch(rig, info, send, loaded.Path, loaded.Describe(), holds);
+        Launch(info, send, loaded.Path, loaded.Describe());
     }
 
     /// <summary>
@@ -1152,9 +1156,10 @@ internal static class VoiceMessageSender
             KeepPausedPlace(info);
             return false;
         }
+        if (!WatchFromTheKey(info, send, holds)) return true;   // ended, and its holds given back
         HandOffNow(info);
         KeyedWithNotice(info, sliceNotice);
-        Launch(rig, info, send, info.Path ?? "", "box", holds);
+        Launch(info, send, info.Path ?? "", "box");
         return true;
     }
 
@@ -1162,20 +1167,88 @@ internal static class VoiceMessageSender
 
     private static string Name(SendInfo info) => info.Kind == SendKind.VoiceMessage ? info.Label : info.What;
 
-    private static void Launch(FlexBase rig, SendInfo info, VoiceMessageSend send, string path, string describe,
-        PieceHolds? holds = null)
+    /// <summary>
+    /// The first step once a send may have keyed the radio, on both roads
+    /// (#1567): it is recorded and its timer started, before anything that can
+    /// throw or wait. Until then nothing sees the recording end, nothing lets
+    /// the key go, and Escape finds nothing to stop. False when the timer could
+    /// not be started: a send nobody can watch is stopped here, its recording
+    /// ended, its own key let go, and all it held given back.
+    /// </summary>
+    /// <remarks>
+    /// The timer can tick before the steps after this one are done, if one of
+    /// them runs other work on this thread. A tick may end the send, or pause
+    /// it, so each of them asks whether this send is still the one going out.
+    /// </remarks>
+    private static bool WatchFromTheKey(SendInfo info, VoiceMessageSend send, PieceHolds holds)
     {
-        // The piece's holds: handed over by a box start, taken here otherwise.
-        // An earlier piece's are already given back by Settle; any left are a
-        // defect, and go now rather than leak.
-        ReleaseHolds(info);
-        info.Holds = holds ?? PieceHolds.Take(rig, Name(info));
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as in Launch
+        // An earlier piece's holds are already given back by Settle; any left
+        // are a defect, and go below rather than leak.
+        PieceHolds? earlier = info.Holds;
+        info.Holds = holds;
         info.TakeoverSpoken = false;
-        PttSafetyController? ptt = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke();
         _send = send;
         _current = info;
         _paused = null;
-        info.Session.Begin(send);
+        bool watched = false;
+        try
+        {
+            info.Session.Begin(send);
+            EnsureTimer();
+            watched = true;
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: " + Name(info) + " began and its timer could not be started: " + ex.Message
+                + "; it is stopped", TraceLevel.Error);
+        }
+        if (!watched)
+        {
+            try { send.Stop(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("VoiceMessageSender: stopping " + Name(info) + " failed: " + ex.Message, TraceLevel.Error);
+            }
+            try { Settle(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("VoiceMessageSender: settling " + Name(info) + " failed: " + ex.Message, TraceLevel.Error);
+            }
+        }
+        try { earlier?.Dispose(); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: an earlier piece's holds were not given back: " + ex.Message, TraceLevel.Error);
+        }
+        return watched;
+    }
+
+    /// <summary>
+    /// The rest of a send's start, once it is watched: the controller's part and
+    /// the sentence. An error here is traced and the send carries on, because it
+    /// is keyed, recorded and timed already (#1567).
+    /// </summary>
+    private static void Launch(SendInfo info, VoiceMessageSend send, string path, string describe)
+    {
+        // The radio is keyed and this thread runs the send's timer, so nothing
+        // written here waits on the log: a stalled one held back the tick that
+        // sees the send end.
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
+        bool resuming = info.Resuming;
+        info.Resuming = false;
+        try { TellAndWatch(info, send, path, describe, resuming); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: " + Name(info) + " is going out, and a step of its start failed: " + ex.Message
+                + "; the send carries on", TraceLevel.Error);
+        }
+    }
+
+    private static void TellAndWatch(SendInfo info, VoiceMessageSend send, string path, string describe, bool resuming)
+    {
+        PttSafetyController? ptt = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke();
+        if (!ReferenceEquals(_send, send)) return;   // a tick ended or paused it already
         // A box send's carrier is owned by the transmit kill switch, which
         // warns AND cuts (BoxSendOwnedRig); asking the controller to watch it
         // too would only say the reflected-power warning twice. An unboxed
@@ -1183,7 +1256,7 @@ internal static class VoiceMessageSender
         // that watch WARNS but cannot CUT — the controller judges its cut only
         // for a transmission it owns, and here it is Idle. That gap is
         // pre-existing for unboxed voice messages and is not this track's.
-        if (_send.WeKeyed && !_send.Boxed && ptt != null)
+        if (send.WeKeyed && !send.Boxed && ptt != null)
         {
             ptt.BeginExternalTransmitWatch();
             _watchedBy = ptt;
@@ -1193,40 +1266,36 @@ internal static class VoiceMessageSender
         // ten-minute limit governs it (Noel, 2026-10-30 00:00). The ten-minute
         // pause ends the ride, so the lock's clock runs while the operator
         // identifies, and the 15-minute hard kill is never touched.
-        if (!_send.WeKeyed && !_send.ViaVox && !_send.Boxed && ptt != null)
+        if (!send.WeKeyed && !send.ViaVox && !send.Boxed && ptt != null)
         {
-            VoiceMessageSend riding = _send;
-            ptt.BeginRecordingSendRide(Name(info), () => ReferenceEquals(_send, riding) && !riding.Finished);
+            ptt.BeginRecordingSendRide(Name(info), () => ReferenceEquals(_send, send) && !send.Finished);
             _riddenBy = ptt;
         }
 
         Tracing.TraceLine("VoiceMessageSender: sending \"" + Name(info) + "\" from " + path
             + " at " + info.Session.HeldAtSeconds.ToString("F1") + " s of " + info.Session.TotalSeconds.ToString("F1")
             + " s, piece " + info.Session.Pieces + " (" + describe + "), "
-            + (_send.Boxed ? "keying the radio with VOX paused (the box)"
-               : _send.WeKeyed ? "keying the radio"
-               : _send.ViaVox ? "letting VOX key the radio"
+            + (send.Boxed ? "keying the radio with VOX paused (the box)"
+               : send.WeKeyed ? "keying the radio"
+               : send.ViaVox ? "letting VOX key the radio"
                : "radio already transmitting"),
             TraceLevel.Info);
 
         string length = RecordingStore.DescribeLength(info.Session.TotalSeconds);
         // DRAFT PROSE (#835): awaiting Noel (the recording sentences; the message one is #151's)
-        string line = info.Resuming
+        string line = resuming
             ? Lexicon.Get("audio.send.resuming", ("what", Name(info)),
                 ("position", RecordingStore.DescribeLength(info.Session.HeldAtSeconds)),
                 ("remaining", RecordingStore.DescribeLength(info.Session.RemainingSeconds)))
             : info.Kind == SendKind.VoiceMessage
                 ? Lexicon.Get("settings.cw.voice_sending", ("label", info.Label), ("length", length))
                 : Lexicon.Get("audio.send.sending", ("what", info.What), ("length", length));
-        info.Resuming = false;
         // Home's arrival speech holds while this is said: on a plain split
         // send its prefix cut this sentence at its first word. Speech only;
         // the key has already gone out and nothing waits on this.
         Radios.TransmitSliceNotice.HoldHomeForSendSentence(line);
         ScreenReaderOutput.Speak(line, SpeechIntent.Interrupt, VerbosityLevel.Terse,
             subject: SpeechSubject.MessageKey);
-
-        EnsureTimer();
     }
 
     /// <summary>
@@ -1243,11 +1312,16 @@ internal static class VoiceMessageSender
         if (_timer == null || _timer.Dispatcher != Dispatcher.CurrentDispatcher)
         {
             StopTimer();
-            _timer = new DispatcherTimer { Interval = TickInterval };
-            _timer.Tick += OnTick;
+            DispatcherTimer timer = MakeTimerForTests?.Invoke() ?? new DispatcherTimer();
+            timer.Interval = TickInterval;
+            timer.Tick += OnTick;
+            _timer = timer;
         }
         _timer.Start();
     }
+
+    /// <summary>Tests only: makes the send's timer in place of the ordinary one, or fails to.</summary>
+    internal static Func<DispatcherTimer>? MakeTimerForTests;
 
     /// <summary>Stop the timer on the thread that owns it.</summary>
     private static void StopTimer()
@@ -1507,13 +1581,14 @@ internal static class VoiceMessageSender
 
     /// <summary>Nothing can turn this send away now: whatever it takes over from stops, once.</summary>
     /// <remarks>
-    /// It runs after the send has keyed the radio and before <see cref="Launch"/>
-    /// starts the timer that sees the send end, so an error here is traced and
-    /// goes no further: thrown, it left the radio keyed with nothing watching it
-    /// (#1567). <see cref="KeyedWithNotice"/> stands in the same place.
+    /// It runs once the send has keyed the radio, so an error here is traced and
+    /// goes no further (#1567): the send carries on, already recorded and timed
+    /// (<see cref="WatchFromTheKey"/>). <see cref="KeyedWithNotice"/> stands in
+    /// the same place.
     /// </remarks>
     private static void HandOffNow(SendInfo info)
     {
+        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as in Launch
         Action? handOff = info.HandOff;
         info.HandOff = null;
         try { handOff?.Invoke(); }

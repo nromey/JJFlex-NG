@@ -786,7 +786,13 @@ namespace Radios
             // The microphone comes back on every road out, unconditionally,
             // and before the key is touched: a release that waited on the
             // unkey would be a release that could be skipped by a throw.
-            _rig.FileStop();
+            // And the key is let go all the same when that release throws (#1567).
+            try { _rig.FileStop(); }
+            finally { LetOurKeyGo(outcome); }
+        }
+
+        private void LetOurKeyGo(VoiceMessageOutcome outcome)
+        {
             // Paused unkeys exactly as Stopped does: only what this send keyed
             // (#835: a send riding the operator's own key never unkeys under
             // them; it gives the microphone back so they can identify).
