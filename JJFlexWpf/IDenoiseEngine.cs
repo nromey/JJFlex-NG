@@ -113,7 +113,11 @@ namespace JJFlexWpf
         /// </remarks>
         bool ProcessFrame(ReadOnlySpan<float> input, Span<float> output);
 
-        /// <summary>Forget everything learned so far, as if newly created.</summary>
+        /// <summary>
+        /// Start again: no sound given before this is heard after it. Engines also forget
+        /// what they learned, as if newly created, except NVIDIA's, which cannot
+        /// (<see cref="NvidiaNoiseEngine.Reset"/>).
+        /// </summary>
         void Reset();
     }
 }

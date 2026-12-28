@@ -39,6 +39,7 @@ internal sealed class PretendNvidiaRuntime
     public int Memory;
     public const float Faintness = 0.01f;
     public uint Channels = 1, FrameLength = 480, SampleRate = 48000;
+    /// <summary>A bad status from <see cref="OnDestroy"/> means it failed: the effect is still there.</summary>
     public Func<int> OnCreate = () => 0, OnLoad = () => 0, OnDestroy = () => 0;
     /// <summary>Called for each frame with its number among all of them; its answer is the status.</summary>
     public Func<int, int> OnRun = _ => 0;
@@ -126,9 +127,10 @@ internal sealed class PretendNvidiaRuntime
             Threads[Environment.CurrentManagedThreadId] = 0;
             lock (Calls) Calls.Add("destroy");
             if (e.Destroyed) Interlocked.Increment(ref DestroyedTwice);
+            if (OnDestroy() is int bad and not 0) return bad;
             e.Destroyed = true;
             Interlocked.Increment(ref Destroyed);
-            return OnDestroy();
+            return 0;
         },
     };
 

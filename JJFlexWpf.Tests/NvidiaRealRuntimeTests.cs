@@ -463,9 +463,11 @@ public sealed class NvidiaRealRuntimeTests
 
     /// <summary>
     /// What the model heard before the first live frame must not make it cut the voice:
-    /// the first five seconds of a recording off the air, through a new engine, and
-    /// through one that has run and was reset, have no more silent tenths of a second in
-    /// them than through an effect with nothing before it.
+    /// the first five seconds of a recording off the air have no more silent tenths of a
+    /// second in them through a new engine than through an effect with nothing before it.
+    /// Through one that heard speech and was reset they are counted and written down, and
+    /// nothing is asked of them: a reset leaves no old sound, but noise cannot undo what the
+    /// model learned from a long stretch of speech, and nothing in the app resets one.
     /// </summary>
     [Fact]
     public void The_first_seconds_are_not_cut_more_than_by_an_effect_with_nothing_before_it()
@@ -510,14 +512,79 @@ public sealed class NvidiaRealRuntimeTests
             Write(b, name + "-first-new", ours);
             Write(b, name + "-first-reset", after);
             Write(b, name + "-first-bare", fresh);
-            if (now > most + Clearly) worse.Add(name + " through a new engine");
-            if (reset > most + Clearly) worse.Add(name + " after a reset");
+            if (now > most + Clearly) worse.Add(name);
         }
         Assert.True(worse.Count == 0, "clearly more of it was cut than by an effect with nothing before it: " + string.Join(", ", worse));
     }
 
-    /// <summary>Audio through an effect made here and given nothing before it, at full strength; what comes out is as late as the model makes it.</summary>
-    private static float[] Bare(NvidiaAfxApi api, string model, float[] audio)
+    /// <summary>
+    /// The model is woken with noise, and none of it may come out: an engine given
+    /// digital silence gives nothing, every sample from the first on, at no, the usual and
+    /// full strength. What the model makes of silence with nothing before it is allowed for.
+    /// </summary>
+    [Fact]
+    public void Of_the_noise_it_is_woken_with_nothing_comes_out()
+    {
+        if (Begin("10-silence") is not { } b) return;
+        var silence = new float[3 * Rate];
+        var found = Need(b.Runtime);
+        var api = b.Computer.LoadRuntime(found.LibraryPath!);
+        var heard = new List<string>();
+        static (float Peak, int At) Loudest(float[] a) { int at = 0; for (int i = 1; i < a.Length; i++) if (Math.Abs(a[i]) > Math.Abs(a[at])) at = i; return (Math.Abs(a[at]), at); }
+        foreach (double strength in new[] { 0, 0.8, 1 })
+        {
+            var bare = Loudest(Bare(api, found.ModelPath!, silence, strength));
+            foreach (int behind in new[] { NvidiaNoiseEngine.ReceiveFramesBehind, NvidiaNoiseEngine.TransmitFramesBehind })
+            {
+                var output = new float[silence.Length];
+                using var engine = b.Engine(wait: true, behind: behind, strength: strength);
+                Assert.True(Offline(engine, silence, output) == 0, "a frame had no answer");
+                Healthy(b, engine);
+                string what = FormattableString.Invariant($"strength {strength}, {behind} behind");
+                Assert.True(output.All(float.IsFinite), what + ": something that is not a number came out");
+                var ours = Loudest(output);
+                b.Note(FormattableString.Invariant($"{what}: the loudest sample is {ours.Peak:E2}, sample {ours.At}; of an effect with nothing before it {bare.Peak:E2}, sample {bare.At}"));
+                // 100 dB under full scale, 70 under the noise.
+                if (ours.Peak > bare.Peak + 1e-5f) heard.Add(what);
+            }
+        }
+        Assert.True(heard.Count == 0, "something came out of silence: " + string.Join("; ", heard));
+    }
+
+    /// <summary>
+    /// The delay is measured on one effect and another goes live: that one has the same,
+    /// at the usual strength and at full, from the first cleaned speech on.
+    /// </summary>
+    [Fact]
+    public void The_effect_that_runs_is_as_late_as_the_one_that_was_measured()
+    {
+        if (Begin("11-live-delay") is not { } b) return;
+        var audio = Mono48k(ReferenceVoice.FilePath, 10);
+        foreach (double strength in new[] { 0.8, 1 })
+        {
+            var output = new float[audio.Length];
+            using var engine = b.Engine(wait: true, strength: strength);
+            Assert.True(Offline(engine, audio, output) == 0, "a frame had no answer");
+            Healthy(b, engine);
+            // The first answers are the plain signal, at that delay by its making.
+            int first = engine.LatencySamples + (NvidiaNoiseEngine.FramesRemembered + 2) * Frame, asked = 0, found = 0;
+            var off = new List<string>();
+            for (int at = first; at + EngineDelayFinder.SamplesNeeded <= audio.Length; at += Rate / 2)
+            {
+                asked++;
+                int? heard = EngineDelayFinder.Find(audio.AsSpan(at), output.AsSpan(at));
+                b.Note(FormattableString.Invariant($"strength {strength}, from sample {at}: {heard?.ToString(CultureInfo.InvariantCulture) ?? "not found"}, and the engine says {engine.LatencySamples}"));
+                if (heard is not { } h) continue;           // it cannot tell in a soft passage, and says so
+                found++;
+                if (Math.Abs(h - engine.LatencySamples) > 1) off.Add(FormattableString.Invariant($"half second {asked}"));
+            }
+            Assert.True(found * 2 > asked, "the delay could not be told in most of the voice");
+            Assert.True(off.Count == 0, FormattableString.Invariant($"at strength {strength} what came out was not as late as the engine says, in {string.Join(", ", off)}"));
+        }
+    }
+
+    /// <summary>Audio through an effect made here and given nothing before it; what comes out is as late as the model makes it.</summary>
+    private static float[] Bare(NvidiaAfxApi api, string model, float[] audio, double strength = 1)
     {
         static void Done(int status, string what) => Assert.True(status == NvidiaAfxApi.Success, what + " failed: status " + status);
         var output = new float[audio.Length];
@@ -530,7 +597,7 @@ public sealed class NvidiaRealRuntimeTests
         {
             Done(api.SetString(effect, NvidiaAfxApi.ModelPath, model), "setting its model");
             Done(api.SetU32(effect, NvidiaAfxApi.UseDefaultGpu, 1), "letting it choose the card");
-            Done(api.SetFloat(effect, NvidiaAfxApi.Intensity, 1), "setting its strength");
+            Done(api.SetFloat(effect, NvidiaAfxApi.Intensity, (float)strength), "setting its strength");
             Done(api.Load(effect), "loading it");
             for (int at = 0; at < audio.Length; at += Frame)
             {

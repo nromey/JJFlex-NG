@@ -47,9 +47,10 @@ namespace JJFlexWpf
     /// speech, and after digital silence, it takes what a radio or a microphone gives
     /// for noise, and cuts the voice too. So the effect that goes live
     /// is never the one the delay was measured on, and what is run through it at first,
-    /// and to make it forget, is quiet noise (<see cref="Prime"/>). None of that noise is
+    /// and to push old sound out of it, is noise (<see cref="Prime"/>). None of that noise is
     /// heard: while a trace of it could be left, the answers are the signal itself, at the
-    /// same delay. The runtime's own reset is never called (<see cref="NvidiaAfxApi"/> says why).</para>
+    /// same delay, and over the frame after that the one fades into the other. The noise does
+    /// not undo what the model learned from a long stretch of speech. The runtime's own reset is never called (<see cref="NvidiaAfxApi"/> says why).</para>
     /// <para><b>The delay</b> is k frames plus the model's own, which NVIDIA does
     /// not give and which this computer measures while the engine is built
     /// (<see cref="EngineDelayFinder"/>). It is fixed for the instance's life.</para>
@@ -92,18 +93,18 @@ namespace JJFlexWpf
         internal const int FramesRemembered = 2;
 
         /// <summary>
-        /// Frames of quiet noise a new effect is woken with, and one that must forget is
-        /// given: 0.3 seconds, enough to undo even clean speech before it. They
-        /// are also the first after a load, which take longer than any later one, and
+        /// Frames of noise a new effect is woken with, and one that must lose its old
+        /// sound is given: 0.3 seconds. They are also the first after a load, which take longer than any later one, and
         /// which no live frame should have to wait for.
         /// </summary>
         internal const int FramesOfNoise = 30;
 
         /// <summary>
-        /// How loud that noise is: this much either side of nothing, about 60 dB under full
-        /// scale. Enough not to be silence, and far under any signal.
+        /// How loud that noise is: this much either side of nothing, about 30 dB under full
+        /// scale. Found on the card (2026-12-28): 30 dB quieter, the start of some recordings
+        /// was still cut.
         /// </summary>
-        internal const float NoiseLevel = 0.0017f;
+        internal const float NoiseLevel = 0.0548f;
 
         /// <summary>
         /// The one setting: how much of the noise is taken out. 0 leaves the audio
@@ -178,6 +179,7 @@ namespace JJFlexWpf
         private long _plainUntil;        // answers below this could hold a trace of the noise it was woken with: the signal itself is given
         private float[] _plain = Array.Empty<float>(); // the signal of the model's own delay ago, a ring
         private int _plainAt;
+        private readonly float[] _plainOut = new float[Frame];
         private uint _noise = 768;       // the state of the noise: the same every time
         private int _framesSinceFault = FramesBetweenFaults;
         // Pinned: the runtime is given their addresses. The worker's own thread keeps
@@ -321,10 +323,11 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Forget what the model has learned, as if newly built. The worker runs
-        /// quiet noise through it before the next frame, which may make a frame or more
-        /// late; answers to frames before it are thrown away, and the delay stays what
-        /// it was. Called by whoever owns the frames, never beside
+        /// No sound given before this is heard after it. That is all it promises: what the
+        /// model learned from a long stretch of speech can stay, so it is not as if newly
+        /// built. The worker runs noise through the effect before the next frame, which may
+        /// make a frame or more late; answers to frames before it are thrown away, and the
+        /// delay stays what it was. Called by whoever owns the frames, never beside
         /// <see cref="ProcessFrame"/>.
         /// </summary>
         public void Reset()
@@ -455,7 +458,9 @@ namespace JJFlexWpf
             if (!MeasureDelay(out int own, out detail)) return false;
             _refill = (own + Frame - 1) / Frame;
             _plain = new float[own];
-            Destroy();
+            // No second effect beside one that may still be there. What became of that one
+            // nobody knows, so it is not destroyed again either.
+            if (Destroy() is int left and not NvidiaAfxApi.Success) { detail = "destroying the effect its delay was measured on returned status " + left; return false; }
             if (!CreateLoaded(BitConverter.Int64BitsToDouble(Volatile.Read(ref _strengthBits)), out status, out detail)) { reason = Why(status); return false; }
             if (!Prime(_behind, out detail)) return false;
             for (int i = 0; i < _behind; i++) _outSeq[i] = i; // the buffers are new, so silent
@@ -511,15 +516,17 @@ namespace JJFlexWpf
             return true;
         }
 
-        private void Destroy()
+        /// <summary>Destroys the effect, if there is one, and gives the status. It is asked once for each effect, whatever the answer.</summary>
+        private int Destroy()
         {
-            if (_effect == IntPtr.Zero) return;
+            if (_effect == IntPtr.Zero) return NvidiaAfxApi.Success;
             var effect = _effect;
             _effect = IntPtr.Zero;
             Begin(_options.Limits.OneCall);
             int status = _api!.Destroy(effect);
             End();
             if (status != NvidiaAfxApi.Success) Trace.WriteLine("NvidiaNoiseEngine: destroying the effect returned status " + status);
+            return status;
         }
 
         /// <summary>One frame, from <see cref="_runIn"/> to <see cref="_runOut"/>.</summary>
@@ -532,8 +539,8 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Quiet noise through the effect: a new one is awake after it, and one that has
-        /// run holds nothing of what it was given before. Never silence, and never speech.
+        /// Noise through the effect: a new one is awake after it, and one that has run
+        /// holds no sound it was given before. Never silence, and never speech.
         /// From frame <paramref name="next"/> on, for as long as a trace of the noise could
         /// be in what the model gives, the answers are the signal itself at the model's own delay.
         /// </summary>
@@ -543,13 +550,13 @@ namespace JJFlexWpf
             int frames = Math.Max(FramesOfNoise, _refill + FramesRemembered);
             for (int f = 0; f < frames; f++)
             {
-                if (Stopping) { detail = "it was stopped while quiet noise was run through it"; return false; }
+                if (Stopping) { detail = "it was stopped while noise was run through it"; return false; }
                 for (int i = 0; i < Frame; i++)
                 {
                     _noise = _noise * 1664525 + 1013904223;
                     _runIn[i] = ((int)_noise / 2147483648f) * NoiseLevel;
                 }
-                if (Run() is int bad and not NvidiaAfxApi.Success) { detail = "running quiet noise returned status " + bad; return false; }
+                if (Run() is int bad and not NvidiaAfxApi.Success) { detail = "running noise returned status " + bad; return false; }
             }
             Array.Clear(_plain);
             _plainAt = 0;
@@ -557,13 +564,13 @@ namespace JJFlexWpf
             return true;
         }
 
-        /// <summary>The live frame in <see cref="_runIn"/>, kept for the model's own delay; <paramref name="late"/> gets the signal of that long ago.</summary>
-        private void Plain(float[] late)
+        /// <summary>The live frame in <see cref="_runIn"/>, kept for the model's own delay; <see cref="_plainOut"/> gets the signal of that long ago.</summary>
+        private void Plain()
         {
-            if (_plain.Length == 0) { _runIn.CopyTo(late, 0); return; }
+            if (_plain.Length == 0) { _runIn.CopyTo(_plainOut, 0); return; }
             for (int i = 0; i < Frame; i++)
             {
-                late[i] = _plain[_plainAt];
+                _plainOut[i] = _plain[_plainAt];
                 _plain[_plainAt] = _runIn[i];
                 if (++_plainAt == _plain.Length) _plainAt = 0;
             }
@@ -678,15 +685,20 @@ namespace JJFlexWpf
             }
             if (status != NvidiaAfxApi.Success) { GiveUp(Unavailability.InitFailed, "a frame returned status " + status); return false; }
             if (_framesSinceFault < FramesBetweenFaults) _framesSinceFault++;
-            bool plain = seq < _plainUntil;
-            if (plain) Plain(_runOut);
+            if (seq <= _plainUntil)
+            {
+                // The plain signal, and in the frame after the last of those one fades into the other.
+                Plain();
+                if (seq < _plainUntil) _plainOut.CopyTo(_runOut, 0);
+                else for (int i = 0; i < Frame; i++) _runOut[i] = _plainOut[i] + (_runOut[i] - _plainOut[i]) * ((i + 1) / (float)Frame);
+            }
             if (seq < _dryUntil) return true;
             _runOut.CopyTo(_out[place], 0);
             Volatile.Write(ref _outSeq[place], seq);
             return true;
         }
 
-        /// <summary>After a graphics fault: a new effect, the strength in force, and quiet noise, which also shows that it runs.</summary>
+        /// <summary>After a graphics fault: a new effect, the strength in force, and noise, which also shows that it runs.</summary>
         private bool BuildAgain(long next, out string detail)
         {
             Destroy();

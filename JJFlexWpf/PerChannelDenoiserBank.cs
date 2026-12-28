@@ -517,7 +517,7 @@ namespace JJFlexWpf
             }
         }
 
-        /// <summary><see cref="ClearCarry"/>, and reset every engine as if new.</summary>
+        /// <summary><see cref="ClearCarry"/>, and <see cref="IDenoiseEngine.Reset"/> for every engine, which says what that leaves.</summary>
         public void Reset()
         {
             ClearCarry();

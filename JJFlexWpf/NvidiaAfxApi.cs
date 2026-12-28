@@ -16,8 +16,8 @@ namespace JJFlexWpf
     /// <b>The runtime's own reset, NvAFX_Reset, is left out on purpose, so that
     /// nobody can call it.</b> In runtime 1.6.1.2 it is faulty (seen on a real card,
     /// 2026-12-28): each call answers success and makes the effect's delay a frame
-    /// longer for good, and after a few the process dies inside NvAFX_Run. Silence
-    /// through the effect does what a reset should (<see cref="NvidiaNoiseEngine"/>).
+    /// longer for good, and after a few the process dies inside NvAFX_Run. Noise
+    /// through the effect pushes the old sound out instead (<see cref="NvidiaNoiseEngine"/>).
     /// </remarks>
     internal sealed class NvidiaAfxApi
     {
