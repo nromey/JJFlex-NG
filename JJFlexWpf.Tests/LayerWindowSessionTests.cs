@@ -1,0 +1,553 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Radios;
+using Xunit;
+using Keys = System.Windows.Forms.Keys;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// A JJ key layer opened from another program (#749), from the door key in the
+/// real decider, through the real <see cref="KeyCommands"/> and its real audio
+/// layer, to the foreground going back. The window, the desktop, the clock and
+/// the timers are pretend ones.
+/// </summary>
+/// <remarks>
+/// Windowless, and nothing here reads the keyboard at the desk: the keys go to
+/// the decider, not to the hook's callback. What Windows and the screen readers
+/// really do is the bench's; the real window is
+/// <c>LayerWindowRealizedTests</c>, through <c>tools/deskrun</c>.
+/// </remarks>
+public sealed class LayerWindowSessionTests : IDisposable
+{
+    private static readonly IntPtr Layer = 10, Logger = 20, Elsewhere = 30;
+    private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Static;
+
+    private static readonly SystemWideKeyDecider Decider =
+        (SystemWideKeyDecider)typeof(SystemWideKeys).GetField("_decider", Hidden)!.GetValue(null)!;
+
+    /// <summary>The window, the desktop, and everything that happened to either, in order.</summary>
+    private sealed class Stage : ILayerDesktop, ILayerWindow
+    {
+        public readonly List<string> Did = new();
+        public readonly List<string> Named = new();
+        public readonly HashSet<IntPtr> Hung = new();
+        public Action? OnShow;
+        public bool RaiseWorks = true, OwnsOne;
+
+        public IntPtr ForegroundWindow { get; set; } = Logger;
+        public IntPtr FocusWindow => ForegroundWindow;
+        public bool ElementHasFocus => ForegroundWindow == Layer;
+        public IntPtr Handle => Layer;
+        public bool HandlesAudioCheckEscape => false;
+        public event EventHandler? Deactivated;
+        public event EventHandler? Closed;
+        public event EventHandler? ClosedByOperator;
+
+        public bool IsWindow(IntPtr w) => true;
+        public bool IsHung(IntPtr w) => Hung.Contains(w);
+        public bool OwnsOpenWindow(IntPtr w) => OwnsOne;
+        public void RaiseAttached(IntPtr w) { Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; }
+        public bool SetForeground(IntPtr w) { Did.Add("back to " + w); Leave(w); return true; }
+        public void TakeFocus() { }
+        public void ShowForKeys() { Did.Add("show"); OnShow?.Invoke(); }
+        public void ShowLayer(string sentence) => Named.Add(sentence);
+        public void Close() { Did.Add("close"); Closed?.Invoke(this, EventArgs.Empty); }
+
+        public void Leave(IntPtr to) { ForegroundWindow = to; Deactivated?.Invoke(this, EventArgs.Empty); }
+        public void OperatorCloses() => ClosedByOperator?.Invoke(this, EventArgs.Empty);
+    }
+
+    private readonly Stage _stage = new();
+    private readonly List<Action> _idle = new();
+    private readonly List<Action> _ticking = new();
+    private readonly FlexBase _rig;
+    private readonly KeyCommands _commands;
+    private readonly VerbosityLevel _verbosityWas = ScreenReaderOutput.CurrentVerbosity;
+    private readonly SystemWideKeySet _keysWere = SystemWideKeys.Current;
+    private readonly Func<long> _clockWas = SystemWideKeys.BridgeClockMs;
+    private readonly Action<Keys, bool, SystemWideLayerRequest?>? _leaderWas = SystemWideKeys.LeaderKey;
+    private readonly Action<bool>? _pttWas = DialogTransmitKeys.PttEdge;
+    private readonly Func<bool>? _unkeyWas = DialogTransmitKeys.EscapeUnkey;
+    private readonly Func<bool>? _checkWas = DialogTransmitKeys.SessionOwnsTransmitter;
+    private long _now = 1_000_000;
+    private bool _radio = true;
+    private Action? _rigAsked;
+
+    public LayerWindowSessionTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.False(SystemWideKeys.Installed, "precondition: no hook is installed in the test process");
+        Lexicon.Load(Lexicon.Partitions);
+        SpeechStateReset.Now();
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
+        _rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+        _commands = new KeyCommands(new KeyCommandContext { GetRigControl = () => { _rigAsked?.Invoke(); return _radio ? _rig : null; }, GetPower = () => _radio }, setDefault: true)
+        {
+            LayerWindowProbe = () => _stage.ForegroundWindow == Layer ? _stage : null,
+        };
+        _commands.LayerWindowParts = new LayerWindowParts
+        {
+            Desktop = _stage,
+            NewWindow = sentence => { _stage.Named.Add(sentence); return _stage; },
+            WhenIdle = _idle.Add,
+            Every = (_, tick) => { _ticking.Add(tick); return () => _ticking.Remove(tick); },
+            WarmUp = () => { },
+        };
+        DialogTransmitKeys.PttEdge = down => _stage.Did.Add("PTT " + down);
+        DialogTransmitKeys.EscapeUnkey = () => false;
+        DialogTransmitKeys.SessionOwnsTransmitter = () => false;
+        SystemWideKeys.BridgeClockMs = () => _now;
+        SystemWideKeys.LeaderKey = (k, outside, request) => _commands.RunSystemWideLeaderKey(k, outside, request);
+        Decider.Reset();
+        SystemWideKeys.Apply(SystemWideKeySet.Defaults);
+        SystemWideKeys.HoldKeysForLayerWindow();
+    }
+
+    public void Dispose()
+    {
+        Decider.LayerDoors = new HashSet<Keys>();
+        Decider.Reset();
+        Lift(Keys.Space);
+        SystemWideKeys.Apply(_keysWere);
+        SystemWideKeys.BridgeClockMs = _clockWas;
+        SystemWideKeys.LeaderKey = _leaderWas;
+        DialogTransmitKeys.PttEdge = _pttWas;
+        DialogTransmitKeys.EscapeUnkey = _unkeyWas;
+        DialogTransmitKeys.SessionOwnsTransmitter = _checkWas;
+        ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
+        SpeechStateReset.Now();
+        _rig.Dispose();
+    }
+
+    // ── the operator's hands ──
+
+    private SystemWideDecision Hook(Keys chord, bool down)
+    {
+        Decider.NoteMoment(_now, _stage.ForegroundWindow != Layer, ShiftSide.None, _stage.ForegroundWindow);
+        return Decider.Decide((uint)(chord & Keys.KeyCode), down, down
+            ? new SystemWideModifiers((chord & Keys.Control) != 0, (chord & Keys.Alt) != 0, (chord & Keys.Shift) != 0)
+            : default);
+    }
+
+    /// <summary>The JJ key and a second key in the other program, not yet dispatched.</summary>
+    private SystemWideDecision JjThen(Keys chord)
+    {
+        Assert.Equal(SystemWideAction.LeaderArmed, Hook(Keys.J | Keys.Control | Keys.Shift, true).Action);
+        Lift(Keys.J);
+        var decision = Hook(chord, true);
+        Assert.Equal(SystemWideAction.LeaderKey, decision.Action);
+        Lift(chord);
+        return decision;
+    }
+
+    private void Lift(Keys key) => Hook(key, false);
+
+    /// <summary>Typed while the window was on its way: kept from the other program.</summary>
+    private void Meanwhile(params Keys[] chords)
+    {
+        foreach (var chord in chords)
+        {
+            Assert.True(Hook(chord, true).Swallow, chord + " reached the other program");
+            Lift(chord);
+        }
+    }
+
+    private static void Dispatch(SystemWideDecision door) =>
+        typeof(SystemWideKeys).GetMethod("DispatchLeaderKey", Hidden)!.Invoke(null, new object[] { door });
+
+    private void OpenAudioLayer(params Keys[] meanwhile)
+    {
+        var door = JjThen(Keys.A);
+        Meanwhile(meanwhile);
+        Dispatch(door);
+    }
+
+    /// <summary>A key in the window, as <c>AnyWindowPreviewKeyDown</c> brings it.</summary>
+    private bool Press(Keys k) => _commands.InTheLayerWindow(() => _commands.DoCommand(k, fromDialog: true));
+
+    private void AllQuiet()
+    {
+        while (_idle.Count > 0) { var next = _idle[0]; _idle.RemoveAt(0); next(); }
+    }
+
+    private void Tick() { foreach (var tick in _ticking.ToArray()) tick(); }
+
+    private static List<string> SaidDuring(Action act)
+    {
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+        act();
+        return ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).Reverse().ToList();
+    }
+
+    private void AssertOver(params string[] did)
+    {
+        Assert.Null(_commands.LiveValueLayer);
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.Empty(_ticking);
+        Assert.Equal(did, _stage.Did);
+    }
+
+    // ── opening ──
+
+    [Fact]
+    public void It_opens_stamped_with_its_window_named_by_its_sentence_and_stays()
+    {
+        object? stampedAtShow = null;
+        _stage.OnShow = () => stampedAtShow = _commands.LiveLayerWindow;
+
+        var said = SaidDuring(() => OpenAudioLayer());
+        AllQuiet();
+        Tick();
+
+        Assert.Same(_stage, stampedAtShow);
+        Assert.NotNull(_commands.LiveValueLayer);
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+        Assert.Equal(new[] { "show", "raise" }, _stage.Did);
+        // Once, and by the window: our own speech would be cut by the reader.
+        Assert.NotEmpty(Assert.Single(_stage.Named));
+        Assert.DoesNotContain(_stage.Named[0], said);
+    }
+
+    [Fact]
+    public void The_same_sentence_is_spoken_by_us_where_no_window_opens()
+    {
+        // Positive control for the test above.
+        var said = SaidDuring(() => _commands.EnterAudioLayer(onPan: false));
+        _commands.DoCommand(Keys.Escape, fromDialog: false);
+        OpenAudioLayer();
+        Assert.Contains(_stage.Named[0], said);
+    }
+
+    [Fact]
+    public void The_keys_typed_meanwhile_reach_the_layer_in_order()
+    {
+        OpenAudioLayer(Keys.X, Keys.D);
+        Assert.Equal("vox-delay", _commands.LiveValueLayer!.CurrentTarget?.Id);
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+    }
+
+    [Fact]
+    public void A_held_key_that_closes_the_layer_ends_it_and_the_rest_are_dropped()
+    {
+        // Let on, the last two would open the layer again behind the operator's back.
+        OpenAudioLayer(Keys.X, Keys.Escape, Keys.J | Keys.Control, Keys.A);
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Fact]
+    public void A_held_key_that_opens_a_list_does_not_leave_the_rest_to_act_when_the_list_closes()
+    {
+        bool opened = false;
+        _rigAsked = () =>
+        {
+            if (opened || _commands.LayerWindowOpen is not { Ready: true }) return;
+            opened = _stage.OwnsOne = true;   // stands in for H, whose list runs until it is closed
+            _stage.Leave(Elsewhere);
+            _stage.OwnsOne = false;
+            _stage.ForegroundWindow = Layer;
+        };
+        OpenAudioLayer(Keys.X, Keys.D);
+        Assert.True(opened);
+        Assert.Equal("vox-gain", _commands.LiveValueLayer!.CurrentTarget?.Id);
+    }
+
+    [Fact]
+    public void Nothing_held_can_key_the_radio()
+    {
+        // Ctrl+Space is push to talk in every window of ours, this one included,
+        // but only as a press the window sees.
+        OpenAudioLayer(Keys.Space | Keys.Control, Keys.Space | Keys.Shift, Keys.Space, Keys.Escape, Keys.Space | Keys.Control);
+        Assert.DoesNotContain(_stage.Did, d => d.StartsWith("PTT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_held_Escape_stops_a_transmission_first_and_the_layer_goes_with_it()
+    {
+        int unkeyed = 0;
+        DialogTransmitKeys.EscapeUnkey = () => ++unkeyed == 1;
+        var said = SaidDuring(() => OpenAudioLayer(Keys.Escape, Keys.X));
+        Assert.Equal(1, unkeyed);
+        AssertOver("show", "raise", "back to 20", "close");
+        Assert.Empty(said);   // dropped, not cancelled: a cancel puts values back and says so
+    }
+
+    [Fact]
+    public void A_layer_live_on_Home_closes_first_keeping_its_changes()
+    {
+        _commands.EnterAudioLayer(onPan: false);
+        var onHome = _commands.LiveValueLayer;
+        OpenAudioLayer();
+        Assert.False(onHome!.IsLive);
+        Assert.NotNull(_commands.LiveValueLayer);
+        Assert.NotSame(onHome, _commands.LiveValueLayer);
+        Assert.Same(_stage, _commands.LiveLayerWindow);
+    }
+
+    [Fact]
+    public void Where_no_layer_opens_there_is_no_window_and_the_typing_is_the_operators_again()
+    {
+        _radio = false;
+        var door = JjThen(Keys.A);
+        Assert.True(Decider.HoldingAt(_now));   // positive control
+        Dispatch(door);
+        Assert.False(Decider.HoldingAt(_now));
+        AssertOver();
+        Assert.False(Hook(Keys.X, true).Swallow);
+    }
+
+    [Fact]
+    public void It_waits_half_a_second_for_the_keyboard_and_then_says_that_the_layer_did_not_open()
+    {
+        _stage.RaiseWorks = false;
+        var door = JjThen(Keys.A);
+        Meanwhile(Keys.X);
+        var said = SaidDuring(() =>
+        {
+            Dispatch(door);
+            _now += SystemWideKeyBridge.BridgeMs - 1;
+            Tick();
+        });
+        Assert.Empty(said);
+        Assert.NotNull(_commands.LiveValueLayer);
+
+        _now += 1;
+        said = SaidDuring(Tick);
+
+        AssertOver("show", "raise", "close");
+        Assert.Equal(new[] { Lexicon.Get("leader.systemwide.layer_did_not_open") }, said);
+        Assert.False(Hook(Keys.D, true).Swallow);
+    }
+
+    [Fact]
+    public void Windows_bringing_it_forward_a_little_late_is_in_time()
+    {
+        _stage.RaiseWorks = false;
+        OpenAudioLayer(Keys.X);
+        Assert.False(_commands.LayerWindowOpen!.Ready);
+        _now += 300;
+        _stage.ForegroundWindow = Layer;
+        Tick();
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+        Assert.Equal("vox-gain", _commands.LiveValueLayer!.CurrentTarget?.Id);
+    }
+
+    [Fact]
+    public void The_keyboard_arriving_after_the_half_second_is_too_late()
+    {
+        _stage.RaiseWorks = false;
+        OpenAudioLayer(Keys.X);
+        _now += SystemWideKeyBridge.BridgeMs;
+        _stage.ForegroundWindow = Layer;
+        Tick();
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Fact]
+    public void Over_a_program_that_has_stopped_answering_no_window_is_shown()
+    {
+        _stage.Hung.Add(Logger);
+        var said = SaidDuring(() => OpenAudioLayer(Keys.X));
+        AssertOver("close");
+        Assert.Equal(new[] { Lexicon.Get("leader.systemwide.layer_did_not_open") }, said);
+        Assert.False(Hook(Keys.D, true).Swallow);   // well inside the half second
+    }
+
+    // ── staying and going ──
+
+    [Theory]
+    [InlineData(Keys.Enter)]
+    [InlineData(Keys.Escape)]
+    public void Enter_and_Escape_give_the_foreground_back_before_the_window_goes_and_then_say_the_closing(Keys key)
+    {
+        OpenAudioLayer();
+        bool closed = false;
+        var said = SaidDuring(() => closed = Press(key));
+        Assert.True(closed);
+        AssertOver("show", "raise", "back to 20", "close");
+        string sentence = Assert.Single(said);
+
+        // The very sentence the layer inside the app closes with.
+        _commands.EnterAudioLayer(onPan: false);
+        Assert.Contains(sentence, SaidDuring(() => _commands.DoCommand(key, fromDialog: false)));
+    }
+
+    [Fact]
+    public void Ten_seconds_without_a_key_close_it_with_the_tone_alone_and_every_key_starts_them_again()
+    {
+        OpenAudioLayer();
+        var layer = _commands.LiveValueLayer;
+        _now += SystemWideLayerTimeout.TimeoutMs - 1;
+        Tick();
+        Press(Keys.X);
+        _now += SystemWideLayerTimeout.TimeoutMs - 1;
+        Tick();
+        Assert.True(layer!.IsLive);
+
+        _now += 1;
+        var said = SaidDuring(Tick);
+        Assert.Empty(said);
+        Assert.False(layer.IsLive);
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Fact]
+    public void A_list_opened_from_it_holds_the_ten_seconds_and_the_window()
+    {
+        OpenAudioLayer();
+        _stage.OwnsOne = true;
+        _stage.Leave(Elsewhere);   // the list has the keyboard
+        AllQuiet();
+        _now += 10 * SystemWideLayerTimeout.TimeoutMs;
+        Tick();
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+
+        _stage.OwnsOne = false;
+        _stage.ForegroundWindow = Layer;
+        _now += SystemWideLayerTimeout.TimeoutMs - 1;
+        Tick();
+        Assert.NotNull(_commands.LiveValueLayer);
+        _now += 1;
+        Tick();
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Fact]
+    public void Going_elsewhere_closes_it_at_once_and_hands_nothing_back()
+    {
+        OpenAudioLayer();
+        var layer = _commands.LiveValueLayer;
+        var said = SaidDuring(() => { _stage.Leave(Elsewhere); AllQuiet(); });
+        Assert.False(layer!.IsLive);
+        AssertOver("show", "raise", "close");
+        Assert.Empty(said);
+        Assert.Equal(Elsewhere, _stage.ForegroundWindow);
+    }
+
+    [Fact]
+    public void A_dialog_of_ours_closes_the_layer_and_keeps_the_keyboard()
+    {
+        OpenAudioLayer();
+        _stage.Leave(Elsewhere);
+        Assert.True(_commands.LetGoOfLayerOutsideItsWindow(new object(), windowIsHelpSurface: false, "test"));
+        AllQuiet();
+        AssertOver("show", "raise", "close");
+    }
+
+    [Fact]
+    public void Alt_F4_closes_the_layer_and_gives_the_foreground_back()
+    {
+        OpenAudioLayer();
+        _stage.OperatorCloses();
+        // It closes by itself; closing it again inside its own closing would throw.
+        AssertOver("show", "raise", "back to 20");
+    }
+
+    [Fact]
+    public void The_JJ_key_inside_it_waits_there_and_another_layer_takes_over_the_same_window()
+    {
+        OpenAudioLayer();
+        Assert.False(Press(Keys.J | Keys.Control));
+        AllQuiet();
+        Tick();
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+        Assert.Null(_commands.LiveValueLayer);
+
+        var said = SaidDuring(() => Press(Keys.A));
+        AllQuiet();
+        Assert.NotNull(_commands.LiveValueLayer);
+        Assert.Same(_stage, _commands.LiveLayerWindow);
+        Assert.Equal(2, _stage.Named.Count);
+        Assert.Contains(_stage.Named[1], said);
+        Assert.Equal(new[] { "show", "raise" }, _stage.Did);
+    }
+
+    [Fact]
+    public void What_the_last_key_in_it_said_is_said_again_once_the_operator_is_back()
+    {
+        OpenAudioLayer();
+        Press(Keys.J | Keys.Control);
+        var said = SaidDuring(() =>
+        {
+            _commands.InTheLayerWindow(() =>
+            {
+                _commands.DoCommand(Keys.Escape, fromDialog: true);
+                ScreenReaderOutput.Speak("the answer", VerbosityLevel.Critical, true);
+            });
+            _stage.Did.Add("quiet");
+            ScreenReaderOutput.Speak("something between", VerbosityLevel.Critical, true);
+            AllQuiet();
+        });
+        AssertOver("show", "raise", "quiet", "back to 20", "close");
+        Assert.Equal(new[] { "the answer", "something between", "the answer" }, said.TakeLast(3));
+    }
+
+    [Fact]
+    public void Another_door_pressed_elsewhere_ends_the_first_visit_and_starts_a_second()
+    {
+        OpenAudioLayer();
+        var first = _commands.LiveValueLayer;
+        _stage.ForegroundWindow = Elsewhere;   // and nothing has told us yet
+        OpenAudioLayer();
+        Assert.False(first!.IsLive);
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+        Assert.Equal(new[] { "show", "raise", "close", "show", "raise" }, _stage.Did);
+        Press(Keys.Enter);
+        Assert.Equal(Elsewhere, _stage.ForegroundWindow);
+    }
+
+    // ── the keys still down ──
+
+    [Fact]
+    public void A_held_arrow_goes_on_in_the_window_and_stops_being_let_through_when_the_window_goes()
+    {
+        var door = JjThen(Keys.A);
+        Assert.True(Hook(Keys.Up, true).Swallow);
+        Dispatch(door);
+        Assert.False(Hook(Keys.Up, true).Swallow);   // its repeat, into our window
+
+        Press(Keys.Enter);
+        Assert.Equal(Logger, _stage.ForegroundWindow);
+        Assert.True(Hook(Keys.Up, true).Swallow);    // its repeat, over the logger
+        Lift(Keys.Up);
+        Assert.False(Hook(Keys.Up, true).Swallow);   // a new press is the logger's
+    }
+
+    [Fact]
+    public void The_bridge_counts_time_asleep()
+    {
+        Assert.Equal(typeof(SleepInclusiveClock).GetMethod(nameof(SleepInclusiveClock.NowMs)), _clockWas.Method);
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(
+            Infrastructure.RepoPaths.RequireRoot(), "JJFlexWpf", "SystemWideKeys.cs"));
+        Assert.Contains("_decider.HoldingAt(bridgeNow)", source, StringComparison.Ordinal);
+        Assert.Contains("_decider.NoteMoment(bridgeNow,", source, StringComparison.Ordinal);
+        Assert.Contains("long bridgeNow = BridgeClockMs();", source, StringComparison.Ordinal);
+
+        // The window's own readings.
+        _stage.RaiseWorks = false;
+        OpenAudioLayer(Keys.X);
+        _now += 60_000;
+        _stage.ForegroundWindow = Layer;
+        Tick();
+        Assert.Null(_commands.LayerWindowOpen);
+    }
+
+    [Fact]
+    public void The_watchdog_of_our_dialogs_does_not_count_the_layer_window_as_ours()
+    {
+        var onScreen = typeof(LayerWindow).GetField("_onScreen", Hidden)!;
+        uint us = (uint)Environment.ProcessId;
+        Assert.True(JJFlexDialog.IsOurs(77, us));
+        onScreen.SetValue(null, (nint)77);
+        try
+        {
+            Assert.False(JJFlexDialog.IsOurs(77, us));
+            Assert.True(JJFlexDialog.IsOurs(78, us));
+            Assert.False(JJFlexDialog.IsOurs(78, us + 1));
+        }
+        finally { onScreen.SetValue(null, (nint)0); }
+    }
+}

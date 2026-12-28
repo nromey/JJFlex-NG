@@ -5,6 +5,8 @@
   "leader.systemwide.layer_needs_window": "That opens a layer, which needs the JJ Flexible Radio window. Switch to it and press the JJ key there.",
   "_note_749_window_title": "WORDING PLACEHOLDER (4.3 repair lane 5, #749): leader.systemwide.window_title is the title of the small window that holds the keyboard while a JJ key layer opened from another program is up. The screen reader reads it as the window comes forward, just before the layer's own entry sentence.",
   "leader.systemwide.window_title": {"text": "JJ Flexible", "delivery": null},
+  "_note_749_did_not_open": "WORDING PLACEHOLDER (4.3 repair lane 5, #749): leader.systemwide.layer_did_not_open is said after the low tone, in the other program, when a JJ key layer was asked for from there and its window could not get the keyboard within half a second (a program that has stopped answering, or a window that refuses to give way). Nothing on the radio has changed. It takes the place of leader.systemwide.layer_needs_window, which nothing says any more.",
+  "leader.systemwide.layer_did_not_open": {"text": "The layer did not open. Press the JJ key and try again.", "delivery": null},
   "leader.home.needs_window": {"text": "Going Home needs the JJ Flexible Radio window. Switch to it and press the JJ key there.", "delivery": null},
   "leader.home.close_window_first": {"text": "Home is behind this window. Close it first.", "delivery": null},
   "leader.home.not_in_logging": {"text": "Home is not shown in Logging mode.", "delivery": null},

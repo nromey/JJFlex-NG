@@ -4866,6 +4866,7 @@ namespace Radios.Tests
                 "logging.radio_pane.keys",
                 // 4.3 repair lane 5 (#749): the title of the little layer window.
                 "leader.systemwide.window_title",
+                "leader.systemwide.layer_did_not_open",
                 // #1429 step 7: the JJ key's jump to Home, refused. DRAFT.
                 "leader.home.needs_window",
                 "leader.home.close_window_first",

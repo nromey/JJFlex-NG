@@ -178,12 +178,12 @@ public sealed class LayerKeyBridgeTests : IDisposable
         var seen = new List<(Keys, bool)>();
         try
         {
-            SystemWideKeys.LeaderKey = (key, outside) => seen.Add((key, outside));
+            SystemWideKeys.LeaderKey = (key, outside, _) => seen.Add((key, outside));
             SystemWideDecision DoorAt(int window)
             {
                 Decider.Decide(VkF23, true, default);
                 Decider.Decide(VkF23, false, default);
-                Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None, window);
+                Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), true, ShiftSide.None, window);
                 var decision = Decider.Decide(VkF22, true, default);
                 Decider.Decide(VkF22, false, default);
                 Assert.NotNull(decision.Request);
@@ -192,7 +192,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
             var old = DoorAt(111);
             SystemWideKeys.DropHeldKeys(old.Request!);
             var current = DoorAt(222);
-            Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None, 333);
+            Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), false, ShiftSide.None, 333);
             Assert.True(Decider.Decide(VkF21, true, default).Swallow);
             dispatch.Invoke(null, new object[] { old });
             Assert.Empty(seen);
@@ -217,10 +217,10 @@ public sealed class LayerKeyBridgeTests : IDisposable
         {
             Door();
             HoldSpace();
-            Assert.True(Decider.HoldingAt(Environment.TickCount64));
+            Assert.True(Decider.HoldingAt(SystemWideKeys.BridgeClockMs()));
             var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
             typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
-            Assert.False(Decider.HoldingAt(Environment.TickCount64));
+            Assert.False(Decider.HoldingAt(SystemWideKeys.BridgeClockMs()));
             Assert.Null(Take());
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
@@ -272,13 +272,13 @@ public sealed class LayerKeyBridgeTests : IDisposable
     /// <summary>Straight to the decider: the callback would ask about the Space at the desk.</summary>
     private static void HoldSpace()
     {
-        Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None);
+        Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), true, ShiftSide.None);
         Assert.True(Decider.Decide((uint)Keys.Space, true, default).Swallow);
     }
 
     private static void LetSpaceGo()
     {
-        Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None);
+        Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), false, ShiftSide.None);
         Decider.Decide((uint)Keys.Space, false, default);
     }
 

@@ -134,6 +134,13 @@ namespace Radios
             return request.Held;
         }
 
+        /// <summary>
+        /// The layer window has lost the keyboard, or is about to give it back.
+        /// Repeats of a key held here and still down are eaten again until it
+        /// comes up, or they would run into the program the operator is in now.
+        /// </summary>
+        internal static void WindowLostTheKeyboard(SystemWideLayerRequest request) => request.Taken = false;
+
         internal void Drop()
         {
             Pending?.Held.Clear();

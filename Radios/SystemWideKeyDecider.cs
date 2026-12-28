@@ -264,6 +264,10 @@ namespace Radios
 
         public SystemWideLayerRequest? PendingRequest => _bridge.Pending;
 
+        /// <inheritdoc cref="SystemWideKeyBridge.WindowLostTheKeyboard"/>
+        public void LayerWindowLostTheKeyboard(SystemWideLayerRequest request) =>
+            SystemWideKeyBridge.WindowLostTheKeyboard(request);
+
         /// <summary>
         /// A window of ours got a Space: is it still the one the bridge held?
         /// While the hook lives it never is, because the hook eats that one.

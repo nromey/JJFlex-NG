@@ -22,7 +22,7 @@ namespace JJFlexWpf;
 /// Handler methods are wired via the KeyCommandContext delegate bag — no direct VB dependency.
 /// Sprint 24 Phase 2 (skeleton), Phase 3 (handlers).
 /// </summary>
-public class KeyCommands
+public partial class KeyCommands
 {
     // ── Context (provides access to VB globals via delegates) ──
     private readonly KeyCommandContext _context;
@@ -4135,11 +4135,9 @@ public class KeyCommands
     /// open when the operator comes back.
     /// </para>
     /// <para>
-    /// <b>A layer with no window is Home's, today.</b> A layer opened from
-    /// another program is refused at opening
-    /// (<c>leader.systemwide.layer_needs_window</c>), so none exists. The day
-    /// #749 lets one live, it must be stamped as having no window of ours, or
-    /// the first dialog of ours to take the keyboard will close it.
+    /// <b>A layer with no window is Home's.</b> One opened from another program
+    /// has a little window of its own (#749) and is stamped with it before that
+    /// window is shown, so the same rule covers it.
     /// </para>
     /// </remarks>
     /// <param name="window">The window holding the keyboard, null for Home.</param>
@@ -4212,6 +4210,14 @@ public class KeyCommands
     private static void AnyWindowPreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Handled) return;
+        // A real hold's release goes first. Any other Space up may belong to one
+        // the bridge held back (#749), which nothing here ever saw go down.
+        if (IsSpace(e) && DialogTransmitKeys.HoldInFlight?.Invoke() != true
+            && SystemWideKeys.RetainedSpaceAfterHookLoss(down: false))
+        {
+            e.Handled = true;
+            return;
+        }
         if (DialogTransmitKeys.OnPreviewKeyUp(e)) e.Handled = true;
     }
 
@@ -4248,6 +4254,35 @@ public class KeyCommands
     {
         var kc = _globalRoutingOwner;
         if (kc == null || e.Handled) return;
+        // A Space the bridge held back, in case the hook that eats its repeats
+        // has gone (#749): never a press here, or it would key the radio.
+        if (IsSpace(e) && SystemWideKeys.RetainedSpaceAfterHookLoss(down: true)) { e.Handled = true; return; }
+        // The same routing for every window of ours; the layer window only has
+        // to be told when a key is done with, because it may have been the last.
+        if (kc.IsTheLayerWindow(sender))
+        {
+            if (kc.InTheLayerWindow(() => PreviewKeyDownInAnyWindow(kc, sender, e))) e.Handled = true;
+        }
+        else PreviewKeyDownInAnyWindow(kc, sender, e);
+    }
+
+    private static bool IsSpace(System.Windows.Input.KeyEventArgs e) =>
+        (e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key) == System.Windows.Input.Key.Space;
+
+    /// <summary>
+    /// Escape went to the transmitter: the JJ key and a live layer go with it.
+    /// A forced drop KEEPS the value, never restores: a restore is a write, and
+    /// mid-transmit is no time to write.
+    /// </summary>
+    private void DropArmedModes()
+    {
+        _leaderKeyActive = false;
+        _leaderHelpArmed = false;
+        if (_valueLayer != null) { _valueLayer.Drop(); _valueLayer = null; }
+    }
+
+    private static void PreviewKeyDownInAnyWindow(KeyCommands kc, object sender, System.Windows.Input.KeyEventArgs e)
+    {
         // The focus event closes this first; a key is the backstop for a
         // window that got the keyboard without one. Ahead of everything, so
         // no key below sees a layer that is not this window's.
@@ -4264,12 +4299,7 @@ public class KeyCommands
             // when nothing unkeys: a forced drop KEEPS the value, never
             // restores, because mid-transmit is no time to write.
             var took = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
-            if (took == System.Windows.Input.Key.Escape)
-            {
-                kc._leaderKeyActive = false;
-                kc._leaderHelpArmed = false;
-                if (kc._valueLayer != null) { kc._valueLayer.Drop(); kc._valueLayer = null; }
-            }
+            if (took == System.Windows.Input.Key.Escape) kc.DropArmedModes();
             e.Handled = true;
             return;
         }
@@ -4319,12 +4349,7 @@ public class KeyCommands
             var rig = kc._context.GetRigControl();
             if (rig != null && rig.Transmit)
             {
-                kc._leaderKeyActive = false;
-                kc._leaderHelpArmed = false;
-                // A forced drop KEEPS the value, never restores: a restore is
-                // a write, and mid-transmit is no time to write (the same
-                // rule #187's power layer will lean on).
-                if (kc._valueLayer != null) { kc._valueLayer.Drop(); kc._valueLayer = null; }
+                kc.DropArmedModes();
                 return;
             }
         }
@@ -5989,7 +6014,7 @@ public class KeyCommands
             },
         };
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        OpenValueLayer(def);
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -6345,7 +6370,7 @@ public class KeyCommands
             InitialGroup = "receive",
             DescribeGroup = g => g == "transmit" ? tx.Report() : rx.Report(),
             SpeakKey = Keys.S,
-            ShiftSideNow = PhysicalKeys.ShiftSideNow,
+            ShiftSideNow = () => _heldShift ?? PhysicalKeys.ShiftSideNow(),
             // Seeded from the radio ONCE, here, at entry; the restore puts
             // back only the side that moved.
             Snapshot = () =>
@@ -6406,7 +6431,7 @@ public class KeyCommands
             },
         };
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        OpenValueLayer(def);
     }
 
     private readonly Radios.PresetCycleCursor _layerPresets = new();
@@ -6622,7 +6647,7 @@ public class KeyCommands
             return "audio.noise_layer.gated_keys_unsubscribed";
         }
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        OpenValueLayer(def);
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -6841,8 +6866,7 @@ public class KeyCommands
             },
         };
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
-        visit = _valueLayer;
+        visit = OpenValueLayer(def);
         _layerVisits["tuning"] = visit;
     }
 
@@ -7038,8 +7062,7 @@ public class KeyCommands
             },
         };
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
-        visit = _valueLayer;
+        visit = OpenValueLayer(def);
         _layerVisits["band"] = visit;
     }
 
@@ -7114,7 +7137,7 @@ public class KeyCommands
             },
         };
 
-        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        OpenValueLayer(def);
     }
 
     /// <summary>
@@ -7231,6 +7254,13 @@ public class KeyCommands
             JJTrace.Tracing.TraceLine("SayLayerEscapeLater(" + layerId + "): an earlier visit's " + back
                 + " while a newer visit is open; said without the closing", System.Diagnostics.TraceLevel.Info);
         if (string.IsNullOrEmpty(text)) return;
+        // The foreground has just gone back to another program (#749): this
+        // waits for the reader to land there, as the closing sentence does.
+        if (JustGaveBack)
+        {
+            OnceTheReaderHasLanded(() => SayLayerClosing(text, layerId));
+            return;
+        }
         Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Terse,
             subject: Radios.Speech.SpeechSubject.ValueLayerStatus(layerId));
     }
@@ -7379,12 +7409,18 @@ public class KeyCommands
                 stillValid: () => ReferenceEquals(_valueLayer, layer) && layer.IsLive);
         }
 
+        OnceTheReaderHasLanded(Say);
+    }
+
+    /// <summary>Run it <see cref="LayerActiveDelay"/> from now, when a window has just closed.</summary>
+    private void OnceTheReaderHasLanded(Action say)
+    {
         var mw = _context.GetMainWindow();
-        if (mw == null) { Say(); return; }   // no window to settle: the windowless tests
+        if (mw == null) { say(); return; }   // no window to settle: the windowless tests
         var timer = new System.Windows.Threading.DispatcherTimer(
             System.Windows.Threading.DispatcherPriority.ApplicationIdle, mw.Dispatcher)
         { Interval = LayerActiveDelay };
-        timer.Tick += (_, _) => { timer.Stop(); Say(); };
+        timer.Tick += (_, _) => { timer.Stop(); say(); };
         timer.Start();
     }
 
@@ -8172,10 +8208,11 @@ public class KeyCommands
     //  in-window Ctrl+J, letter does, so whatever the layer learns to do —
     //  Track A's message slots included — works from outside without a
     //  line changing here. Two things differ, and only because the window
-    //  is not in front of the operator: a chord that opens a LAYER is
-    //  refused out loud (its arrows would go to the logger), and the
-    //  help-armed state is relayed back to the hook so "H for the list,
-    //  Escape to cancel" stays true from outside too.
+    //  is not in front of the operator: a chord that opens a LAYER brings a
+    //  little window forward to take its keys (#749, LayerWindowSession and
+    //  KeyCommands.LayerWindow.cs), and the help-armed state is relayed back
+    //  to the hook so "H for the list, Escape to cancel" stays true from
+    //  outside too.
 
     /// <summary>The system-wide JJ key went down: the same tone and word as Ctrl+J.</summary>
     internal static void SystemWideLeaderArmed()
@@ -8185,6 +8222,8 @@ public class KeyCommands
         kc._context.Trace("SystemWideLeader:armed");
         EarconPlayer.LeaderEnterTone();
         Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("leader.armed"), Radios.VerbosityLevel.Terse, true);
+        // The second key is still on its way, and may open a layer (#749).
+        kc.LayerWindowParts.WarmUp();
     }
 
     /// <summary>Escape while the system-wide layer waited: the same close as in-window Escape.</summary>
@@ -8292,15 +8331,16 @@ public class KeyCommands
     /// The key after the system-wide JJ key, with its modifiers.
     /// </summary>
     /// <param name="k">The chord, as DoLeaderCommand switches on it.</param>
-    /// <param name="fromOutside">
-    /// True when another program had the keyboard at the press. A chord that
-    /// opens a value layer is then refused out loud, because the arrows that
-    /// would drive it go to that program; with our own window focused the
-    /// layer opens exactly as it would from Ctrl+J.
+    /// <param name="fromOutside">True when another program had the keyboard at the press.</param>
+    /// <param name="request">
+    /// With a chord that opens a layer from another program: the keys held back
+    /// from that program until the layer's window has the keyboard, and the
+    /// window to go back to.
     /// </param>
-    internal static void SystemWideLeaderKey(Keys k, bool fromOutside)
+    internal static void SystemWideLeaderKey(Keys k, bool fromOutside, Radios.SystemWideLayerRequest? request)
     {
-        _globalRoutingOwner?.RunSystemWideLeaderKey(k, fromOutside);
+        if (_globalRoutingOwner is { } owner) owner.RunSystemWideLeaderKey(k, fromOutside, request);
+        else if (request != null) SystemWideKeys.DropHeldKeys(request);
     }
 
     /// <summary>
@@ -8308,45 +8348,40 @@ public class KeyCommands
     /// window-free tests can drive it on a KeyCommands that installed no
     /// global routing.
     /// </summary>
-    internal void RunSystemWideLeaderKey(Keys k, bool fromOutside)
+    internal void RunSystemWideLeaderKey(Keys k, bool fromOutside, Radios.SystemWideLayerRequest? request = null)
     {
-        var kc = this;
-        kc._context.Trace("SystemWideLeader:" + k + (fromOutside ? " (another program focused)" : ""));
+        _context.Trace("SystemWideLeader:" + k + (fromOutside ? " (another program focused)" : ""));
 
-        kc._leaderKeyActive = false;
-        kc._leaderHelpArmed = false;
-        bool layerBefore = kc._valueLayer != null;
+        _leaderKeyActive = false;
+        _leaderHelpArmed = false;
+        if (request != null) CloseWhatIsLiveFirst();
+        var before = _valueLayer;
         try
         {
             // Told to the chord, for the one that refuses by itself rather than
             // by opening a layer: the jump to Home (#1429 step 7).
-            kc._leaderFromOutside = fromOutside;
-            kc.DoLeaderCommand(k);
+            _leaderFromOutside = fromOutside;
+            _openingForAnotherProgram = request != null;
+            if (_layerWindow is { Ready: true }) InTheLayerWindow(() => DoLeaderCommand(k));
+            else DoLeaderCommand(k);
         }
         finally
         {
-            kc._leaderFromOutside = false;
+            _leaderFromOutside = false;
+            _openingForAnotherProgram = false;
             // Whatever the chord did, the hook must know whether the layer is
             // now waiting for H, slash or Escape (#303) — it is the hook that
             // sees those keys next, not this window.
-            SystemWideKeys.NoteHelpArmed(kc._leaderHelpArmed,
-                kc._leaderHelpArmed ? kc._leaderNearMissChord : Keys.None,
-                kc._leaderHelpArmed ? kc._leaderNearMissSecondChord : Keys.None);
+            SystemWideKeys.NoteHelpArmed(_leaderHelpArmed,
+                _leaderHelpArmed ? _leaderNearMissChord : Keys.None,
+                _leaderHelpArmed ? _leaderNearMissSecondChord : Keys.None);
+            // No layer, no window: the operator's typing is theirs again at once.
+            if (request != null && _valueLayer == null) SystemWideKeys.DropHeldKeys(request);
         }
 
-        if (fromOutside && !layerBefore && kc._valueLayer != null)
-        {
-            // A forced drop KEEPS the value and never restores — the layer
-            // has only just opened, so there is nothing to put back.
-            kc._valueLayer.Drop();
-            kc._valueLayer = null;
-            EarconPlayer.LeaderInvalidTone();
-            Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get("leader.systemwide.layer_needs_window"),
-                Radios.Speech.SpeechIntent.Interrupt,
-                Radios.VerbosityLevel.Critical,
-                subject: Radios.Speech.SpeechSubject.SystemWideLeaderRefusal);
-        }
+        if (!fromOutside || _valueLayer == null || ReferenceEquals(_valueLayer, before)) return;
+        if (request != null) OpenLayerWindow(request);
+        else LayerDidNotOpen();   // the hook held nothing for it, so there is no way to its keys
     }
 
     /// <summary>

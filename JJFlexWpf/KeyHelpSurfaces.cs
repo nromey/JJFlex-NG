@@ -62,6 +62,10 @@ public static class KeyHelpSurfaces
     public static void Attach(Window window)
     {
         _surfaces.AddOrUpdate(window, new object());
+        // Opened from the layer window (#749), it is that window's: closing it
+        // then goes back there, not to the main window.
+        if (LayerWindow.OnScreen is nint layer and not 0)
+            new System.Windows.Interop.WindowInteropHelper(window).Owner = layer;
         bool counted = false;
         window.Loaded += (_, _) =>
         {

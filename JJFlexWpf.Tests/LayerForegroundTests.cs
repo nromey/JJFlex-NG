@@ -28,6 +28,7 @@ public sealed class LayerForegroundTests
 
         public bool IsWindow(IntPtr w) => Windows.Contains(w);
         public bool IsHung(IntPtr w) => Hung.Contains(w);
+        public bool OwnsOpenWindow(IntPtr w) => false;
         public void RaiseAttached(IntPtr w)
         {
             Did.Add("raise " + w);

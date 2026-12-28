@@ -256,10 +256,11 @@ namespace JJFlexWpf
         public static Action? LeaderCancelled { get; set; }
 
         /// <summary>
-        /// The key after the JJ key, with its modifiers, and whether another
-        /// program had the keyboard when it was pressed.
+        /// The key after the JJ key, with its modifiers, whether another
+        /// program had the keyboard when it was pressed, and, when it opens a
+        /// layer from there, the request that goes with the keys held for it.
         /// </summary>
-        public static Action<WinFormsKeys, bool>? LeaderKey { get; set; }
+        public static Action<WinFormsKeys, bool, SystemWideLayerRequest?>? LeaderKey { get; set; }
 
         /// <summary>The help-armed layer was let go by a key that was not H, slash or Escape.</summary>
         public static Action? LeaderHelpLetGo { get; set; }
@@ -381,6 +382,16 @@ namespace JJFlexWpf
         // ── the bridge to a layer window (#749) ──────────────────────────
 
         /// <summary>
+        /// The bridge's clock: every time the bridge is given, and the layer
+        /// window's own ten seconds. It counts sleep, which
+        /// <see cref="Environment.TickCount64"/> does not on .NET 11, so a
+        /// laptop that slept in the middle does not wake with a bridge still
+        /// holding keys. The bare Control gestures and the waiting JJ key stay
+        /// on the other clock (see <see cref="WatchClockMs"/>). Replaced by tests.
+        /// </summary>
+        internal static Func<long> BridgeClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
+        /// <summary>
         /// From now on, hold the keys that follow a layer's door key pressed in
         /// another program, for the layer window to take. Until this is called
         /// the hook holds nothing: held keys that no window takes are lost.
@@ -400,13 +411,12 @@ namespace JJFlexWpf
         internal static bool RetainedSpaceAfterHookLoss(bool down)
         {
             lock (_gate)
-                return _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
+                return _decider.RetainedSpaceAfterHookLoss(down, BridgeClockMs());
         }
 
         /// <summary>
         /// Called on the dispatcher with the complete hook decision. An old
-        /// callback cannot open a cancelled or superseded window. Part two
-        /// will use this same request for handoff and return.
+        /// callback cannot open a cancelled or superseded window.
         /// </summary>
         private static void DispatchLeaderKey(SystemWideDecision decision)
         {
@@ -415,7 +425,7 @@ namespace JJFlexWpf
                 lock (_gate)
                     if (request != _decider.PendingRequest) return;
             }
-            LeaderKey?.Invoke(decision.Key, decision.FromOutside);
+            LeaderKey?.Invoke(decision.Key, decision.FromOutside, decision.Request);
         }
 
         /// <summary>
@@ -427,7 +437,7 @@ namespace JJFlexWpf
         internal static IReadOnlyList<SystemWideHeldKey>? TakeHeldKeys(SystemWideLayerRequest request)
         {
             IReadOnlyList<SystemWideHeldKey>? keys;
-            lock (_gate) keys = _decider.TakeHeldKeys(request, Environment.TickCount64);
+            lock (_gate) keys = _decider.TakeHeldKeys(request, BridgeClockMs());
             Tracing.TraceLineDeferred("SystemWideKeys: " + (keys == null
                 ? "the layer request expired or is no longer current"
                 : keys.Count + " held keys handed to the layer window"), TraceLevel.Info);
@@ -440,6 +450,12 @@ namespace JJFlexWpf
             lock (_gate)
                 if (!_decider.DropHeldKeys(request)) return;
             Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
+        }
+
+        /// <summary>The layer window has lost the keyboard, or is about to give it back: see the bridge.</summary>
+        internal static void LayerWindowLostTheKeyboard(SystemWideLayerRequest request)
+        {
+            lock (_gate) _decider.LayerWindowLostTheKeyboard(request);
         }
 
         /// <summary>Which Shift is down, as the hook sees it, before the event reaches any window.</summary>
@@ -578,6 +594,7 @@ namespace JJFlexWpf
                 uint secondKeyPid;
                 BareControlRelease? bare;
                 long now = Environment.TickCount64;
+                long bridgeNow = BridgeClockMs();
                 lock (_gate)
                 {
                     // One foreground for the bridge, queued action and trace.
@@ -586,8 +603,8 @@ namespace JJFlexWpf
                     secondKeyPid = ProcessOf(under);
                     // A key already down in Windows' eyes, before this event
                     // counts, was pressed in the other program.
-                    bool holding = isDown && _decider.HoldingAt(now);
-                    _decider.NoteMoment(now, secondKeyPid != (uint)_ownPid,
+                    bool holding = isDown && _decider.HoldingAt(bridgeNow);
+                    _decider.NoteMoment(bridgeNow, secondKeyPid != (uint)_ownPid,
                         holding ? ShiftSideAtTheHook() : ShiftSide.None, under,
                         madeUp: (data.flags & LLKHF_INJECTED) != 0,
                         alreadyDown: holding && (GetAsyncKeyState((int)data.vkCode) & 0x8000) != 0);

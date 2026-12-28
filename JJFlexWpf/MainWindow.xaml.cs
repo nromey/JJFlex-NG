@@ -3349,6 +3349,14 @@ public partial class MainWindow : UserControl
         // branch that can return; it changes nothing about what the key does.
         if (rawKey == Key.Space)
             SpaceKeyTimingTrace.Note(down: true, WpfKeyConverter.ToWinFormsKeys(e), e.IsRepeat, SpaceKeyTimingTrace.HomeDoor);
+        // A Space held back while a layer window was coming, in case the hook
+        // that eats its repeats has gone (#749): never a press here, or it
+        // would key the radio.
+        if (rawKey == Key.Space && SystemWideKeys.RetainedSpaceAfterHookLoss(down: true))
+        {
+            e.Handled = true;
+            return;
+        }
         // Let regular Tab (and Ctrl+Tab / Ctrl+Shift+Tab) pass through to
         // WPF default handling / child-panel PreviewKeyDown handlers —
         // UNLESS a value layer is live (#778c; Noel, 2026-10-21 06:32: "Once
@@ -3585,6 +3593,15 @@ public partial class MainWindow : UserControl
         {
             // #778c round three: the measurement trace, see the key-down.
             SpaceKeyTimingTrace.Note(down: false, WpfKeyConverter.ToWinFormsKeys(e), e.IsRepeat, SpaceKeyTimingTrace.HomeDoor);
+            // A real hold's release goes first; any other may be the up of a
+            // Space held back for a layer window (#749), which Home never saw
+            // go down.
+            if (_pttController?.State != PttSafetyController.PttState.PttHold
+                && SystemWideKeys.RetainedSpaceAfterHookLoss(down: false))
+            {
+                e.Handled = true;
+                return;
+            }
             // #596: a key held through a dropped connection has its up seen
             // whole, before anything else reads it.
             PttHeldThroughDrop(down: false);
