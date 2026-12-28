@@ -208,7 +208,12 @@ namespace JJFlexWpf
             var left = _options.Limits.Building - began.Elapsed;
             if (_built.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero)) return;
             if (Interlocked.CompareExchange(ref _state, TooLate, Building) == Building)
+            {
                 GiveUp(Unavailability.InitFailed, "it was not ready within " + Seconds(_options.Limits.Building));
+                // The worker or the watch may have been first, and be part way through
+                // saying why: nobody is handed an engine that neither runs nor has given up.
+                SpinWait.SpinUntil(() => GaveUp, 1000);
+            }
             // Else the worker decided it in the same moment, and everything read from here is in place.
         }
 

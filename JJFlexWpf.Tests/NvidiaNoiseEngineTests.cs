@@ -489,6 +489,24 @@ public sealed class NvidiaNoiseEngineTests
         finally { looking.Set(); stuck.Set(); }
     }
 
+    /// <summary>
+    /// The wait ends while the worker is saying why it failed: what is handed over
+    /// says it too, and is not an engine that neither runs nor has given up.
+    /// </summary>
+    [Fact]
+    public void An_engine_that_fails_as_the_wait_for_it_ends_is_handed_over_with_its_reason()
+    {
+        _afx.OnLoad = () => NvidiaAfxApi.CardNotSupported;
+        int told = 0;
+        using var engine = new NvidiaNoiseEngine(_runtime, null, new NvidiaNoiseEngine.Options
+        {
+            Limits = new NvidiaLimits(TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(1)),
+            Cost = (_, _) => { if (Interlocked.Increment(ref told) == 1) Thread.Sleep(800); }, // called from the middle of saying it
+        });
+        Assert.True(engine.GaveUp);
+        Assert.Equal(Unavailability.GpuTooOld, engine.Unavailability);
+    }
+
     [Fact]
     public void A_load_that_is_too_slow_is_given_up_and_its_effect_destroyed_once_when_it_returns()
     {
