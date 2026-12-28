@@ -170,6 +170,29 @@ public sealed class ThrownPowerSendTests : IDisposable
         Assert.Equal(80, MayBeAt(tune));
     }
 
+    /// <summary>The log says of each what is known: a throw may have gone, a refusal did not.</summary>
+    [Theory]
+    [InlineData(true, "' may not have been sent: ")]
+    [InlineData(false, "' was not sent: ")]
+    public async Task The_trace_of_a_restore_never_says_a_thrown_send_was_not_sent(bool threw, string words)
+    {
+        if (threw) ThrowsAfterBytesOf("transmit set rfpower");
+        else _c.F.Vendor.Transport.RefuseBeforeWriterOf = "transmit set rfpower";
+        string name = "power " + Guid.NewGuid().ToString("N");
+        var lines = new System.Collections.Generic.List<string>();
+        var listener = new CaptureMeterSetTests.CapturingListener(lines);
+        bool wasOn = JJTrace.Tracing.On;
+        var level = JJTrace.Tracing.TheSwitch.Level;
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Info;
+        try { await _c.Pump(_c.F.Rig.RestoreWritesAtReceiveAsync(name, () => _c.F.Rig.XmitPower = 80)); }
+        finally { JJTrace.Tracing.On = wasOn; JJTrace.Tracing.TheSwitch.Level = level; System.Diagnostics.Trace.Listeners.Remove(listener); }
+        string mine;
+        lock (lines) mine = Assert.Single(lines, l => l.Contains(name) && l.Contains("NOT restored"));
+        Assert.Contains("'transmit set rfpower=80" + words, mine);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

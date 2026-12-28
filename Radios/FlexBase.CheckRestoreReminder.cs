@@ -723,7 +723,7 @@ namespace Radios
             // as possibly on it. The setting is still owed either way.
             if (refusal != null && !mayHaveGone) NotePowerWriteAnswered(ticket);
             return refusal == null ? (PutBackSend.Accepted, command)
-                : (PutBackSend.NotSent, "'" + command + (mayHaveGone ? "' may not have been sent: " : "' was not sent: ") + refusal);
+                : (PutBackSend.NotSent, WriteNotSent(command, refusal, mayHaveGone));
         }
 
         /// <summary>The sentence a recorded reason calls for when nothing is (or can be) put back.</summary>

@@ -406,7 +406,7 @@ namespace Radios
                 // settles both, through the handler above.
                 if (refusal != null && mayHaveGone)
                     Tracing.TraceLine("Power write may be on the radio (" + refusal + "); kept until the radio answers or a newer write is accepted", TraceLevel.Warning);
-                else if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal); }
+                else if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, WriteNotSent(write.RestoreCommand, refusal, mayHaveGone: false)); }
             }
         }
 
@@ -888,7 +888,7 @@ namespace Radios
             void Observe(string command, StationConnect.CommandReply? reply, string? notSent) => Answered(command, reply, notSent, false);
             void Answered(string command, StationConnect.CommandReply? reply, string? notSent, bool overtaken)
             {
-                string? why = overtaken ? null : notSent != null ? "'" + command + "' was not sent: " + notSent
+                string? why = overtaken ? null : notSent != null ? notSent
                     : reply is { } r && !r.Acknowledged ? WriteRejected(command, r) : null;
                 bool isRf = command.StartsWith("transmit set rfpower", StringComparison.Ordinal);
                 if (overtaken) Tell(isRf, notSent ?? "withheld", refused: false);
@@ -930,7 +930,7 @@ namespace Radios
                         // The hold decides again on a withheld write, so nothing is said
                         // for it; a caller with no such second decision hears a failure.
                         bool quiet = why == PowerChangedFirst || (notLanded != null && why != "the connection changed");
-                        Answered(command, null, why, overtaken: quiet);
+                        Answered(command, null, quiet ? why : WriteNotSent(command, why, mayHaveGone: false), overtaken: quiet);
                     }
                     return why;
                 };
