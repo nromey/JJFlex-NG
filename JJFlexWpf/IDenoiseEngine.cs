@@ -94,6 +94,14 @@ namespace JJFlexWpf
         int LatencySamples { get; }
 
         /// <summary>
+        /// How much further back than <see cref="LatencySamples"/> a sound it was given
+        /// may still be in what it gives, in samples. After a stop the bank gives the
+        /// unprocessed signal for that much longer (<see cref="PerChannelDenoiserBank.ClearCarry"/>).
+        /// Any thread, no wait. 0 for an engine whose delay is all it holds.
+        /// </summary>
+        int RememberedSamples => 0;
+
+        /// <summary>
         /// Denoise one frame. Both spans are exactly <see cref="FrameLength"/>
         /// long, samples in [-1, 1]. Input and output may not overlap.
         /// </summary>

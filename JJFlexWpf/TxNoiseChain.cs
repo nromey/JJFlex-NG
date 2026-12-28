@@ -569,25 +569,22 @@ namespace JJFlexWpf
         /// <summary>The delay the last buffer went out with, in samples per channel: the two slots' together, 0 when neither processed it.</summary>
         public int AppliedLatencySamples { get; private set; }
 
-        private bool _withheldBuffer, _withheldOver;     // the audio thread's: the last buffer; any of the over's
-        private int _delayWithheld;
+        private bool _withheldOver;     // the audio thread's: any buffer of the over
         /// <summary>
-        /// Whether the delay the conditioner gives now may be, or hold, that of an
-        /// engine whose timings stay on this computer (<see cref="EngineTimings"/>),
-        /// so no log line may give it: such an engine took the last buffer, the one
-        /// before it, whose delay the conditioner still gives while this one passes
-        /// through it, or any buffer of the last over. Any thread. Read it before and
-        /// after the delay: the audio thread raises it before that delay is given.
+        /// Whether this buffer's delay may be, or hold, that of an engine whose timings
+        /// stay on this computer (<see cref="EngineTimings"/>), so no log line may give
+        /// it: such an engine took this buffer, or any of the last over. On the audio
+        /// thread, for the conditioner, which publishes it with the delay in one value;
+        /// nobody else may set it beside a delay read at another moment.
         /// </summary>
-        internal bool DelayWithheld => Volatile.Read(ref _delayWithheld) != 0;
+        internal bool DelayWithheld { get; private set; }
 
         /// <summary>On the audio thread, once a buffer's slots have run.</summary>
         private void WatchDelay(bool keyed)
         {
             bool now = Private(SpectralSlot) || Private(NeuralSlot);
             if (keyed && now) _withheldOver = true;
-            Volatile.Write(ref _delayWithheld, now || _withheldBuffer || _withheldOver ? 1 : 0);
-            _withheldBuffer = now;
+            DelayWithheld = now || _withheldOver;
             static bool Private(PcDenoiseSlot slot) => slot.LastBufferProcessed && !EngineTimings.MayBeShared(slot.RunningEngineId);
         }
 

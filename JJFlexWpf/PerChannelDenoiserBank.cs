@@ -494,7 +494,10 @@ namespace JJFlexWpf
         /// cleared dry signal: the engines keep what they have LEARNED (their
         /// noise estimates), but nothing they were GIVEN before the stop is
         /// heard after it. The resumed stream starts with silence for the
-        /// bank's delay, then the processed audio, on the same timeline.
+        /// bank's delay, then the processed audio, on the same timeline. An engine
+        /// that holds a trace of older sound beyond its delay
+        /// (<see cref="IDenoiseEngine.RememberedSamples"/>) is kept out for that much
+        /// longer: the new audio starts at the same moment, unprocessed until then.
         /// No allocation: called from the audio thread.
         /// </remarks>
         public void ClearCarry()
@@ -507,7 +510,7 @@ namespace JJFlexWpf
             {
                 Array.Clear(_delay[ch]);
                 _delayAt[ch] = 0;
-                _quiet[ch] = _delay[ch].Length;
+                _quiet[ch] = _delay[ch].Length + _engines[ch].RememberedSamples;
             }
         }
 

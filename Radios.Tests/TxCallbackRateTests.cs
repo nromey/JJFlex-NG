@@ -179,6 +179,73 @@ namespace Radios.Tests
             }
         }
 
+        /// <summary>
+        /// The rate the next open would run at, and that a hand-over follows, are on
+        /// which side of the budget a cost fell. For one that may not be shared the
+        /// whole line is the same on both sides, whatever is held about the microphone.
+        /// </summary>
+        [Fact]
+        public void The_line_about_the_next_open_is_the_same_on_both_sides_of_the_budget_for_a_cost_that_is_not_to_be_shared()
+        {
+            var storeBefore = TxCallbackRate.StoreForTest;
+            var captureBefore = TxCallbackRate.CurrentCapture;
+            var costBefore = TxCallbackRate.HelperFrameCostP99Nanos;
+            int rateBefore = TxCallbackRate.CurrentRate;
+            var (on, level) = (JJTrace.Tracing.On, JJTrace.Tracing.TheSwitch.Level);
+            var lines = new System.Collections.Generic.List<string>();
+            var listener = new CaptureMeterSetTests.CapturingListener(lines);
+            const long over = 7_654_321, under = 1_234_567;
+            const string note = "(what the note says)";
+            string Line()
+            {
+                TxCallbackRate.Reconsider(); // the last to speak: it waits for any that was queued before it
+                lock (lines) return lines.FindLast(l => l.Contains("TxCallbackRate: an engine's cost changed", StringComparison.Ordinal))!;
+            }
+            string After(string l) => l.Substring(l.IndexOf("TxCallbackRate:", StringComparison.Ordinal));
+            try
+            {
+                System.Diagnostics.Trace.Listeners.Add(listener);
+                JJTrace.Tracing.On = true;
+                JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+                TxCallbackRate.CurrentCapture = Mic;
+                TxCallbackRate.CurrentRate = TxCallbackRate.Shipped;
+                TxCallbackRate.HelperFrameCostP99Nanos = null;
+                foreach (var held in new[] { Verdict(true, DateTime.UtcNow.AddDays(-1)), Verdict(false, DateTime.UtcNow.AddDays(-1)), null })
+                {
+                    var store = new TxCallbackVerdictStore(Path.Combine(_root, Guid.NewGuid().ToString("N")));
+                    if (held != null) Assert.True(store.Record(held));
+                    TxCallbackRate.StoreForTest = store;
+                    TxCallbackRate.SetUnsharedFrameCost(over, note);
+                    string dear = After(Line());
+                    Assert.Equal(TxCallbackRate.Shipped, TxCallbackRate.NextOpen!.CallbacksPerSecond);
+                    TxCallbackRate.SetUnsharedFrameCost(under, note);
+                    string cheap = After(Line());
+                    Assert.Equal(held?.Passed == true ? TxCallbackRate.Fast : TxCallbackRate.Shipped, TxCallbackRate.NextOpen!.CallbacksPerSecond);
+                    Assert.Equal(dear, cheap);
+                    Assert.Contains(note, dear, StringComparison.Ordinal);
+                    Assert.Contains("this one runs at 10", dear, StringComparison.Ordinal);
+                    TxCallbackRate.SetUnsharedFrameCost(null, "");
+                    if (held?.Passed != true) continue;
+                    // Positive control: the helper's cost says both.
+                    TxCallbackRate.HelperFrameCostP99Nanos = under;
+                    Assert.Contains("would run at 50 a second", Line(), StringComparison.Ordinal);
+                    Assert.Contains("the hand-over is asked for", Line(), StringComparison.Ordinal);
+                    TxCallbackRate.HelperFrameCostP99Nanos = null;
+                }
+            }
+            finally
+            {
+                System.Diagnostics.Trace.Listeners.Remove(listener);
+                JJTrace.Tracing.On = on;
+                JJTrace.Tracing.TheSwitch.Level = level;
+                TxCallbackRate.SetUnsharedFrameCost(null, "");
+                TxCallbackRate.StoreForTest = storeBefore;
+                TxCallbackRate.CurrentCapture = captureBefore;
+                TxCallbackRate.CurrentRate = rateBefore;
+                TxCallbackRate.HelperFrameCostP99Nanos = costBefore;
+            }
+        }
+
         [Fact]
         public void The_rate_is_worked_out_again_when_the_helpers_benchmark_arrives()
         {

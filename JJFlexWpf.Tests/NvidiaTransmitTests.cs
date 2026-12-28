@@ -223,6 +223,134 @@ public sealed class NvidiaTransmitTests : IDisposable
         Assert.Single(r.FellBack);
     }
 
+    /// <summary>
+    /// The card comes back during an over, and is gone again before the unkey: the
+    /// engine that was waiting for it is thrown away. The stand-in stays, nothing is
+    /// said, and the card's next return is taken as the first was.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_card_that_goes_again_before_the_unkey_leaves_the_stand_in_where_it_is(bool stillBeingBuilt)
+    {
+        using var r = new Rig();
+        using var loading = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        r.Start();
+        r.TakeTheCardOut();
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
+        r.ReceiveUntilSaid("it to be said");
+        r.F.Spoken.Clear();
+        var bank = r.Bank;
+        if (stillBeingBuilt) r.Card.OnLoad = () => { loading.Set(); let.Wait(); return 0; };
+        try
+        {
+            r.PutItBack();
+            PretendNvidiaRuntime.Until(() => { r.Over(1, 2); return stillBeingBuilt ? loading.IsSet : r.Slot.BuildDelivered(Id); }, "the engine to be on its way");
+            Assert.Same(bank, r.Bank);
+            int looks = r.Computer.Looks;
+            r.Computer.Adapters = new();                                 // Windows only: nothing the engine asks fails
+            r.Computer.AdaptersChanged!();
+            PretendNvidiaRuntime.Until(() => { r.Over(1, 2); return r.Computer.Looks > looks; }, "the adapters to be looked at");
+        }
+        finally { let.Set(); }
+        for (int i = 0; i < 20; i++) { r.Over(1, 2); Thread.Sleep(5); }
+        for (int i = 0; i < 20; i++)
+        {
+            r.Receive();
+            Assert.Same(bank, r.Bank);
+            Assert.Equal(First, r.Slot.ProcessingEngineId);
+            Thread.Sleep(5);
+        }
+        Assert.Empty(r.Said);
+        Assert.Equal(First, r.Slot.StandInEngineId);
+        PretendNvidiaRuntime.Until(() => r.Card.Alive == 0, "the thrown away engine to end");
+
+        r.Card.OnLoad = () => 0;
+        r.PutItBack();
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
+        r.ReceiveUntilSaid("it to be said");
+        Assert.Equal(Ended(First), Assert.Single(r.Said));
+    }
+
+    /// <summary>
+    /// The engine fails while it waits for the unkey, which nothing says: it takes over,
+    /// no sound comes out of it, and so nobody is told that it is back. Not after its
+    /// first answers either: those are the silence it was built with.
+    /// </summary>
+    [Fact]
+    public void An_engine_is_said_to_be_back_only_once_a_frame_of_it_has_gone_out()
+    {
+        using var r = new Rig();
+        r.Start();
+        r.TakeTheCardOut();
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
+        r.ReceiveUntilSaid("it to be said");
+        r.F.Spoken.Clear();
+        r.Results.Clear();
+        r.PutItBack();
+        PretendNvidiaRuntime.Until(() => { r.Over(1, 2); return r.Slot.BuildDelivered(Id); }, "the engine to be ready");
+        var answers = r.Card.OnRun;
+        using (var held = new ManualResetEventSlim())
+        {
+            r.Card.OnRun = _ => { held.Wait(); return 1; };
+            r.Receive();
+            Assert.Equal((Id, 2L, 0L), (r.Slot.RunningEngineId, r.Bank.EngineFrames, r.Bank.LateFrames)); // positive control: two answers
+            Thread.Sleep(200);                                           // the writer has raised whatever there is
+            Assert.Empty(r.Results);
+            held.Set();
+            r.ReceiveUntil(() => r.Slot.RunningGaveUp, "it to fail");
+        }
+        for (int i = 0; i < 20; i++) { r.Receive(); Thread.Sleep(5); }
+        Assert.DoesNotContain(r.Results, x => x.Processing && x.StandIn == null);
+        Assert.DoesNotContain(Ended(First), r.Said);
+
+        r.Card.OnRun = answers;
+        r.PutItBack();
+        r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
+        r.ReceiveUntil(() => r.Said.Contains(Ended(First)), "it to be said");
+        Assert.True((r.Bank.EngineFrames - r.Bank.LateFrames) * 480 > r.Bank.LatencySamples);
+    }
+
+    /// <summary>
+    /// Turned off and on again, and the key pressed at once: the model still
+    /// remembers a trace of what was said before, and none of it goes on the air.
+    /// </summary>
+    [Fact]
+    public void Nothing_from_before_it_was_turned_off_goes_out_after_it_is_turned_on()
+    {
+        using var r = new Rig();
+        r.Card.Memory = 960;
+        r.Start();
+        var audio = new float[960];
+        float Loudest(int buffers, float level, bool keyed)
+        {
+            float most = 0;
+            r.Keyed = keyed;
+            for (int b = 0; b < buffers; b++)
+            {
+                var engine = (NvidiaNoiseEngine)r.Bank.EngineFor(0);
+                Array.Fill(audio, level);
+                r.Chain.Process(audio, 960, 48000, keyed);
+                foreach (float x in audio) most = Math.Max(most, Math.Abs(x));
+                PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "the card to answer");
+            }
+            return most;
+        }
+        var bank = r.Bank;
+        Assert.True(Loudest(20, 0.5f, keyed: true) > 0.2f);
+        Loudest(20, 0.5f, keyed: false);
+        r.F.Noise.TransmitToggle(Id, "test");
+        Loudest(3, 0, keyed: false);
+        Assert.False(r.Slot.LastBufferProcessed);                        // positive control: it was off
+        r.F.Noise.TransmitToggle(Id, "test");
+        Loudest(1, 0, keyed: false);
+        Assert.True(r.Slot.LastBufferProcessed);
+        Assert.Equal(0, Loudest(12, 0, keyed: true));
+        Assert.Same(bank, r.Bank);
+        Assert.Equal((2 * 480 + 100, false, 0L), (r.Bank.LatencySamples, r.Bank.Latched, r.Bank.LatchedFrames));
+    }
+
     [Fact]
     public void A_card_lost_while_receiving_is_put_right_before_the_next_over()
     {
@@ -448,11 +576,7 @@ public sealed class NvidiaTransmitTests : IDisposable
     public void The_line_at_the_end_of_an_over_gives_no_delay_this_engine_is_part_of(string engine, int buffersAfterItWasTurnedOff)
     {
         using var r = new Rig();
-        var conditioner = new JJPortaudio.TxAudioConditioner
-        {
-            NoiseReducer = (audio, count, rate) => r.Chain.Process(audio, count, rate, r.Keyed),
-            NoiseReducerAppliedLatencySamples = () => r.Chain.AppliedLatencySamples,
-        };
+        var conditioner = Conditioner(r);
         r.F.Noise.TransmitToggle(engine, "test");
         r.ReceiveUntil(() => r.Slot.ProcessingEngineId == engine, "the engine to run");
         var audio = new float[960];
@@ -487,6 +611,50 @@ public sealed class NvidiaTransmitTests : IDisposable
         }
         finally { TxAudioConditioning.UseChainForTest(null!); }
     }
+
+    /// <summary>
+    /// The delay and whether it may be said are read as one: a delay from an over this
+    /// engine was in does not become one that may be said because the chain has since
+    /// begun an over without it.
+    /// </summary>
+    [Fact]
+    public void A_delay_is_never_given_by_what_the_chain_says_of_a_later_one()
+    {
+        using var r = new Rig();
+        var conditioner = Conditioner(r);
+        r.Start();
+        r.Keyed = true;
+        var audio = new float[960];
+        for (int i = 0; i < 5; i++) { Array.Fill(audio, 0.1f); conditioner.Process(audio, 960, 48000); }
+        string Line()
+        {
+            using var trace = new HelperTestRig.TraceCapture();
+            TxAudioConditioning.TraceOverStats(conditioner);
+            return Assert.Single(trace.Lines, l => l.Contains("over ended: equaliser", StringComparison.Ordinal));
+        }
+        TxAudioConditioning.UseChainForTest(r.Chain);
+        try
+        {
+            // The chain goes on; what the conditioner gives is still from before.
+            r.F.Noise.TransmitToggle(Id, "test");
+            r.Receive(2);
+            r.Over(3, 2);
+            Assert.False(r.Slot.LastBufferProcessed);
+            Assert.Equal(2 * 480 + 100, conditioner.AppliedDelayFrames);  // positive control: the private one
+            Assert.Contains($"chain delay ({EngineTimings.Note});", Line(), StringComparison.Ordinal);
+            conditioner.Process(audio, 960, 48000);
+            Assert.Contains("chain delay 0 frames;", Line(), StringComparison.Ordinal);
+        }
+        finally { TxAudioConditioning.UseChainForTest(null!); }
+    }
+
+    /// <summary>A conditioner with the chain as its noise stage, as the app plugs it in.</summary>
+    private static JJPortaudio.TxAudioConditioner Conditioner(Rig r) => new()
+    {
+        NoiseReducer = (audio, count, rate) => r.Chain.Process(audio, count, rate, r.Keyed),
+        NoiseReducerAppliedLatencySamples = () => r.Chain.AppliedLatencySamples,
+        NoiseReducerDelayIsPrivate = () => r.Chain.DelayWithheld,
+    };
 
     // ── The microphone's rate ──
 

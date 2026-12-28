@@ -219,10 +219,11 @@ namespace JJFlexWpf
         /// <summary>A delay for the log, or the note in its place when an engine whose timings stay on this computer is part of it (<see cref="EngineTimings"/>).</summary>
         private static string DelayWords(IEnumerable<SlotPlan> plans, int samples, string unit = "")
         {
-            foreach (var plan in plans)
-                if (!EngineTimings.MayBeShared(plan.EngineId)) return "(" + EngineTimings.Note + ")";
-            return samples.ToString(CultureInfo.InvariantCulture) + unit;
+            return LogNote(plans) is { } note ? "(" + note + ")" : samples.ToString(CultureInfo.InvariantCulture) + unit;
         }
+
+        /// <summary>What a log line gives in place of a delay, of whether it moved and of whether the render was complete; null when it may give them.</summary>
+        private static string? LogNote(IEnumerable<SlotPlan> plans) => plans.All(p => EngineTimings.MayBeShared(p.EngineId)) ? null : EngineTimings.Note;
 
         private sealed record SlotPlan(DenoiseFamily Family, string EngineId, string Name);
 
@@ -374,8 +375,8 @@ namespace JJFlexWpf
                 // 9. Completeness: never a partly dry render presented as the chain's.
                 var incomplete = Completeness(chain, plans, buffers, latencyMoved, out string counts);
                 Trace.WriteLine("ChainAuditionTwin: noise pass over " + buffers + " buffers, delay " + DelayWords(plans, latency ?? 0, " samples")
-                    + (latencyMoved ? " (MOVED)" : "") + "; " + counts);
-                if (incomplete != null) return incomplete;
+                    + (latencyMoved && LogNote(plans) == null ? " (MOVED)" : "") + "; " + counts);
+                if (incomplete != null) return incomplete.Withhold(LogNote(plans));
 
                 // 6 and 7. The floor the threshold comes from, and the threshold.
                 int delay = latency ?? 0;
@@ -557,7 +558,7 @@ namespace JJFlexWpf
                     + (gate.Enabled ? "on at " + F(reported!.Value) + " dB (" + source
                         + (floor is float fl ? ", floor " + F(fl) + " LUFS" : "") + ")" : "off") + ", delay " + DelayWords(plans, delay));
                 return ChainProcessing.Rendered(output, delay, gate.Enabled, gate.Enabled ? reported : null,
-                    gate.Enabled ? source : null, gate.Enabled ? floor : null, live, cleanupOnly, stages);
+                    gate.Enabled ? source : null, gate.Enabled ? floor : null, live, cleanupOnly, stages).Withhold(LogNote(plans));
             }
             catch (OperationCanceledException)
             {

@@ -341,6 +341,43 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(silences, _afx.Silences);                  // the frames after the hole do it, nothing else is run
     }
 
+    /// <summary>
+    /// Switched off and on again: the model still remembers a trace of what it was
+    /// given before, for longer than its delay. None of it is heard; for as long as
+    /// it may be there the unprocessed signal is, at the same delay, and no frame is late.
+    /// </summary>
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(700, 1)]
+    [InlineData(100, 2)]
+    [InlineData(960, 2)]
+    public void In_a_bank_nothing_from_before_a_stop_is_heard_after_it_however_long_the_model_remembers(int own, int behind)
+    {
+        var card = new PretendNvidiaRuntime { Delay = own, Memory = 2 * Frame };
+        using var bank = new PerChannelDenoiserBank(() => new NvidiaNoiseEngine(card.Computer(out _), options: new() { WaitForAnswers = true, FramesBehind = behind }), 1);
+        int delay = behind * Frame + own;
+        var buffer = new float[Frame];
+        void Play(int frames, float level) { for (int b = 0; b < frames; b++) { Array.Fill(buffer, level); bank.Process(buffer, 1f); } }
+        Play(20, 0.5f);
+        Assert.Equal(0.25f + 0.25f * PretendNvidiaRuntime.Faintness, buffer[^1], 5);     // positive control: the model's trace is in what is heard
+        for (int again = 0; again < 3; again++)
+        {
+            bank.ClearCarry();
+            // Silence first: anything at all is from before the stop.
+            for (int b = 0; b < 12; b++) { Play(1, 0); Assert.All(buffer, x => Assert.Equal(0, x)); }
+            Play(20, 0.5f);
+            bank.ClearCarry();
+            // And with sound at once, as when the key is pressed at once: it starts at the same delay.
+            var heard = new List<float>();
+            for (int b = 0; b < 12; b++) { Play(1, 0.3f); heard.AddRange(buffer); }
+            Assert.All(heard.Take(delay), x => Assert.Equal(0, x));
+            Assert.All(heard.Skip(delay).Take(Frame), x => Assert.Equal(0.3f, x, 5));
+            Assert.Equal(0.15f + 0.15f * PretendNvidiaRuntime.Faintness, heard[^1], 5);  // and is cleaned again
+            Play(20, 0.5f);
+        }
+        Assert.Equal((delay, 0L, 0L), (bank.LatencySamples, bank.LateFrames, bank.FallbackFrames));
+    }
+
     /// <summary>What is heard over a hole is the plain signal at the delay the engine had, so nothing moves in time and nothing is missing.</summary>
     [Fact]
     public void In_a_bank_a_hole_is_filled_with_the_unprocessed_signal_at_the_same_delay()

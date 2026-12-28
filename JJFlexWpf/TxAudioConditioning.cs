@@ -78,6 +78,7 @@ namespace JJFlexWpf
         private static FlexBase _rig;
         private static TxNoiseChain _chain;
         private static int _nrAppliedLatency;
+        private static bool _nrDelayIsPrivate;
         private static TxMonitorPlayer _player;
         private static System.Timers.Timer _policyTimer;
 
@@ -424,7 +425,7 @@ namespace JJFlexWpf
             // conditioner itself when the transmit stream opens; the chain
             // asks it on the control side to say whether a change waits.
             chain.KeySource = rig.TransmitKeySource;
-            PlugNoiseStage(cond, rig.TransmitKeySource, NrStage, AppliedNrLatency, EngagedOf(chain));
+            PlugNoiseStage(cond, rig.TransmitKeySource, NrStage, AppliedNrLatency, EngagedOf(chain), () => _nrDelayIsPrivate);
             PlugExpanderMode(cond, Wdsp);
             cond.MonitorSink = MonitorStage;
             PushGate(cond);
@@ -489,6 +490,7 @@ namespace JJFlexWpf
                 var cond = rig.TxConditioner;
                 cond.NoiseReducer = null;
                 cond.NoiseReducerAppliedLatencySamples = null;
+                cond.NoiseReducerDelayIsPrivate = null;
                 cond.NoiseReducerEngaged = null;
                 cond.ExpanderReplacement = null;
                 cond.ExpanderReplacementAppliedLatencySamples = null;
@@ -511,7 +513,9 @@ namespace JJFlexWpf
         private static void NrStage(float[] buffer, int count, uint sampleRate)
         {
             _nrAppliedLatency = 0;
-            _nrAppliedLatency = NoiseStage(_chain, _rig?.TxConditioner.Keyed ?? false, buffer, count, sampleRate);
+            var chain = _chain;
+            _nrAppliedLatency = NoiseStage(chain, _rig?.TxConditioner.Keyed ?? false, buffer, count, sampleRate);
+            _nrDelayIsPrivate = chain?.DelayWithheld == true;
         }
 
         /// <summary>
@@ -539,11 +543,12 @@ namespace JJFlexWpf
         /// reaches the control too.
         /// </summary>
         internal static void PlugNoiseStage(JJPortaudio.TxAudioConditioner cond, Func<bool> keySource,
-            Action<float[], int, uint> stage, Func<int> appliedLatency, Func<bool>? engaged = null)
+            Action<float[], int, uint> stage, Func<int> appliedLatency, Func<bool>? engaged = null, Func<bool>? delayIsPrivate = null)
         {
             cond.KeySource = keySource;
             cond.NoiseReducer = stage;
             cond.NoiseReducerAppliedLatencySamples = appliedLatency;
+            cond.NoiseReducerDelayIsPrivate = delayIsPrivate;
             cond.NoiseReducerEngaged = engaged;
         }
 
@@ -1395,10 +1400,8 @@ namespace JJFlexWpf
         /// <summary>The chain's delay, for the log: without the figure while an engine whose timings stay on this computer may be part of it.</summary>
         private static string ChainDelayForLog(JJPortaudio.TxAudioConditioner cond)
         {
-            var chain = _chain;
-            bool withheld = chain?.DelayWithheld == true;
-            int frames = cond.AppliedDelayFrames;
-            return withheld || chain?.DelayWithheld == true ? "(" + EngineTimings.Note + ")"
+            var (frames, isPrivate) = cond.AppliedDelay;
+            return isPrivate ? "(" + EngineTimings.Note + ")"
                 : frames.ToString(System.Globalization.CultureInfo.InvariantCulture) + " frames";
         }
 

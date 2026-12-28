@@ -182,8 +182,9 @@ namespace Radios
         /// The same cost of an in-process engine that needs the faster rate too and
         /// whose figures stay on this computer (NVIDIA noise reduction, #768), while
         /// it is transmit's; null when it no longer is. While one is held, no reason
-        /// given here says what a cost was, nor on which side of the budget it fell:
-        /// <paramref name="note"/> stands in its place.
+        /// given here says what a cost was, nor on which side of the budget it fell,
+        /// and no line says which rate follows from it: <paramref name="note"/> stands
+        /// in its place. The rate the capture runs at is said.
         /// </summary>
         public static void SetUnsharedFrameCost(long? nanos, string note)
         {
@@ -226,9 +227,11 @@ namespace Radios
                 var decision = Decide(JJPortaudio.AudioBuffering.ConfiguredTxCallbacksPerSecond(), FrameCost,
                     Store?.Find(capture, Fast), DateTime.UtcNow);
                 NextOpen = decision;
-                JJTrace.Tracing.TraceLine("TxCallbackRate: an engine's cost changed; the next transmit capture open would run at "
+                JJTrace.Tracing.TraceLine("TxCallbackRate: an engine's cost changed; "
+                    + (decision.Withheld ? "the next transmit capture open's rate is " + decision.Reason + "; this one runs at " + CurrentRate
+                    : "the next transmit capture open would run at "
                     + decision.CallbacksPerSecond + " a second (" + decision.Reason + "); this one runs at " + CurrentRate
-                    + (decision.CallbacksPerSecond == Fast && CurrentRate == Shipped ? ", and the hand-over is asked for at the next unkeyed moment" : ""),
+                    + (decision.CallbacksPerSecond == Fast && CurrentRate == Shipped ? ", and the hand-over is asked for at the next unkeyed moment" : "")),
                     System.Diagnostics.TraceLevel.Info);
             }
             catch (Exception ex)
@@ -238,7 +241,8 @@ namespace Radios
         }
 
         /// <summary>Why the rate was chosen, for the trace.</summary>
-        public sealed record Decision(int CallbacksPerSecond, string Reason);
+        /// <param name="Withheld">A cost that may not be shared took part, so the rate says on which side of the budget it fell: a line gives <paramref name="Reason"/> in its place.</param>
+        public sealed record Decision(int CallbacksPerSecond, string Reason, bool Withheld = false);
 
         /// <summary>
         /// The rate for the next capture stream. An environment override (the
@@ -251,13 +255,15 @@ namespace Radios
         {
             if (overrideRate is int forced) return new(forced, "set for this launch by " + JJPortaudio.AudioBuffering.TxCallbackRateEnvironmentVariable);
             if (frameCost is not var (cost, hidden)) return new(Shipped, "no helper benchmark yet this session");
-            if (cost >= CostBudgetNanos) return new(Shipped, hidden ?? $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
+            // Not even what is held about the microphone: that it is the reason says the cost was not.
+            if (hidden != null) return new(Decide(null, cost, verdictAtFast, nowUtc).CallbacksPerSecond, hidden, Withheld: true);
+            if (cost >= CostBudgetNanos) return new(Shipped, $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
             if (verdictAtFast == null) return new(Shipped, $"this microphone has not yet been measured at {Fast} a second");
             if (verdictAtFast.CannotOpenAlongside) return new(Shipped, $"this microphone would not open a second stream to try {Fast} a second (tried {verdictAtFast.MeasuredUtc:yyyy-MM-dd})");
             if (!verdictAtFast.Passed) return new(Shipped, $"this microphone dropped audio at {Fast} a second (measured {verdictAtFast.MeasuredUtc:yyyy-MM-dd})");
             if (nowUtc - verdictAtFast.MeasuredUtc > MaxVerdictAge)
                 return new(Shipped, $"this microphone's pass at {Fast} a second is from {verdictAtFast.MeasuredUtc:yyyy-MM-dd}, older than {MaxVerdictAge.TotalDays:0} days; it needs measuring again");
-            return new(Fast, hidden ?? $"the helper's cost and this microphone both measured fit at {Fast} a second");
+            return new(Fast, $"the helper's cost and this microphone both measured fit at {Fast} a second");
         }
 
         /// <summary>

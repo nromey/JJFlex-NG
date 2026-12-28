@@ -214,6 +214,33 @@ namespace Radios.Tests
             Assert.Equal(AuditionGateFault.None, r.Faults);
         }
 
+        /// <summary>
+        /// The seconds compared are the take's less the chain's delay, so a log line
+        /// gives them only for a delay it may give (#768). The result keeps them.
+        /// </summary>
+        [Fact]
+        public void A_delay_kept_out_of_the_log_is_not_in_the_seconds_compared_either()
+        {
+            const string note = "what the note says";
+            ChainAuditionResult Run(bool withheld) => ChainAudition.Analyse(Take(8), Rate, new Withholding(new FakeChain(GoodGate, latency: Rate / 5), withheld ? note : null));
+            var (said, kept) = (Run(false), Run(true));
+            Assert.Equal(AuditionComparison.Valid, kept.Comparison);
+            Assert.Equal(said.ComparedSeconds, kept.ComparedSeconds);
+            Assert.Contains(" over 7.8 s", ChainAudition.TraceLine(said), StringComparison.Ordinal);
+            Assert.DoesNotContain(" over ", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+            Assert.DoesNotContain("7.8", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+            Assert.Contains("(" + note + ")", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+        }
+
+        private sealed class Withholding : IChainAuditionProcessor
+        {
+            private readonly IChainAuditionProcessor _chain;
+            private readonly string? _note;
+            public Withholding(IChainAuditionProcessor chain, string? note) => (_chain, _note) = (chain, note);
+            public ChainProcessing Process(float[] raw, int rate, System.Threading.CancellationToken cancel, Action<double>? progress) =>
+                _chain.Process(raw, rate, cancel, progress).Withhold(_note);
+        }
+
         [Fact]
         public void Phase_A_offers_the_raw_take_alone_and_says_the_chain_is_not_connected()
         {

@@ -87,6 +87,8 @@ namespace JJFlexWpf
             internal bool Replaced;
             /// <summary>Under the slot's lock: the engine is being tried; and whether its hardware came back during that.</summary>
             internal bool Trying, CameBack;
+            /// <summary>Under the slot's lock: the engine itself, built for this choice and handed over; on its way until it is the one that runs.</summary>
+            internal PerChannelDenoiserBank? Brought;
             /// <summary>Nobody pressed anything: its hardware is back. A start that fails is not told again, and leaves a stand-in where it is.</summary>
             internal bool Quiet;
         }
@@ -633,6 +635,7 @@ namespace JJFlexWpf
                 {
                     choice.Trying = false;
                     if (_closed != 0 || !ReferenceEquals(choice, _choice)) { bank.Dispose(); return; }
+                    choice.Brought = id == choice.Id ? bank : null;
                     var previous = Interlocked.Exchange(ref _ready, new Built(choice, bank) { Running = new RunningBuild(id, builtFrom, bank, choice.Id) });
                     bank = null;
                     previous?.Bank.Dispose();
@@ -720,7 +723,8 @@ namespace JJFlexWpf
         /// <summary>
         /// Off the audio thread: the hardware of <paramref name="engineId"/> came,
         /// went or changed, and this is what keeps the engine from running now.
-        /// With its hardware gone it is left at once, before it has noticed itself.
+        /// With its hardware gone it is left at once, before it has noticed itself, and
+        /// one that is still on its way is thrown away; a stand-in that runs stays.
         /// With nothing in its way it is tried again, unless it runs and nothing is
         /// on its way to replace it: an engine built in its place counts from the
         /// moment it is begun, through waiting and warming up, until it is heard.
@@ -736,8 +740,16 @@ namespace JJFlexWpf
                 bool runs = run != null && run.Id == engineId && run.Bank is { GaveUp: false };
                 if (reason != Unavailability.None)
                 {
-                    if (!runs || entry.StandInsWhen?.Invoke(reason) == null) return;
-                    again = new Choice(was.Generation + 1, was.Id, _direction) { Entry = entry, StandInFor = run!.Bank };
+                    // On its way: being tried, or handed over and not running yet. Trying
+                    // again finds no hardware: with a stand-in running nothing comes of
+                    // that when nobody asked for the engine, else one is built.
+                    bool coming = was.Trying || (was.Brought is { } brought && !ReferenceEquals(brought, run?.Bank));
+                    if (!(runs || coming) || entry.StandInsWhen?.Invoke(reason) == null) return;
+                    bool told = !runs && (was.Quiet || Volatile.Read(ref was.FailureReported) != 0);
+                    again = new Choice(was.Generation + 1, was.Id, _direction)
+                    {
+                        Entry = entry, Quiet = told, StandInFor = !told && run?.Id == engineId ? run.Bank : null,
+                    };
                 }
                 else
                 {
@@ -1182,8 +1194,10 @@ namespace JJFlexWpf
                         Volatile.Write(ref _runningBuild, ready.Running);
                         _runningApplied = ready.Applied;
                         if (outgoing != null) Retire(outgoing);
-                        _announced = choice.Generation;
-                        Publish(choice, true);
+                        // One that can lose its hardware may have lost it while it waited:
+                        // it is told of below, once sound has come out of it (#768).
+                        if (ToldOnceHeard(choice, ready.Running!)) _toldOnceHeard = choice;
+                        else { _announced = choice.Generation; Publish(choice, true); }
                     }
                 }
             }
@@ -1212,10 +1226,18 @@ namespace JJFlexWpf
                 && failed == running.FallbackFrames && latched == running.LatchedFrames && !running.Latched;
             LastAppliedLatencySamples = running.LatencySamples;
             if (ProcessedBy(running, run.Id, took, failed) is { } processedBy) Volatile.Write(ref _processingId, processedBy);
-            if (choice.Id == run.Id && !choice.Force && _announced != choice.Generation &&
-                late == running.LateFrames && failed == running.FallbackFrames)
+            if (choice.Id == run.Id && (!choice.Force || ReferenceEquals(_toldOnceHeard, choice)) && _announced != choice.Generation &&
+                late == running.LateFrames && failed == running.FallbackFrames && (!ToldOnceHeard(choice, run) || (swap && SoundCameOut(running))))
             { _announced = choice.Generation; Publish(choice, true); }
         }
+
+        private Choice? _toldOnceHeard;          // the audio thread's
+
+        private static bool ToldOnceHeard(Choice choice, RunningBuild run) => run.Id == choice.Id && choice.Entry?.StandInsWhen != null;
+
+        /// <summary>More answers than its delay is long: what came first is the silence it was built with, which a dead engine has too.</summary>
+        private static bool SoundCameOut(PerChannelDenoiserBank bank) =>
+            (bank.EngineFrames - bank.LateFrames) / bank.Channels * bank.FrameLength > bank.LatencySamples;
 
         // ── What a frame costs, for the microphone's callback rate (#768) ──
         //
@@ -2160,14 +2182,14 @@ namespace JJFlexWpf
             {
                 var n = r.Note;
                 return $"PcDenoiseSlot: {Family} retimed to a new shared delay: " +
-                    (r.Withheld ? $"({EngineTimings.Note}), " : $"from {n.From} to {n.To} samples, ") +
-                    (n.Faded ? "faded" : "cut") + $", correlation {n.R0:0.000} and {n.R1:0.000}";
+                    (r.Withheld ? $"({EngineTimings.Note})" : $"from {n.From} to {n.To} samples, " +
+                    (n.Faded ? "faded" : "cut") + $", correlation {n.R0:0.000} and {n.R1:0.000}");
             }
             var e = r.Event;
             string head = $"PcDenoiseSlot: {Family} lag shifter: ";
+            // Not that it fell back to a cut either: that says a delay was not reached in time.
             if (r.Withheld)
-                return head + (r.OnOff > 0 ? "turned on" : r.OnOff < 0 ? "turned off" : r.Cause.ToString()) +
-                    (r.FellBack ? ", fell back to a cut" : "") + $" ({EngineTimings.Note})";
+                return head + (r.OnOff > 0 ? "turned on" : r.OnOff < 0 ? "turned off" : r.Cause.ToString()) + $" ({EngineTimings.Note})";
             string body = r.OnOff > 0
                 ? (r.FellBack ? $"turned on by a cut: the dry signal did not reach {r.Delay} samples in time (fell back)" : $"turned on, the dry signal grown to {r.Delay} samples, matched fade")
                 : r.OnOff < 0 ? $"turned off: the dry signal at {r.Delay} samples, matched fade, draining to none"
@@ -2346,9 +2368,9 @@ namespace JJFlexWpf
                 {
                     var n = r.Note;
                     Trace.WriteLine($"PcDenoiseSlot: {Family} switched to {(r.StandIn == null ? choice.Id : r.StandIn + ", standing in for " + choice.Id)}: " +
-                        (n.Mute ? "muted switch" : n.Aligned ? "aligned fade" : "unaligned switch") +
-                        $", correlation {n.R0:0.000} and {n.R1:0.000}, " +
-                        (n.Withheld ? $"({EngineTimings.Note})" : $"held at {n.Held} samples"));
+                        (n.Withheld ? $"({EngineTimings.Note})" // whether two delays could be lined up follows from them
+                            : (n.Mute ? "muted switch" : n.Aligned ? "aligned fade" : "unaligned switch") +
+                              $", correlation {n.R0:0.000} and {n.R1:0.000}, held at {n.Held} samples"));
                 }
                 EventHandler<DenoiseSelectionResult>? handler;
                 lock (_control)

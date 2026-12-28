@@ -237,6 +237,10 @@ namespace JJFlexWpf
         /// <summary>k frames, plus the model's own delay as this computer measured it; 0 for an instance that never ran.</summary>
         public int LatencySamples => Volatile.Read(ref _latency);
 
+        /// <summary>The frames that hold sound from before a hole (<see cref="_dryUntil"/>), so far as they reach beyond the delay itself.</summary>
+        public int RememberedSamples => Volatile.Read(ref _latency) is int latency and > 0
+            ? (_behind + _refill + FramesRemembered) * Frame - latency : 0;
+
         /// <summary>What one frame costs on this computer, 99th percentile, as measured while it was built. Shown to nobody and written nowhere: see <see cref="EngineTimings"/>.</summary>
         public long? UnsharedFrameCostNanos => Volatile.Read(ref _state) == Ready ? _cost : null;
 

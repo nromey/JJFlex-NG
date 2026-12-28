@@ -115,6 +115,31 @@ public sealed class NvidiaFiguresTests
         Assert.Contains("nvidia_afx: (" + EngineTimings.Note + ")", auditioned, StringComparison.Ordinal);
         Assert.DoesNotContain("complete", auditioned, StringComparison.Ordinal);    // this one was not
 
+        // The delay moved while the take went through: said where the delay is said, and
+        // the operator's answer is the same for both. Nor does the line about the whole
+        // audition say that the render was not complete, which is whether it kept up.
+        (string Pass, string Whole, string Verdict) Moved(string id, int lateAt)
+        {
+            DenoiseEngineCatalog Moving() => new(new[]
+            {
+                new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Transmit },
+                    (_, _) => new ChainAuditionTwinTests.Fake { MovesAt = lateAt < 0 ? 50 : -1, LateAt = lateAt }, () => Unavailability.None),
+            });
+            using var trace = new HelperTestRig.TraceCapture();
+            var r = ChainAudition.Analyse(new float[96000], 48000, new ChainAuditionTwin(() => ChainAuditionTwinTests.Setup(neural: id), () => null, Moving, TimeSpan.FromSeconds(20)));
+            return (Assert.Single(trace.Lines, l => l.Contains("ChainAuditionTwin: noise pass", StringComparison.Ordinal)), ChainAudition.TraceLine(r), r.ChainUnavailableKey);
+        }
+        Assert.Contains("(MOVED)", Moved(Other, -1).Pass, StringComparison.Ordinal);
+        Assert.DoesNotContain("MOVED", Moved(Id, -1).Pass, StringComparison.Ordinal);
+        foreach (int lateAt in new[] { -1, 50 })
+        {
+            var (others, nvidias) = (Moved(Other, lateAt), Moved(Id, lateAt));
+            Assert.Equal((ChainAuditionTwin.IncompleteKey, ChainAuditionTwin.IncompleteKey), (others.Verdict, nvidias.Verdict));
+            Assert.Contains("(" + ChainAuditionTwin.IncompleteKey + ")", others.Whole, StringComparison.Ordinal);
+            Assert.DoesNotContain("incomplete", nvidias.Whole, StringComparison.Ordinal);
+            Assert.Contains(EngineTimings.Note, nvidias.Whole, StringComparison.Ordinal);
+        }
+
         string Over(string id)
         {
             var chain = new TxNoiseChain(One(id));
@@ -267,6 +292,11 @@ public sealed class NvidiaFiguresTests
         string nvidias = Run(Id);
         Assert.Contains("PcDenoiseSlot: Neural switched to ", nvidias, StringComparison.Ordinal);
         Assert.Contains("PcDenoiseSlot: Neural retimed to a new shared delay", nvidias, StringComparison.Ordinal);
+        // Nor how the change was made: whether two delays could be lined up, and how well, follows from them.
+        Assert.Contains(", correlation ", Run(Other), StringComparison.Ordinal);
+        foreach (string line in nvidias.Split('\n').Where(l => l.Contains("PcDenoiseSlot: Neural", StringComparison.Ordinal) && l.Contains(EngineTimings.Note, StringComparison.Ordinal)))
+            foreach (string giveaway in new[] { "aligned", "correlation", "fell back", "faded", " cut" })
+                Assert.DoesNotContain(giveaway, line, StringComparison.Ordinal);
     }
 
     /// <summary>What a slot writes to the log while engines "a" and "b" take turns, held to a shared delay and then to another, and are turned off and on.</summary>

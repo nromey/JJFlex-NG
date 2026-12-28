@@ -495,6 +495,111 @@ public sealed class NvidiaStandInTests
         Assert.False(r.Slot.RunningGaveUp);
     }
 
+    /// <summary>
+    /// The card is back, and gone again before the engine is heard: what was on its
+    /// way is thrown away, the stand-in is not touched, and nothing is said until the
+    /// card is back for good.
+    /// </summary>
+    [Theory]
+    [InlineData(Stage.Building)]
+    [InlineData(Stage.Waiting)]
+    [InlineData(Stage.WarmingUp)]
+    public void A_card_that_goes_again_before_the_engine_is_heard_leaves_the_stand_in_where_it_is(Stage stage)
+    {
+        using var r = new Rig();
+        using var loading = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.TakeTheCardOut();
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        PretendNvidiaRuntime.Until(() => r.Card.Alive == 0, "the first engine to end");
+        r.F.Spoken.Clear();
+        r.Results.Clear();
+        var bank = r.Slot.RunningBankForTest;
+        r.PutItBack();
+        if (stage == Stage.Building) r.Card.OnLoad = () => { loading.Set(); let.Wait(); return 0; };
+        Assert.Equal(Unavailability.None, r.Runtime.Look("the test").Reason);
+        r.Slot.HardwareChanged(Id, Unavailability.None);
+        if (stage == Stage.Building) Assert.True(loading.Wait(20_000));
+        else PretendNvidiaRuntime.Until(() => r.Slot.BuildDelivered(Id), "the engine to be ready");
+        if (stage == Stage.WarmingUp) { r.Play(2); Assert.True(r.Slot.BuildDelivered(Id)); }
+        Assert.Same(bank, r.Slot.RunningBankForTest);                    // positive control: it is not heard yet
+
+        // Windows no longer lists the card. The runtime itself has noticed nothing.
+        r.Computer.Adapters = new();
+        Assert.Equal(Unavailability.NoSupportedGpu, r.Runtime.Look("the test").Reason);
+        r.Slot.HardwareChanged(Id, Unavailability.NoSupportedGpu);
+        let.Set();
+        r.PlayOn();
+        Assert.Same(bank, r.Slot.RunningBankForTest);
+        Assert.Equal((Id, First, First), (r.Slot.ChosenEngineId, r.Slot.ProcessingEngineId, r.Slot.StandInEngineId));
+        Assert.Empty(r.Said);
+        Assert.Empty(r.Results);
+        PretendNvidiaRuntime.Until(() => r.Card.Alive == 0, "the thrown away engine to end");
+
+        r.PutItBack();
+        r.Changed();
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        Assert.Equal(Ended(First), Assert.Single(r.Said));
+    }
+
+    /// <summary>The same with nothing standing in yet: what ran before carries on, and the stand-in is brought and told, once.</summary>
+    [Fact]
+    public void A_card_that_goes_while_the_engine_waits_to_be_heard_for_the_first_time_brings_the_stand_in()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle("nnr", "test");
+        r.PlayUntilHeard("nnr");
+        r.Slot.Select(Id, out _);
+        PretendNvidiaRuntime.Until(() => r.Slot.BuildDelivered(Id), "the engine to be ready");
+        r.F.Spoken.Clear();
+        r.Computer.Adapters = new();
+        r.Runtime.Look("the test");
+        r.Slot.HardwareChanged(Id, Unavailability.NoSupportedGpu);
+        r.PlayUntil(() => r.Slot.RunningEngineId != "nnr", "another engine", step: 1);
+        Assert.Equal(First, r.Slot.RunningEngineId);
+        r.PlayOn();
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+    }
+
+    /// <summary>
+    /// Turned off and on again on receive: the model still remembers a trace of what
+    /// was heard before it went off, and none of it is heard after it is on again.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Nothing_from_before_it_was_turned_off_is_heard_after_it_is_turned_on(bool shifter)
+    {
+        using var r = new Rig();
+        r.Card.Memory = 960;
+        r.Slot.ShifterOverrideForTest = shifter;
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.Play(20);
+        var audio = new float[960];
+        float Loudest(int buffers)
+        {
+            float most = 0;
+            for (int b = 0; b < buffers; b++)
+            {
+                Array.Clear(audio);
+                r.F.Pipeline.Process(audio);
+                foreach (float x in audio) most = Math.Max(most, Math.Abs(x));
+            }
+            return most;
+        }
+        r.Slot.Enabled = false;
+        Loudest(30);
+        Assert.Equal("", r.Slot.ProcessingEngineId);                     // positive control: it was off
+        r.Slot.Enabled = true;
+        Assert.Equal(0, Loudest(60));
+        Assert.Equal(Id, r.Slot.ProcessingEngineId);
+    }
+
     /// <summary>The card is back while the engine is being tried without it: that try fails, and another is made.</summary>
     [Fact]
     public void A_card_that_is_back_while_the_engine_is_being_tried_without_it_is_not_missed()
