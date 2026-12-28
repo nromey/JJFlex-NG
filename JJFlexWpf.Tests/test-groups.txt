@@ -98,6 +98,7 @@ JJFlexWpf.Tests.EngineLatencyTests : noise-engines
 JJFlexWpf.Tests.EngineSpeedDeliveryTests : noise-helper
 JJFlexWpf.Tests.EngineSpeedTestTests : noise-helper
 JJFlexWpf.Tests.EngineSwitchCueTests : noise-engines
+JJFlexWpf.Tests.EqualizerEditorButtonsSpeakTests : needs-a-window
 JJFlexWpf.Tests.EscapeClosingOwnershipTests : keys-and-tuning
 JJFlexWpf.Tests.EscapeKillHeldKeyTests : transmit-safety
 JJFlexWpf.Tests.ExpanderFloorPolicyTests : transmit-audio

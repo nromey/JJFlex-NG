@@ -7,6 +7,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using JJFlexWpf.Controls;
 using Radios;
+using Radios.Speech;
 
 namespace JJFlexWpf
 {
@@ -378,8 +379,8 @@ namespace JJFlexWpf
             stack.Children.Add(Labelled("audio.eq.editor.bands", _bands));
 
             var bandButtons = new WrapPanel();
-            bandButtons.Children.Add(Button("audio.eq.editor.add_band", () => Say(_model.AddBand())));
-            bandButtons.Children.Add(Button("audio.eq.editor.remove_band", () => Say(_model.RemoveBand())));
+            bandButtons.Children.Add(Button("audio.eq.editor.add_band", () => SayAloud(_model.AddBand())));
+            bandButtons.Children.Add(Button("audio.eq.editor.remove_band", () => SayAloud(_model.RemoveBand())));
             stack.Children.Add(bandButtons);
 
             foreach (var k in ParametricEqKinds.All) _kind.Items.Add(ParametricEqEditorModel.KindName(k));
@@ -412,6 +413,17 @@ namespace JJFlexWpf
             Content = root;
             _model.Select(0);
             Refresh();
+        }
+
+        /// <summary>
+        /// The answer to a button (#1314): the sentence in the window, and spoken, because
+        /// nothing under the cursor changed. Not for the fields and the band-kind list,
+        /// which say their own new value and use <see cref="Say"/>.
+        /// </summary>
+        private void SayAloud(string sentence)
+        {
+            Say(sentence);
+            ScreenReaderOutput.Speak(sentence, SpeechIntent.Latest, subject: NoiseController.EqSubject(_model.Side));
         }
 
         private void Say(string sentence)
