@@ -318,6 +318,59 @@ namespace Radios.Tests
             finally { try { rig.Dispose(); } catch { } }
         }
 
+        /// <summary>
+        /// One check replaced by the next before the watcher could look, with
+        /// and without a box send around both: the watcher waits at Gate.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AKeptEscapeEndsWithItsOwnCheckHoweverLateTheWatcherLooks(bool boxSendAround)
+        {
+            object gate = typeof(TransmitKillSwitch).GetField("Gate",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            const int severalLooks = 8 * TransmitKillSwitch.KeyPollMs;
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            void AtTheHook()   // on another thread, as the hook is, and it may not wait for Gate
+            {
+                var hook = new System.Threading.Thread(TransmitKillSwitch.EscapeKeptFromWindows);
+                hook.Start();
+                Assert.True(hook.Join(5000), "the hook waited for the kill switch's lock");
+            }
+            IDisposable box = boxSendAround ? TransmitKillSwitch.Arm(rig, "a box send", escapeStops: false) : null;
+            try
+            {
+                IDisposable next;
+                lock (gate)
+                {
+                    using (TransmitKillSwitch.Arm(rig, "one stage"))
+                    {
+                        System.Threading.Thread.Sleep(severalLooks);
+                        AtTheHook();
+                    }
+                    next = TransmitKillSwitch.Arm(rig, "the next stage");
+                }
+                using (next)
+                {
+                    System.Threading.Thread.Sleep(severalLooks);
+                    Assert.False(TransmitKillSwitch.KillRequested);
+
+                    // Positive control: its own Escape, with the watcher waiting, does stop it.
+                    lock (gate)
+                    {
+                        System.Threading.Thread.Sleep(severalLooks);
+                        AtTheHook();
+                    }
+                    Assert.True(System.Threading.SpinWait.SpinUntil(() => TransmitKillSwitch.KillRequested, 5000));
+                }
+            }
+            finally
+            {
+                box?.Dispose();
+                try { rig.Dispose(); } catch { }
+            }
+        }
+
         [Fact]
         public void ArmingWithNoRadioArmsNothing()
         {

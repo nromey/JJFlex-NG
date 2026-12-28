@@ -85,12 +85,14 @@ internal sealed class LayerForeground
     }
 
     /// <summary>One attempt, on a window that is already shown.</summary>
-    internal LayerForward Forward(ILayerSurface window)
+    /// <param name="stillWanted">Asked at each step that could take the keyboard: the one before it may have been slow.</param>
+    internal LayerForward Forward(ILayerSurface window, Func<bool> stillWanted)
     {
         IntPtr front = _desktop.ForegroundWindow;
         if (front != window.Handle)
         {
             if (ProgramInFrontIsHung(window)) return LayerForward.ProgramHung;
+            if (!stillWanted()) return LayerForward.NotYet;
             try
             {
                 _desktop.RaiseAttached(window.Handle);
@@ -100,6 +102,7 @@ internal sealed class LayerForeground
                 Tracing.TraceLine("LayerForeground: raising the layer window failed: " + ex.Message, TraceLevel.Warning);
             }
         }
+        if (!stillWanted()) return LayerForward.NotYet;
         window.TakeFocus();
         return HasKeyboard(window) ? LayerForward.HasKeyboard : LayerForward.NotYet;
     }

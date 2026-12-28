@@ -106,7 +106,7 @@ public partial class KeyCommands
             _context.Trace("LayerWindow: it could not be made: " + ex.Message);
             SystemWideKeys.DropHeldKeys(request);
             DropArmedModes();
-            SayLayerDidNotOpen();
+            if (!request.CalledOff) SayLayerDidNotOpen();
             return;
         }
         _layerWindow = session;

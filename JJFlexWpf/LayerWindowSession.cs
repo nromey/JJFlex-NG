@@ -135,7 +135,7 @@ internal sealed class LayerWindowSession
             // Showing it can take a while, and coming forward now could take
             // the keyboard out of the operator's hands.
             if (NoLongerWaitedFor()) return;
-            if (_foreground.Forward(Window) == LayerForward.ProgramHung)
+            if (_foreground.Forward(Window, () => SystemWideKeys.StillWaitedFor(_request)) == LayerForward.ProgramHung)
             {
                 Fail("the program in front has stopped answering");
                 return;
@@ -147,7 +147,7 @@ internal sealed class LayerWindowSession
             return;
         }
         if (_foreground.HasKeyboard(Window)) TakeTheKeys();
-        else _stopPolling = _parts.Every(OpeningPoll, PollOpening);
+        else if (!NoLongerWaitedFor()) _stopPolling = _parts.Every(OpeningPoll, PollOpening);
     }
 
     private bool NoLongerWaitedFor()
@@ -167,8 +167,7 @@ internal sealed class LayerWindowSession
     {
         if (_ready || _over) return;
         if (_foreground.HasKeyboard(Window)) TakeTheKeys();
-        else if (SystemWideKeys.BridgeClockMs() >= _request.DeadlineMs) Fail("it did not get the keyboard in time");
-        else _foreground.FocusIfInFront(Window);
+        else if (!NoLongerWaitedFor()) _foreground.FocusIfInFront(Window);
     }
 
     private void TakeTheKeys()

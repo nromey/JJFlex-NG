@@ -34,12 +34,14 @@ public sealed class LayerWindowSessionTests : IDisposable
         public readonly List<string> Did = new();
         public readonly List<string> Named = new();
         public readonly HashSet<IntPtr> Hung = new();
-        public Action? OnShow;
-        public bool RaiseWorks = true, OwnsOne, BackThrows;
+        public Action? OnShow, OnRaise;
+        public Func<int, bool>? OnHungLook;
+        public int HungLooks, FocusTries;
+        public bool RaiseWorks = true, FocusArrives = true, OwnsOne, BackThrows;
 
         public IntPtr ForegroundWindow { get; set; } = Logger;
         public IntPtr FocusWindow => ForegroundWindow;
-        public bool ElementHasFocus => ForegroundWindow == Layer;
+        public bool ElementHasFocus => FocusArrives && ForegroundWindow == Layer;
         public IntPtr Handle => Layer;
         public bool HandlesAudioCheckEscape => false;
         public event EventHandler? Deactivated;
@@ -47,11 +49,11 @@ public sealed class LayerWindowSessionTests : IDisposable
         public event EventHandler? ClosedByOperator;
 
         public bool IsWindow(IntPtr w) => true;
-        public bool IsHung(IntPtr w) => Hung.Contains(w);
+        public bool IsHung(IntPtr w) => OnHungLook?.Invoke(++HungLooks) ?? Hung.Contains(w);
         public bool OwnsOpenWindow(IntPtr w) => OwnsOne;
-        public void RaiseAttached(IntPtr w) { Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; }
+        public void RaiseAttached(IntPtr w) { Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; OnRaise?.Invoke(); }
         public bool SetForeground(IntPtr w) { Did.Add("back to " + w); if (BackThrows) throw new InvalidOperationException("test"); Leave(w); return true; }
-        public void TakeFocus() { }
+        public void TakeFocus() => FocusTries++;
         public void ShowForKeys() { Did.Add("show"); OnShow?.Invoke(); }
         public void ShowLayer(string sentence) => Named.Add(sentence);
         public void Close() { Did.Add("close"); Closed?.Invoke(this, EventArgs.Empty); }
@@ -351,6 +353,56 @@ public sealed class LayerWindowSessionTests : IDisposable
         AssertOver("show", "close");
         Assert.Equal(Logger, _stage.ForegroundWindow);
         Assert.Equal(calledOff ? 0 : 1, said.Count);
+    }
+
+    [Theory]
+    [InlineData("hung look")]
+    [InlineData("raise")]
+    [InlineData("next look")]
+    public void Escape_while_the_window_is_being_brought_forward_goes_no_further(string during)
+    {
+        Action posted = static () => { };
+        if (during == "hung look")
+            _stage.OnHungLook = look => { if (look == 2) posted = EscapeAtTheHook(); return false; };
+        else
+        {
+            _stage.RaiseWorks = false;
+            if (during == "raise") _stage.OnRaise = () => posted = EscapeAtTheHook();
+        }
+        var said = SaidDuring(() =>
+        {
+            OpenAudioLayer();
+            if (during == "next look")
+            {
+                Assert.Equal(1, _stage.FocusTries);
+                _stage.ForegroundWindow = Layer;
+                _stage.FocusArrives = false;
+                Tick();
+                Assert.Equal(2, _stage.FocusTries);   // positive control: a wanted one is tried again
+                posted = EscapeAtTheHook();
+                Tick();
+            }
+            Assert.Null(_commands.LayerWindowOpen);   // before the posted half of Escape
+            posted();
+        });
+        Assert.Empty(said);
+        Assert.Empty(_ticking);
+        Assert.Equal(during == "next look" ? 2 : 0, _stage.FocusTries);
+        Assert.Equal(during != "hung look", _stage.Did.Contains("raise"));
+        Assert.Equal(Logger, _stage.ForegroundWindow);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_window_that_cannot_be_made_is_only_mentioned_to_somebody_still_waiting(bool calledOff)
+    {
+        _commands.LayerWindowParts.NewWindow = _ =>
+        {
+            if (calledOff) EscapeAtTheHook();
+            throw new InvalidOperationException("test");
+        };
+        Assert.Equal(calledOff ? 0 : 1, SaidDuring(() => OpenAudioLayer()).Count);
     }
 
     [Fact]

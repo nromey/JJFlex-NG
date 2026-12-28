@@ -41,6 +41,7 @@ internal sealed class LayerWindow : Window, ILayerWindow
         Width = 460;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
+        ShowActivated = false;   // it comes forward in a step of its own, if it is still wanted by then
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         _sentence = new TextBlock { Focusable = true, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap };
         Content = _sentence;
