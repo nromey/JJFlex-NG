@@ -820,6 +820,47 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.False(during);
     }
 
+    /// <summary>
+    /// A check the radio never put on the air: with nothing left to report, the
+    /// radio sends no receive after the release, and every file was refused as
+    /// though a check still ran, until one came.
+    /// </summary>
+    [Theory]
+    [InlineData("refused, nothing ever reported")]
+    [InlineData("refused, receive already known")]
+    [InlineData("asked to transmit, then not ready")]
+    [InlineData("accepted, never reported")]
+    public async Task A_check_the_radio_never_put_on_the_air_does_not_go_on_refusing_files(string radio)
+    {
+        using var r = new RouteRadio("AU-520");
+        if (radio != "refused, nothing ever reported") r.C.F.Vendor.Status("interlock state=READY");
+        Assert.True(await r.Loopback());
+        r.Override = command =>
+        {
+            if (command != "xmit 1") return false;
+            r.C.F.Vendor.Reply(r.C.F.Vendor.LastSequence, radio.StartsWith("refused") ? Refused : 0, "");
+            return true;
+        };
+        using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        if (radio == "asked to transmit, then not ready")
+        {
+            r.C.F.Vendor.Status("interlock state=PTT_REQUESTED source=SW");
+            r.C.F.Vendor.Status("interlock state=NOT_READY");
+        }
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.Contains("xmit 0", r.Commands);
+        await r.C.Pump(r.Rig.EndLoopbackArrangementWithOutcomeAsync());
+
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        r.Rig.TxFileStart();
+        bool played = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        Assert.True(played, "a message was refused for a check that is over");
+    }
+
     [Fact]
     public async Task Control_stopping_a_tune_carrier_during_a_check_is_never_refused()
     {

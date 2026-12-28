@@ -4718,8 +4718,7 @@ public partial class NativeMenuBar : IDisposable
                     // said only on Done, after a radio or local removal.
                     var rig = Rig;
                     string name = profile.Name;
-                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name),
-                        sameRig: () => ReferenceEquals(Rig, rig)))
+                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name)))
                     {
                         case Radios.GuardedOutcome.Skipped:
                             return Radios.Lexicon.Get("settings.profile.cannot_delete_current");

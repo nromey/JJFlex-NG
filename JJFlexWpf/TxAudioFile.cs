@@ -414,36 +414,6 @@ public static class TxAudioFile
     }
 
     /// <summary>
-    /// Load one piece of a send, from <paramref name="fromSeconds"/>, and hand
-    /// it to the rig's transmit player (#835). The send pauses at ten minutes
-    /// of the piece, so a piece that is not the file's end never runs out
-    /// before the pause, and the next piece is loaded from the held place.
-    /// </summary>
-    /// <remarks>
-    /// Not measured (#718; Noel, 2026-10-14: "That should just start streaming
-    /// instantaneously"). The send never reads the level, and the measurement
-    /// ran over every sample before the key. The reference audio and the Fix
-    /// tool load through <see cref="TryLoad"/> and still measure.
-    /// </remarks>
-    public static bool TryLoadPieceInto(Radios.FlexBase rig, string path, double fromSeconds,
-        out Loaded? loaded, out string trouble)
-    {
-        loaded = null;
-        trouble = "";
-        if (rig == null)
-        {
-            trouble = "No radio is connected.";
-            return false;
-        }
-
-        int rate = (int)Radios.FlexBase.OpusTxSampleRateSetting;
-        if (!TryLoadPiece(path, rate, fromSeconds, measure: false, out loaded, out trouble)) return false;
-
-        rig.TxFilePlayer.Load(loaded!.Mono, loaded.SampleRate, loaded.Name);
-        return true;
-    }
-
-    /// <summary>
     /// Peak and integrated loudness of mono content, measured the way every
     /// other level in this application is measured.
     /// </summary>

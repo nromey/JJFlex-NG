@@ -148,16 +148,12 @@ namespace Radios.Tests
             fixture.Rig.Callouts.Profiles = new List<Profile_t>();
 
             // The delete is enqueued WITHOUT the run-before-the-main-loop
-            // flag the save carries, so with the queue held the item waits
-            // (and the method's one-second wait for the name to vanish from
-            // a list the fake never updates reports Failed). The queued item
-            // is then run by hand, the way the main loop would: the wire is
-            // what this asserts.
+            // flag the save carries, so with the queue held the item waits.
+            // It is run by hand while the delete waits for it, the way the
+            // main loop would; one that ran out of time never goes out.
             using var held = new HeldQueue(fixture.Rig);
-            fixture.Rig.DeleteProfileGuarded(new Profile_t(Name, ProfileTypes.global, false), new List<Profile_t>());
+            WhileItWaits(held, () => fixture.Rig.DeleteProfileGuarded(new Profile_t(Name, ProfileTypes.global, false), new List<Profile_t>()));
 
-            Assert.Equal(1, held.Count);
-            held.RunOne();
             Assert.Contains("profile global delete \"" + Name + "\"", fixture.Vendor.Transport.Commands);
             Assert.Null(fixture.Rig.LastGlobalProfileWriteRefusal);
         }
@@ -344,10 +340,8 @@ namespace Radios.Tests
             fixture.Rig.Callouts.Profiles = new List<Profile_t>();
             using var held = new HeldQueue(fixture.Rig);
 
-            fixture.Rig.DeleteProfileGuarded(new Profile_t("K5TEST-" + type, type, false), new List<Profile_t>());
+            WhileItWaits(held, () => fixture.Rig.DeleteProfileGuarded(new Profile_t("K5TEST-" + type, type, false), new List<Profile_t>()));
 
-            Assert.Equal(1, held.Count);
-            held.RunOne();
             Assert.Contains(wire, fixture.Vendor.Transport.Commands);
             Assert.Null(fixture.Rig.LastGlobalProfileWriteRefusal);
         }
@@ -452,6 +446,92 @@ namespace Radios.Tests
             Assert.Equal(GuardedOutcome.Refused,
                 fixture.Rig.SelectProfileGuarded(new Profile_t("K5TEST-global", ProfileTypes.global, false)));
             Assert.Empty(fixture.Vendor.Transport.Commands);
+        }
+
+        // ------------------------------------------------------------------
+        // A Select or a Delete that ran out of time: "could not" was said,
+        // and the command went out afterwards. What is said is what happened.
+        // ------------------------------------------------------------------
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACommandStillQueuedWhenTheWaitRanOutNeverGoesOut(bool select)
+        {
+            Declare(RadioOwnership.Mine);
+            using var fixture = OnTheList();
+            using var held = new HeldQueue(fixture.Rig);
+
+            Assert.Equal(GuardedOutcome.Failed, Press(fixture, select));
+            Assert.Equal(1, held.Count);
+            held.RunOne();
+
+            Assert.Empty(fixture.Vendor.Transport.Commands);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACommandWaitingAtTheWriterWhenTheWaitRanOutNeverGoesOut(bool select)
+        {
+            Declare(RadioOwnership.Mine);
+            using var fixture = OnTheList();
+            using var held = new HeldQueue(fixture.Rig);
+            System.Threading.Tasks.Task<GuardedOutcome> press = null;
+            bool ranOut = false;
+            // Admitted, and not yet asked its last question at the bytes.
+            fixture.Vendor.Transport.BeforeTheBytes = _ => ranOut = press.Wait(8000);
+
+            var outcome = WhileItWaits(held, () => Press(fixture, select), started: task => press = task);
+
+            Assert.True(ranOut, "the press was still waiting");
+            Assert.Equal(GuardedOutcome.Failed, outcome);
+            Assert.Empty(fixture.Vendor.Transport.Commands);
+        }
+
+        [Theory]
+        [InlineData(true, 1400)]
+        [InlineData(false, 1900)]
+        public void ACommandAlreadyGoingOutWhenTheWaitRanOutIsNotCalledAFailure(bool select, int writerMs)
+        {
+            Declare(RadioOwnership.Mine);
+            using var fixture = OnTheList();
+            using var held = new HeldQueue(fixture.Rig);
+            // Past its last question, with its writer still in flight.
+            fixture.Vendor.Transport.AdmittedBeforeItsOutcome = _ => System.Threading.Thread.Sleep(writerMs);
+            fixture.Vendor.Transport.CommandWritten = command =>
+            {
+                if (command.Contains("delete")) fixture.Vendor.Status("profile global list=Default^");
+            };
+
+            Assert.Equal(GuardedOutcome.Done, WhileItWaits(held, () => Press(fixture, select)));
+            Assert.Single(fixture.Vendor.Transport.Commands);
+        }
+
+        private static RigOnVendorRadio OnTheList()
+        {
+            var fixture = new RigOnVendorRadio(Serial);
+            fixture.Vendor.Status("profile global list=Default^" + Name + "^");
+            fixture.Rig.Callouts.Profiles = new List<Profile_t>();
+            return fixture;
+        }
+
+        private static GuardedOutcome Press(RigOnVendorRadio fixture, bool select)
+        {
+            var profile = new Profile_t(Name, ProfileTypes.global, false);
+            return select ? fixture.Rig.SelectProfileGuarded(profile)
+                : fixture.Rig.DeleteProfileGuarded(profile, new List<Profile_t>());
+        }
+
+        /// <summary>Press on another thread, and run its queued item while it waits for it, as the main loop would.</summary>
+        private static GuardedOutcome WhileItWaits(HeldQueue held, Func<GuardedOutcome> press,
+            Action<System.Threading.Tasks.Task<GuardedOutcome>> started = null)
+        {
+            var task = System.Threading.Tasks.Task.Run(press);
+            started?.Invoke(task);
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => held.Count == 1, 5000), "nothing was queued");
+            held.RunOne();
+            return task.GetAwaiter().GetResult();
         }
 
         // ------------------------------------------------------------------

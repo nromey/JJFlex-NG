@@ -354,7 +354,7 @@ public sealed class CheckRestorationTests : IDisposable
         bool reached = false;
         c.F.Vendor.Transport.BeforeTheBytes = line =>
         {
-            if (line != "slice set 0 rxant=ANT1") return;
+            if (line != "slice set 0 rfgain=8") return;   // the first of the two
             reached = true;
             if (connection) c.F.Vendor.Transport.Reconnect();
             else c.F.Vendor.Status("slice 0 in_use=0");
@@ -367,6 +367,32 @@ public sealed class CheckRestorationTests : IDisposable
         Assert.DoesNotContain("slice set 0 rfgain=8", writes);
         Assert.Contains(Lexicon.Get("audio.check.loopback_ears_antenna_not_restored"), result.Sentence());
         Assert.Contains(Lexicon.Get("audio.check.loopback_ears_gain_not_restored"), result.Sentence());
+    }
+
+    [Fact]
+    public async Task A_radio_that_shares_gain_between_slices_on_one_antenna_still_gets_the_listening_gain_back()
+    {
+        // The captures show receivers on one antenna sharing one gain. Back on
+        // ANT1 the listening slice joins the operator's own slice there, and
+        // its gain then read as the operator's change: nothing was sent, and
+        // the ending said the gain was not put back.
+        using var c = await ArrangedWithEarsOnAnt1();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command == "slice set 0 rxant=ANT1")
+            {
+                c.F.Vendor.Status($"display pan 0x{c.Ears.Panadapter.StreamID:X} rfgain=16");
+                c.F.Vendor.Status("slice 0 rfgain=16");
+            }
+            answer!(command);
+        };
+        int before = c.F.Vendor.Transport.Commands.Count;
+        var result = await c.Pump(c.F.Rig.EndLoopbackArrangementWithOutcomeAsync());
+        var writes = c.F.Vendor.Transport.Commands.Skip(before).ToList();
+        Assert.Contains("slice set 0 rfgain=8", writes);
+        Assert.Contains("slice set 0 rxant=ANT1", writes);
+        Assert.Equal(Lexicon.Get("audio.check.loopback_ended"), result.Sentence());
     }
 
     [Fact]

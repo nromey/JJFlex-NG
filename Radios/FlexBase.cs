@@ -13999,10 +13999,13 @@ namespace Radios
                 // The listening slice's own receive antenna and RF gain, before it
                 // goes (#1529): the radio gives the next new slice what the last
                 // one had, so the operator's came up on the transverter port.
-                owner.Register("loopback: listening slice antenna", () => ListeningSlicePutBackAsync(
-                    arrangementRadio, arrangementConnection, resources, resources?.Slice == null ? null : resources.AntennaPutBack())),
+                // Gain first, while it is still on the check's port: receivers on
+                // one antenna share one gain, so back on the operator's antenna its
+                // gain would read as theirs.
                 owner.Register("loopback: listening slice RF gain", () => ListeningSlicePutBackAsync(
                     arrangementRadio, arrangementConnection, resources, resources?.Slice == null ? null : resources.RFGainPutBack())),
+                owner.Register("loopback: listening slice antenna", () => ListeningSlicePutBackAsync(
+                    arrangementRadio, arrangementConnection, resources, resources?.Slice == null ? null : resources.AntennaPutBack())),
                 owner.Register("loopback: listening slice removal", async () =>
                 {
                     if (!Same()) return RestoreOutcome.Failed;

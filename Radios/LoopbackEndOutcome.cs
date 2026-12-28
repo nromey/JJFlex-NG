@@ -78,8 +78,10 @@ namespace Radios
             else if (missing.Count == 0)
                 lead = Lexicon.Get("audio.check.loopback_ended");
             else if (restored.Count == 0)
+                // DRAFT PROSE (#835): awaiting Noel.
                 lead = Lexicon.Get("audio.check.loopback_ended_nothing_restored", ("missing", Join(missing)));
             else
+                // DRAFT PROSE (#835): awaiting Noel.
                 lead = Lexicon.Get("audio.check.loopback_ended_partly_restored",
                     ("restored", Join(restored)), ("missing", Join(missing)));
             var sentences = new List<string> { lead, Notes };

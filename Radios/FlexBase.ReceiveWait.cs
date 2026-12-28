@@ -198,8 +198,12 @@ namespace Radios
             private long _offMark;
 
             // A later carrier must not revive the file refusal after receive.
+            // And nothing is awaited from a radio whose last report already is
+            // receive: it never put the check on the air, so it may have
+            // nothing left to report.
             internal bool AwaitingCheckReceive => State == OffWritten &&
-                (InterlockReports.RecordOn(Connection)?.LastReceive ?? 0) <= Interlocked.Read(ref _offMark);
+                InterlockReports.RecordOn(Connection) is { Last.IsReceive: false } record &&
+                record.LastReceive <= Interlocked.Read(ref _offMark);
             private long _onMark;
 
             /// <summary>

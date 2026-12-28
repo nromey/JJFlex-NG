@@ -254,6 +254,7 @@ namespace Radios
                     var radio = theRadio;
                     var connection = radio?.CurrentCommandConnection;
                     string name = prof.Name;
+                    var going = new QueuedWrite();
                     string Missing()
                     {
                         if (PinnedTargetRefused(radio, connection) is string why) return why;
@@ -264,6 +265,7 @@ namespace Radios
                     {
                         try
                         {
+                            if (going.Withdrawn) return;   // already called a failure
                             bool checkHeld = false;
                             if (!WriteUnlessHeld(() =>
                             {
@@ -272,7 +274,7 @@ namespace Radios
                                     if (Missing() is string why) return why;
                                     checkHeld = !LoadProfileOnRadio(radio, ProfileTypes.global, name);
                                     return null;
-                                }, atTheBytes: Missing) != null;
+                                }, atTheBytes: () => Missing() ?? going.GoOut()) != null;
                                 return true;
                             }))
                             { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); }
@@ -283,7 +285,12 @@ namespace Radios
                     // The window can only say "selected" once the queue has
                     // checked the list. A timeout proves no such thing.
                     if (!Volatile.Read(ref dispatched) && !await(() => Volatile.Read(ref dispatched), SelectDispatchWaitMs))
-                        return GuardedOutcome.Failed;
+                    {
+                        // Called a failure only once it can no longer go out;
+                        // already at the bytes, its own answer is waited for.
+                        if (!going.Withdraw()) await(() => Volatile.Read(ref dispatched), SelectDispatchWaitMs);
+                        else if (!Volatile.Read(ref dispatched)) return GuardedOutcome.Failed;
+                    }
                     if (missing) return GuardedOutcome.Skipped;
                     if (failed) return GuardedOutcome.Failed;
                     break;
@@ -391,6 +398,27 @@ namespace Radios
         /// its queued delegate's answer (#777 round four): the bound the delete
         /// funnel gives its own queued readback.</summary>
         private const int SelectDispatchWaitMs = 1000;
+
+        /// <summary>
+        /// A queued profile command and the press waiting for it, which ran out
+        /// of time: exactly one of them wins. Either the command is past its last
+        /// question at the bytes and the press waits for its answer, or the press
+        /// withdraws it and it never goes out.
+        /// </summary>
+        private sealed class QueuedWrite
+        {
+            private const int Going = 1, Taken = 2;
+            private int _state;
+
+            /// <summary>The last question at the bytes. Null when the command may go; from then on it can not be withdrawn.</summary>
+            internal string GoOut() =>
+                Interlocked.CompareExchange(ref _state, Going, 0) == Taken ? "the press that asked for it ran out of time" : null;
+
+            /// <summary>False when the command is already going out.</summary>
+            internal bool Withdraw() => Interlocked.CompareExchange(ref _state, Taken, 0) != Going;
+
+            internal bool Withdrawn => Volatile.Read(ref _state) == Taken;
+        }
 
         /// <summary>
         /// Whether a queued Select could still be refused when it runs: a
@@ -3592,7 +3620,7 @@ namespace Radios
         /// instead of overwriting its explanation with a generic error.
         /// </summary>
         public GuardedOutcome DeleteProfileGuarded(Profile_t prof, List<Profile_t> lst = null,
-            Func<bool> confirm = null, Func<bool> sameRig = null)
+            Func<bool> confirm = null)
         {
             if (prof == null) return GuardedOutcome.Failed;
             // Whose radio it is first (#777): a guest could delete the owner's
@@ -3609,7 +3637,7 @@ namespace Radios
             var target = new Profile_t(prof);
             lst ??= Callouts.Profiles;
             bool Same() => radio.Connected && radio.Serial == serial && PinnedTargetRefused(radio, connection) == null
-                && (sameRig == null || sameRig()) && prof.Name == target.Name && prof.ProfileType == target.ProfileType;
+                && prof.Name == target.Name && prof.ProfileType == target.ProfileType;
             bool Listed() => target.ProfileType switch
             {
                 ProfileTypes.global => radio.ProfileGlobalList.Contains(target.Name),
@@ -3630,6 +3658,7 @@ namespace Radios
             // disappeared elsewhere is not a successful deletion either.
             var result = GuardedOutcome.Failed;
             bool finished = false;
+            var going = new QueuedWrite();
             Func<bool> stillOurs = null;
             string Refusal()
             {
@@ -3646,7 +3675,7 @@ namespace Radios
             {
                 try
                 {
-                    if (!Same()) return;
+                    if (going.Withdrawn || !Same()) return;
                     stillOurs = RadioConfig.WatchOwnership(serial);
                     string action = ProfileWriteActionKey(target.ProfileType, delete: true);
                     if (OwnershipRefusesProfileWrite(target.Name, action))
@@ -3665,7 +3694,7 @@ namespace Radios
                                 case ProfileTypes.mic: radio.DeleteMICProfile(target.Name); break;
                             }
                             return null;
-                        }, atTheBytes: Refusal);
+                        }, atTheBytes: () => Refusal() ?? going.GoOut());
                         return true;
                     }))
                     { result = GuardedOutcome.Refused; SayTheHoldRefused("settings.guard.action.profile_delete"); return; }
@@ -3680,7 +3709,12 @@ namespace Radios
                 }
                 finally { Volatile.Write(ref finished, true); }
             }), "DeleteProfile");
-            if (!await(() => Volatile.Read(ref finished), 1500)) return GuardedOutcome.Failed;
+            if (!await(() => Volatile.Read(ref finished), 1500))
+            {
+                // As in Select: a failure only once it can no longer go out.
+                if (!going.Withdraw()) await(() => Volatile.Read(ref finished), 1500);
+                if (!Volatile.Read(ref finished)) return GuardedOutcome.Failed;
+            }
             if (result != GuardedOutcome.Done) return result;
             if (!Same() || Listed() || (!onRadio && !stillOurs())) return GuardedOutcome.Failed;
             if (local != null && local.Name == target.Name && local.ProfileType == target.ProfileType && lst.Remove(local))

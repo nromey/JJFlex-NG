@@ -434,7 +434,9 @@ internal static class VoiceMessageSender
     }
 
     // Decoding leaves the live player alone until the rig admits the file.
-    private static bool DecodeSendPiece(string path, double fromSeconds, out TxAudioFile.Loaded? loaded, out string trouble) =>
+    // Not measured (#718; Noel, 2026-10-14: "That should just start streaming
+    // instantaneously"): the send never reads the level.
+    internal static bool DecodeSendPiece(string path, double fromSeconds, out TxAudioFile.Loaded? loaded, out string trouble) =>
         TxAudioFile.TryLoadPiece(path, (int)FlexBase.OpusTxSampleRateSetting, fromSeconds, measure: false, out loaded, out trouble);
 
     /// <summary>
