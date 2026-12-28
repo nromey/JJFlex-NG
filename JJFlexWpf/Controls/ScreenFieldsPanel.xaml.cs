@@ -2028,6 +2028,10 @@ public partial class ScreenFieldsPanel : UserControl
 
     private void Panel_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Escape with a number half typed is the field's, to cancel (#1574),
+        // and is not the first press of a double Escape.
+        if (e.Key == Key.Escape && ValueFieldControl.ANumberIsWaiting) return;
+
         // Sprint 28 Phase 3 — Escape semantics:
         //   Single Escape with focus inside an expanded group → collapse that
         //   group, focus lands on its header (OnGroupCollapsed plays the collapse

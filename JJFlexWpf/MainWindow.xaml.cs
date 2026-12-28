@@ -3339,6 +3339,10 @@ public partial class MainWindow : UserControl
         var rawKey = e.Key == Key.System ? e.SystemKey : e.Key;
         // Any key outlives a pending late reply (#1117, repair round 3).
         NoteOperatorKey();
+        // Before any key the window takes itself, a number half typed in a
+        // value field goes (#1574). An Escape taken here drops it too, in the
+        // field, after the unkeying or stopping it came for.
+        Controls.ValueFieldControl.BeforeAWindowActsOn(e);
         if (KeyCommands.AValueLayerIsLive && KeyCommandsRef?.StopLayerTune(WpfKeyConverter.ToWinFormsKeys(e)) == true)
         {
             e.Handled = true;
@@ -3572,9 +3576,11 @@ public partial class MainWindow : UserControl
         // second special case: is a number pending on the focused slice-row
         // field, the Offset field's size or a Frequency field entry (#1414's
         // second blocker was this same gate missed for the Frequency field).
+        // And a number waiting in a value field (#1574): it reaches that field.
         if (rawKey == Key.Escape && Keyboard.Modifiers == ModifierKeys.None &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin) &&
             !(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.SliceRowEntryPending == true) &&
+            !Controls.ValueFieldControl.ANumberIsWaiting &&
             FieldsPanel.TryCloseExpandedGroups())
         {
             e.Handled = true;

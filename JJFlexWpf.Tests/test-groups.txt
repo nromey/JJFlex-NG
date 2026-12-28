@@ -339,6 +339,7 @@ JJFlexWpf.Tests.TxWdspExpanderRepairOneTests : transmit-audio
 JJFlexWpf.Tests.TxWdspExpanderTests : alone-busy
 JJFlexWpf.Tests.TxWdspExpanderTwinTests : transmit-audio
 JJFlexWpf.Tests.TypedLayerNumberTests : keys-and-tuning
+JJFlexWpf.Tests.TypedNumberDroppedTests : keys-and-tuning
 JJFlexWpf.Tests.TypedRadioOwnSettingsTests : facts-and-settings
 JJFlexWpf.Tests.UnboundNoteRoutesTests : keys-and-tuning
 JJFlexWpf.Tests.UndeliveredDetailsSurfaceTests : needs-a-window
