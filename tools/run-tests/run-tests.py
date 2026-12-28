@@ -1,15 +1,16 @@
 """Run the test suites side by side, one process a group, one total at the end.
 
-    python tools/run-tests/run-tests.py                  every group
+    python tools/run-tests/run-tests.py                  build, then every group
     python tools/run-tests/run-tests.py fix-tool smartlink      only those groups
     python tools/run-tests/run-tests.py --list           name the groups and stop
 
-README.md beside this file has the rest. Returns 0 only when every test that
-should have run did run, once, and passed.
+README.md beside this file has the rest. Returns 0 only when every test in the
+groups it ran did run, once, and passed.
 """
 import argparse
 import collections
 import ctypes
+import json
 import os
 import re
 import shutil
@@ -27,16 +28,20 @@ from test_times import seconds  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECTS = ("Radios.Tests", "JJFlexWpf.Tests")
+PROJECT_FILES = ("JJFlexRadio.vbproj",) + tuple("%s/%s.csproj" % (p, p) for p in PROJECTS)
 LIST_NAME = "test-groups.txt"
-SLOW_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow-tests.txt")
+SLOW_LIST = "slow-tests.txt"
+SKIP_LIST = "skipped-tests.txt"
 SLOW = 5  # seconds
 KINDS = ("beside", "alone", "never")
+NEVER_RUN = "needs-a-window"  # the one group of the kind never
 DEFAULT_AT_ONCE = 12
 
-NO_WINDOW = 0x08000000
+BUILD_LIMIT = 20 * 60  # seconds, for each project
+ASK_LIMIT = 5 * 60  # for a question to MSBuild, vstest or git
+STOP_LIMIT = 15  # for each way of stopping a process
 
-# A person's word, never a script's: these are taken out of what the tests see.
-STRIPPED = ("JJFLEX_TIER1_DESK_FREE", "JJFLEX_RADIO_IN_THE_LOOP")
+NO_WINDOW = 0x08000000
 
 _say_lock = threading.Lock()
 
@@ -94,18 +99,62 @@ def tie_children_to_this_process():
 
 
 def child_environment():
-    env = dict(os.environ)
-    for name in STRIPPED:
-        env.pop(name, None)
+    """No JJFLEX_ setting reaches a build or a test from here. Some are a person's
+    word (the desk is free, a radio is on), and some name one file for every process."""
+    env = {name: value for name, value in os.environ.items() if not name.upper().startswith("JJFLEX_")}
+    env["JJFLEX_SKIP_POSTBUILD_INSTALLER"] = "1"  # a Release build would make an installer
     env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
     env["DOTNET_NOLOGO"] = "1"
     return env
 
 
-def output_of(args):
-    p = subprocess.run(args, cwd=ROOT, env=child_environment(), stdin=subprocess.DEVNULL,
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-    return p.returncode, p.stdout.decode("utf-8", "replace")
+def ended(process, limit):
+    end = time.monotonic() + limit
+    while process.poll() is None and time.monotonic() < end:
+        try:
+            process.wait(timeout=0.5)  # in short waits, so that Ctrl+C is answered at once
+        except subprocess.TimeoutExpired:
+            pass
+    return process.poll() is not None
+
+
+def wait_or_stop(process, limit):
+    """None if it ended in time, else what happened. Never waits without an end."""
+    if ended(process, limit):
+        return None
+    late = "still running after %s" % (plural(limit // 60, "minute") if limit >= 60 else plural(limit, "second"))
+    try:
+        with_children = subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], creationflags=NO_WINDOW,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=STOP_LIMIT).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        with_children = False
+    if not ended(process, STOP_LIMIT if with_children else 0):
+        with_children = False
+        try:
+            process.kill()
+        except OSError:
+            pass
+    if not ended(process, STOP_LIMIT):
+        return late + ", and it could not be stopped. It may run on until this command ends"
+    if not with_children:
+        return late + ", and was stopped, but something it started may run on until this command ends"
+    return late + ", and was stopped"
+
+
+def output_of(args, limit=ASK_LIMIT):
+    """Its exit code, and its two outputs apart: a warning is not part of an answer."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:  # not pipes: a child left over can hold a pipe open
+        p = subprocess.Popen(args, cwd=ROOT, env=child_environment(), stdin=subprocess.DEVNULL,
+                             stdout=out, stderr=err, creationflags=NO_WINDOW)
+        late = wait_or_stop(p, limit)
+        if late:
+            raise Refused("%s was %s." % (" ".join(args[:3]), late))
+        texts = []
+        for f in (out, err):
+            f.seek(0)
+            texts.append(f.read().decode("utf-8", "replace"))
+        return p.returncode, texts[0], texts[1]
 
 
 # ------------------------------------------------------------------- the lists
@@ -140,6 +189,8 @@ def read_list(project, text=None):
             elif parts[0] in groups:
                 problems.append("%s: the group %s is there twice." % (where, parts[0]))
             else:
+                if (parts[1] == "never") != (parts[0] == NEVER_RUN):
+                    problems.append("%s: only the group %s is of the kind never, and it always is." % (where, NEVER_RUN))
                 groups[parts[0]] = Group(project, parts[0], parts[1], int(parts[2]), parts[3])
             continue
         name, colon, group = (p.strip() for p in line.partition(":"))
@@ -161,21 +212,49 @@ def class_of(test):
     return re.split(r"[(<]", test, maxsplit=1)[0].rpartition(".")[0]
 
 
-def find_tests(project, configuration):
-    """The built test assembly, and how many tests it holds in each class."""
-    code, out = output_of(["dotnet", "msbuild", "%s/%s.csproj" % (project, project),
-                           "-getProperty:TargetPath", "-p:Configuration=" + configuration, "-p:Platform=x64",
-                           "-nodeReuse:false"])
-    dll = out.strip().splitlines()[-1].strip() if out.strip() else ""
-    if code != 0 or not dll.lower().endswith(".dll"):
-        raise Refused("MSBuild did not say where %s is built:\n%s" % (project, out.strip()))
-    if not os.path.exists(dll):
-        raise Refused("%s is not built (%s is missing). Build it first, or add --build." % (project, dll))
-    code, out = output_of(["dotnet", "vstest", dll, "--ListTests"])
+def read_reasons(file):
+    """A list of tests with a written reason each: {(project, test): reason}."""
+    reasons, project = {}, None
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), file), encoding="utf-8-sig") as f:
+        for number, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("project ") and line[8:] in PROJECTS:
+                project = line[8:]
+                continue
+            name, _, reason = (part.strip() for part in line.partition(" : "))
+            if project is None or not name or not reason or (project, name) in reasons:
+                raise Refused("%s line %d: under a line 'project name', each test is there once, as 'test : reason'." % (file, number))
+            reasons[project, name] = reason
+    return reasons
+
+
+def without_values(test):
+    """A theory's rows share one line in those lists."""
+    return test.split("(")[0]
+
+
+def titled(project, test):
+    return test if test.startswith(project + ".") else "%s in %s" % (test, project)
+
+
+def built_file(project_file, configuration):
+    code, out, err = output_of(["dotnet", "msbuild", project_file, "-getProperty:TargetPath",
+                                "-p:Configuration=" + configuration, "-p:Platform=x64", "-nodeReuse:false"])
+    path = out.strip().splitlines()[-1].strip() if out.strip() else ""
+    if code != 0 or not path.lower().endswith((".dll", ".exe")):
+        raise Refused("MSBuild did not say where %s is built:\n%s" % (project_file, (out + err).strip()))
+    return path
+
+
+def find_tests(dll):
+    """How many tests the built assembly holds in each class."""
+    code, out, err = output_of(["dotnet", "vstest", dll, "--ListTests"])
     rows = [line[4:] for line in out.splitlines() if line.startswith("    ")]
     if code != 0 or not rows:
-        raise Refused("The tests in %s could not be listed:\n%s" % (project, out.strip()[-2000:]))
-    return dll, collections.Counter(class_of(r) for r in rows)
+        raise Refused("The tests in %s could not be listed:\n%s" % (dll, (out + err).strip()[-2000:]))
+    return collections.Counter(class_of(r) for r in rows)
 
 
 def hold_list_to_assembly(project, groups, counts):
@@ -189,19 +268,80 @@ def hold_list_to_assembly(project, groups, counts):
     return problems
 
 
-def newer_source(project, dll):
-    """One source file changed since this project's folder was last built into, or None."""
-    folder = os.path.dirname(dll)
-    built = max(os.path.getmtime(os.path.join(folder, f)) for f in os.listdir(folder) if f.lower().endswith(".dll"))
-    elsewhere = tuple(p + "/" for p in PROJECTS if p != project) + ("tools/",)
-    code, out = output_of(["git", "ls-files", "-z", "-co", "--exclude-standard", "--", "*.cs", "*.xaml", "*.csproj"])
-    for name in out.split("\0") if code == 0 else ():
+# ------------------------------------------------------------------- the build
+
+def look_at(paths, folder):
+    """Size and time of each file, or None for one that is gone."""
+    seen = {}
+    for path in paths:
         try:
-            if name and not name.startswith(elsewhere) and os.path.getmtime(os.path.join(ROOT, name)) > built:
-                return name
-        except OSError:
-            pass
-    return None
+            info = os.stat(os.path.join(folder, path))
+            seen[path] = [info.st_size, info.st_mtime_ns]
+        except FileNotFoundError:
+            seen[path] = None
+        except OSError as e:
+            raise Refused("%s could not be looked at (%s), so nobody can say what the tests are built from." % (path, e))
+    return seen
+
+
+def sources():
+    """Every file of the checkout that git does not ignore. All kinds: code, project
+    and props files, but also wording, pages and libraries end up in what is built."""
+    code, out, err = output_of(["git", "ls-files", "-z", "-co", "--exclude-standard"])
+    names = [n for n in out.split("\0") if n]
+    if code != 0 or not names:
+        raise Refused("git could not name the source files, so nobody can say what the tests are built from:\n" + err.strip())
+    return look_at(sorted(set(names)), ROOT)
+
+
+def outputs(built):
+    return look_at(sorted(os.path.join(folder, f) for path in built for folder, _, files in os.walk(os.path.dirname(path))
+                          for f in files if f.lower().endswith((".dll", ".exe"))), ROOT)
+
+
+def first_difference(before, now):
+    return next((name for name in sorted(set(before) | set(now)) if before.get(name) != now.get(name)), None)
+
+
+def note_beside(built):
+    return os.path.join(os.path.dirname(built[-1]), "run-tests-built-from.json")
+
+
+def build(configuration, built):
+    """An ordinary build of the app and both test projects, and a note of what it was
+    built from, for a later --no-build."""
+    note = note_beside(built)
+    if os.path.exists(note):
+        os.remove(note)
+    before = sources()
+    for project_file in PROJECT_FILES:
+        say("Building %s." % project_file)
+        code, out, err = output_of(["dotnet", "build", project_file, "-c", configuration, "-p:Platform=x64",
+                                    "--disable-build-servers", "-nodeReuse:false", "--verbosity", "quiet"], BUILD_LIMIT)
+        if code != 0:
+            errors = sorted({line.strip() for line in out.splitlines() if ": error " in line})
+            raise Refused("%s did not build.\n%s" % (project_file, "\n".join(errors[:20]) or (out + err)[-2000:]))
+    changed = first_difference(before, sources())
+    if changed:
+        raise Refused("%s changed while the tests were being built. Run it again." % changed)
+    with open(note, "w", encoding="utf-8") as f:
+        json.dump({"sources": before, "outputs": outputs(built)}, f)
+
+
+def hold_to_last_build(built):
+    """--no-build: only what this command built, from the files as they are now."""
+    again = " Run it without --no-build."
+    try:
+        with open(note_beside(built), encoding="utf-8") as f:
+            note = json.load(f)
+    except (OSError, ValueError):
+        raise Refused("Nothing here says what the built tests were built from." + again)
+    changed = first_difference(note["sources"], sources())
+    if changed:
+        raise Refused("%s is not as it was when the tests were built." % changed + again)
+    changed = first_difference(note["outputs"], outputs(built))
+    if changed:
+        raise Refused("%s is not as this command built it." % changed + again)
 
 
 # --------------------------------------------------------------------- a group
@@ -209,9 +349,11 @@ def newer_source(project, dll):
 class Outcome:
     def __init__(self, group):
         self.group, self.problems, self.failures = group, [], []
-        self.passed = self.skipped = self.ran = 0  # ran: listed tests that ran, a repeat not counted
+        self.passed = self.ran = self.answered = 0  # listed tests that ran; that ran or were skipped
+        self.skipped = []  # names
+        self.executions = []  # (execution id, name) of each result
         self.seconds = 0.0
-        self.times = collections.Counter()  # seconds in each test
+        self.times = {}  # seconds in each test
 
 
 def read_results(path, outcome):
@@ -222,27 +364,30 @@ def read_results(path, outcome):
         method = unit.find(ns + "TestMethod")
         if method is not None:
             classes[unit.get("id")] = method.get("className")
-    ran = set()
+    ran, answered = set(), set()
     for r in root.iter(ns + "UnitTestResult"):
-        ran.add(r.get("testId"))
-        outcome.times[r.get("testName")] += seconds(r.get("duration"))
-        verdict = r.get("outcome")
+        name, verdict = r.get("testName"), r.get("outcome")
+        answered.add(r.get("testId"))
+        outcome.executions.append((r.get("executionId"), name))
+        if verdict != "NotExecuted":
+            ran.add(r.get("testId"))
+            outcome.times[name] = max(outcome.times.get(name, 0), seconds(r.get("duration")))
         if verdict == "Passed":
             outcome.passed += 1
         elif verdict == "NotExecuted":
-            outcome.skipped += 1
+            outcome.skipped.append(name)
         else:
             message = r.find("%sOutput/%sErrorInfo/%sMessage" % (ns, ns, ns))
             stack = r.find("%sOutput/%sErrorInfo/%sStackTrace" % (ns, ns, ns))
-            outcome.failures.append((r.get("testName"), (message.text or "") if message is not None else verdict,
+            outcome.failures.append((name, (message.text or "") if message is not None else verdict,
                                      (stack.text or "") if stack is not None else ""))
     # A theory whose rows cannot be listed is one listed test with several
     # results under one id, so ids are what the listing can be held to.
-    outcome.ran = len(ran)
-    return collections.Counter(classes.get(i) for i in ran)
+    outcome.ran, outcome.answered = len(ran), len(answered)
+    return collections.Counter(classes.get(i) for i in answered)
 
 
-def run_group(group, dll, counts, results, minutes):
+def run_group(group, dll, counts, results, minutes, may_skip):
     outcome = Outcome(group)
     folder = os.path.join(results, "%s-%s" % (group.project, group.name))
     os.makedirs(folder)
@@ -257,33 +402,33 @@ def run_group(group, dll, counts, results, minutes):
                               "--logger:trx;LogFileName=results.trx", "--ResultsDirectory:" + folder],
                              cwd=ROOT, env=child_environment(), stdin=subprocess.DEVNULL, stdout=log,
                              stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-        try:
-            code = p.wait(timeout=minutes * 60)
-        except subprocess.TimeoutExpired:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], creationflags=NO_WINDOW,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            code = p.wait()
-            outcome.problems.append("it was still running after %d minutes and was stopped" % minutes)
+        late = wait_or_stop(p, minutes * 60)
+        if late:
+            outcome.problems.append("it was " + late)
+    code = p.returncode
     outcome.seconds = time.monotonic() - started
 
     with open(os.path.join(folder, "output.txt"), encoding="utf-8", errors="replace") as f:
-        if "run was aborted" in f.read():
+        if re.search("run (was )?aborted", f.read(), re.IGNORECASE):
             outcome.problems.append("its test process died before the end")
     path = os.path.join(folder, "results.trx")
     if not os.path.exists(path):
-        outcome.problems.append("its process ended with code %d and left no results" % code)
+        outcome.problems.append("it left no results" if late else "its process ended with code %d and left no results" % code)
         return outcome
     try:
-        ran = read_results(path, outcome)
+        answered = read_results(path, outcome)
     except ET.ParseError as e:
         outcome.problems.append("its results could not be read (%s)" % e)
         return outcome
     if outcome.ran == 0:
         outcome.problems.append("it started no tests")
-    for c in sorted(set(group.classes) | set(ran), key=str):
+    for name in outcome.skipped:
+        if (group.project, without_values(name)) not in may_skip:
+            outcome.problems.append("%s was skipped, and %s gives no reason for it" % (name, SKIP_LIST))
+    for c in sorted(set(group.classes) | set(answered), key=str):
         should = counts.get(c, 0) if c in group.classes else 0
-        if ran[c] != should:
-            outcome.problems.append("%s has %d listed tests and %d ran" % (c, should, ran[c]))
+        if answered[c] != should:
+            outcome.problems.append("%s has %d listed tests and %d ran" % (c, should, answered[c]))
     if code != 0 and not outcome.failures and not outcome.problems:
         outcome.problems.append("every test in it passed but its process ended with code %d" % code)
     return outcome
@@ -295,7 +440,7 @@ def tell(outcome):
     if outcome.failures:
         text += ", %d FAILED" % len(outcome.failures)
     if outcome.skipped:
-        text += ", %d skipped" % outcome.skipped
+        text += ", %d skipped" % len(outcome.skipped)
     say("%s, %s." % (text, plural(round(outcome.seconds), "second")))
     for name, message, stack in outcome.failures:
         say("FAILED: %s\n%s" % (name, message.strip()))
@@ -308,19 +453,10 @@ def tell(outcome):
 
 # ------------------------------------------------------------------- the whole
 
-def build(configuration):
-    for project in ("JJFlexRadio.vbproj",) + tuple("%s/%s.csproj" % (p, p) for p in PROJECTS):
-        say("Building %s." % project)
-        code, out = output_of(["dotnet", "build", project, "-c", configuration, "-p:Platform=x64",
-                               "--disable-build-servers", "-nodeReuse:false", "--verbosity", "quiet"])
-        if code != 0:
-            errors = sorted({line.strip() for line in out.splitlines() if ": error " in line})
-            raise Refused("%s did not build.\n%s" % (project, "\n".join(errors[:20]) or out[-2000:]))
-
-
 def run(args):
     started = time.monotonic()
     groups = [g for p in PROJECTS for g in read_list(p)]
+    slow_reasons, may_skip = read_reasons(SLOW_LIST), read_reasons(SKIP_LIST)
     if args.list:
         for g in groups:
             say("%s, %s, %d test class%s: %s" % (g.title, {"beside": "runs beside the others", "alone": "runs alone at the end",
@@ -337,21 +473,20 @@ def run(args):
         raise Refused("This command never runs %s." % ", ".join(asked_never))
 
     keep = tie_children_to_this_process()
-    if args.build:
-        build(args.configuration)
-
     from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-    with ThreadPoolExecutor(len(PROJECTS)) as pool:
-        found = dict(zip(PROJECTS, pool.map(lambda p: find_tests(p, args.configuration), PROJECTS)))
+    with ThreadPoolExecutor(len(PROJECT_FILES)) as pool:
+        built = list(pool.map(lambda p: built_file(p, args.configuration), PROJECT_FILES))
+        if args.no_build:
+            hold_to_last_build(built)
+        else:
+            build(args.configuration, built)
+        dlls = dict(zip(PROJECTS, built[1:]))
+        found = dict(zip(PROJECTS, pool.map(lambda p: (dlls[p], find_tests(dlls[p])), PROJECTS)))
     problems = []
     for p in PROJECTS:
         problems += hold_list_to_assembly(p, [g for g in groups if g.project == p], found[p][1])
     if problems:
         raise Refused("\n".join(problems))
-    for p in PROJECTS:
-        newer = newer_source(p, found[p][0])
-        if newer:
-            say("Warning: %s changed after %s was built, so this run may be of older code." % (newer, p))
 
     chosen = [g for g in groups if g.kind != "never" and (not args.groups or g.name in args.groups)]
     beside = sorted((g for g in chosen if g.kind == "beside"), key=lambda g: -g.seconds)
@@ -369,7 +504,7 @@ def run(args):
 
     def one(g):
         dll, counts = found[g.project]
-        return run_group(g, dll, counts, results, args.minutes)
+        return run_group(g, dll, counts, results, args.minutes, may_skip)
 
     def side_by_side(these, at_once):
         pool = ThreadPoolExecutor(at_once)
@@ -386,23 +521,36 @@ def run(args):
     ran = sum(o.ran for o in outcomes)
     passed = sum(o.passed for o in outcomes)
     failed = sum(len(o.failures) for o in outcomes)
-    skipped = sum(o.skipped for o in outcomes)
+    skipped = sum(len(o.skipped) for o in outcomes)
     broken = sum(len(o.problems) for o in outcomes)
     say()
     for g in () if args.groups else never:
         say("Not run, %s (%s), %d tests: %s." % (g.title, g.about, g.expected,
                                                ", ".join(c.rpartition(".")[2] for c in g.classes)))
-    times = sum((o.times for o in outcomes), collections.Counter())
-    slowest = times.most_common(args.slowest)
+    times = {}
+    for o in outcomes:
+        times.update({(o.group.project, name): took for name, took in o.times.items()})
+    slowest = sorted(times.items(), key=lambda t: -t[1])[:args.slowest]
     if slowest:
         say("The %s:" % (plural(len(slowest), "slowest test") if len(slowest) > 1 else "slowest test"))
-        for name, took in slowest:
-            say("%.1f seconds: %s" % (took, name))
+        for (project, name), took in slowest:
+            say("%.1f seconds: %s" % (took, titled(project, name)))
         say()
-    warn_of_slow_tests(times, everything=not args.groups)
-    if ran != expected:
-        broken += 1
-        say("PROBLEM: %d listed tests ran and %d should have." % (ran, expected))
+    skips = {(o.group.project, without_values(name)) for o in outcomes for name in o.skipped}
+    warn(times, slow_reasons, [] if args.groups else sorted(set(may_skip) - skips), everything=not args.groups)
+    more = []
+    executions = collections.Counter()
+    for o in outcomes:
+        for execution, name in o.executions:
+            executions[execution] += 1
+            if not execution or executions[execution] == 2:
+                more.append("a result of %s %s" % (titled(o.group.project, name), "is there twice" if execution else "has no id of its own"))
+    answered = sum(o.answered for o in outcomes)
+    if answered != expected:
+        more.append("%d listed tests have a result and %d should have" % (answered, expected))
+    for problem in more:
+        say("PROBLEM: %s." % problem)
+    broken += len(more)
     minutes, rest = divmod(round(time.monotonic() - started), 60)
     took = "%s %s" % (plural(minutes, "minute"), plural(rest, "second"))
     tail = ", %d skipped" % skipped if skipped else ""
@@ -417,28 +565,25 @@ def run(args):
         return 1
     if not args.results:
         shutil.rmtree(results, ignore_errors=True)
-    say("PASSED: %d passed, none failed%s, in %s. All %d listed tests ran." % (passed, tail, took, expected))
+    say("PASSED: %d passed, none failed%s, in %s. %s." % (
+        passed, tail, took, "All %d listed tests ran" % expected if ran == expected
+        else "%d of the %d listed tests ran, and %s says why the others did not" % (ran, expected, SKIP_LIST)))
     del keep
     return 0
 
 
-def warn_of_slow_tests(times, everything):
-    """Name each slow test that slow-tests.txt gives no reason for. Never a failure."""
-    reasons = {}
-    with open(SLOW_LIST, encoding="utf-8-sig") as f:
-        for line in f:
-            if line.strip() and not line.startswith("#"):
-                name, _, reason = line.partition(" : ")
-                reasons[name.strip()] = reason.strip()
+def warn(times, reasons, not_skipped, everything):
+    """Name each slow test that slow-tests.txt gives no reason for, and each line of
+    the two lists that no longer fits. Never a failure."""
     longest = {}
-    for name, took in times.items():  # a theory's rows share one line in the list
-        name = name.split("(")[0]
-        longest[name] = max(took, longest.get(name, 0))
-    said = ["%s took %.1f seconds and has no reason in slow-tests.txt." % (name, took)
-            for name, took in sorted(longest.items(), key=lambda t: -t[1])
-            if took > SLOW and not reasons.get(name)]
+    for (project, name), took in times.items():
+        key = project, without_values(name)
+        longest[key] = max(took, longest.get(key, 0))
+    said = ["%s took %.1f seconds and has no reason in %s." % (titled(*key), took, SLOW_LIST)
+            for key, took in sorted(longest.items(), key=lambda t: -t[1]) if took > SLOW and key not in reasons]
     if everything:
-        said += ["slow-tests.txt names %s, which no longer runs." % name for name in reasons if name not in longest]
+        said += ["%s names %s, which no longer runs." % (SLOW_LIST, titled(*key)) for key in reasons if key not in longest]
+    said += ["%s names %s, which was not skipped." % (SKIP_LIST, titled(*key)) for key in not_skipped]
     for line in said:
         say("Warning: " + line)
     if said:
@@ -449,7 +594,7 @@ def main():
     a = argparse.ArgumentParser(description="Run the test suites side by side. No group names means every group.")
     a.add_argument("groups", nargs="*", help="the groups to run, by name")
     a.add_argument("--at-once", type=int, default=DEFAULT_AT_ONCE, help="how many processes at once (default %(default)s)")
-    a.add_argument("--build", action="store_true", help="build the app and both test projects first")
+    a.add_argument("--no-build", action="store_true", help="use what this command built last; refused when a file has changed since")
     a.add_argument("--list", action="store_true", help="name the groups and stop")
     a.add_argument("--configuration", default="Debug")
     a.add_argument("--minutes", type=int, default=30, help="stop a group still running after this long (default %(default)s)")

@@ -39,6 +39,14 @@ namespace Radios.Tests
             Assert.Equal(["A.KeyTests is listed, but there is no such test class."],
                 TestGroupList.Problems(List, ["A.SpeechTests"]));
 
+        [Theory]
+        [InlineData("group speech | never", "The group speech is never: only needs-a-window is never run, and it always is.")]
+        [InlineData("group needs-a-window | beside", "The group needs-a-window is beside: only needs-a-window is never run, and it always is.")]
+        [InlineData("group speech | later", "The group speech is not beside, alone or never.")]
+        [InlineData("group needs-a-window | never", null)]
+        public void Only_the_group_that_needs_a_window_is_never_run(string group, string? problem) =>
+            Assert.Equal(problem is null ? [] : [problem], TestGroupList.Problems(group + " | 1 | about\n", []));
+
         [Fact]
         public void A_class_in_a_group_the_file_does_not_have_is_named() =>
             Assert.Equal(["A.NewTests is in \"tuning\", which is not a group in this file."],

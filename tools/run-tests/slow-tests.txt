@@ -1,4 +1,5 @@
-# Tests that may take longer than 5 seconds, and why. One line each:
+# Tests that may take longer than 5 seconds, and why. Under a line that names
+# the test project, one line each:
 #   Full.Class.Test : the reason
 # A theory's rows share one line, without their values. run-tests.py names any
 # slower test that is not here. That is a warning, never a failure. Before you
@@ -6,6 +7,7 @@
 # instead of waiting.
 
 # The length is the thing tested, or it is real work.
+project JJFlexWpf.Tests
 JJFlexWpf.Tests.CapturedNoiseWolaTests.ItRemovesNoiseAtLeastAsWellAsTheOldEngine : real work, a real noise engine over whole takes
 JJFlexWpf.Tests.CapturedNoiseWolaTests.ItsDelayIs480WithAProfileAndWithout : real work, a real noise engine over whole takes
 JJFlexWpf.Tests.ChainAuditionHostIsolationTests.A_helper_crash_in_the_audition_leaves_the_live_engine_alone_and_on_a_shared_host_it_does_not : real helper processes, started, crashed and started again
@@ -14,6 +16,7 @@ JJFlexWpf.Tests.LockSafetyHoldTests.After_five_seconds_the_press_keys_as_normal 
 JJFlexWpf.Tests.PcDenoiseSlotTests.Real_native_engines_survive_repeated_background_swaps_and_disconnect : real work, real noise engines swapped again and again
 JJFlexWpf.Tests.SharedDelayFiguresTests.Every_receive_engine_s_delay_measured_and_the_shared_delay_per_family : real work, it measures every receive engine
 JJFlexWpf.Tests.TxLatchFadeMeasurementTests.The_default_latch_fade_is_the_shortest_that_measures_click_free : real work, it renders and measures many fades; it could be split
+project Radios.Tests
 Radios.Tests.ChainAuditionBackgroundTests.A_stuck_reader_outlasts_Discards_bounded_wait_and_its_worker_removes_the_file_when_it_returns : it measures that the app's wait is five seconds
 Radios.Tests.RxLagShifterTests.A_carried_seam_comes_out_exactly_once_through_any_drain_or_growth : real work, thousands of random arrivals
 Radios.Tests.RxLagShifterTests.No_read_ever_passes_the_frames_in_hand_under_random_arrivals_requests_and_dry_spells : real work, thousands of random arrivals
@@ -21,10 +24,12 @@ Radios.Tests.RxLagShifterTests.No_write_that_fits_overwrites_what_a_part_heard_f
 Radios.Tests.TxSplitRepairTwoTests.A_key_down_and_the_end_of_a_buffer_racing_for_one_hand_over_settle_it_exactly_once : it races two real threads at least 300 times
 
 # These can be made quicker, and are here until they are.
+project JJFlexWpf.Tests
 JJFlexWpf.Tests.DelegateSurfaceTests.Every_unconstructed_type_with_dead_hooks_is_on_the_register_and_nothing_on_it_has_gained_a_door : it reads all the source, and so do its neighbours; one reading could serve the class
 JJFlexWpf.Tests.EarconTrimReachTests.A_figure_played_later_on_a_worker_thread_keeps_its_sounds_trim : a real delay inside the sound player, twice; the player takes no clock there
 JJFlexWpf.Tests.EngineKeepUpPipelineTests.Sustained_slow_processing_must_warn_even_above_the_gap_threshold : a stand-in engine that is really slow; the measurement reads the computer's clock
 JJFlexWpf.Tests.TxClaritySurfaceTests.The_twin_equals_a_live_shaped_conditioner_sample_for_sample_with_clarity_and_both_passband_edges : one line renders the whole take again for every sample it compares; once is enough
+project Radios.Tests
 Radios.Tests.CodexSplitReviewTests.A_start_after_remote_thread_abandonment_must_not_replace_its_still_live_audio_server : the app's fixed 10 second wait for a thread runs out
 Radios.Tests.DialogReachabilityTests.Every_dialog_is_constructed_somewhere_or_says_why_not : it reads all the source, and so do its neighbours; one reading could serve the class
 Radios.Tests.DialogReachabilityTests.No_exemption_outlives_the_absence_it_describes : it reads all the source, and so do its neighbours; one reading could serve the class

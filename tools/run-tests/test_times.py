@@ -8,7 +8,7 @@ Give it a folder that run-tests.py --results wrote, or any .trx files. Several
 runs may be given, each as one argument: every figure is then the middle one of
 the runs (the median), so one slow moment does not decide it. A test with
 several results in one run, as a theory with rows, counts once for each row's
-name. --raw writes one line for each test: seconds, group, class, name.
+name. --raw writes one line for each test: seconds, group, project, class, name.
 """
 import argparse
 import collections
@@ -36,7 +36,7 @@ def groups_of_classes():
             for line in f:
                 name, colon, group = line.partition(" : ")
                 if colon and not line.startswith(("#", "group ")):
-                    groups[name.strip()] = "%s in %s" % (group.strip(), project)
+                    groups[project, name.strip()] = "%s in %s" % (group.strip(), project)
     return groups
 
 
@@ -47,9 +47,13 @@ def one_run(path):
     times = collections.Counter()
     for f in files:
         root = ET.parse(f).getroot()
-        classes = {u.get("id"): u.find(NS + "TestMethod").get("className") for u in root.iter(NS + "UnitTest")}
+        classes = {}  # test id: project and class
+        for u in root.iter(NS + "UnitTest"):
+            method = u.find(NS + "TestMethod")
+            project = os.path.splitext(os.path.basename(method.get("codeBase").replace("\\", "/")))[0]
+            classes[u.get("id")] = project, method.get("className")
         for r in root.iter(NS + "UnitTestResult"):
-            times[classes[r.get("testId")], r.get("testName")] += seconds(r.get("duration"))
+            times[classes[r.get("testId")] + (r.get("testName"),)] += seconds(r.get("duration"))
     return times
 
 
@@ -87,13 +91,13 @@ def main():
 
     print("\nThe %d slowest tests." % min(args.top, len(order)))
     for n in order[:args.top]:
-        print("%.1f seconds: %s" % (times[n], n[1]))
+        print("%.1f seconds: %s in %s" % (times[n], n[2], n[0]))
 
-    for title, key in (("group", lambda c: where.get(c, "in no list")), ("class", lambda c: c)):
+    for title, key in (("group", lambda c: where.get(c, "in no list")), ("class", lambda c: "%s in %s" % (c[1], c[0]))):
         sums, counts = collections.Counter(), collections.Counter()
-        for (cls, _), t in times.items():
-            sums[key(cls)] += t
-            counts[key(cls)] += 1
+        for n, t in times.items():
+            sums[key(n[:2])] += t
+            counts[key(n[:2])] += 1
         shown = sums.most_common(None if title == "group" else args.top)
         print("\nSeconds in each %s%s." % (title, "" if title == "group" else ", the %d slowest" % len(shown)))
         for k, t in shown:
@@ -102,9 +106,9 @@ def main():
     if args.raw:
         with open(args.raw, "w", encoding="utf-8", newline="") as f:
             out = csv.writer(f)
-            out.writerow(["seconds", "group", "class", "test"])
+            out.writerow(["seconds", "group", "project", "class", "test"])
             for n in order:
-                out.writerow(["%.4f" % times[n], where.get(n[0], ""), n[0], n[1]])
+                out.writerow(["%.4f" % times[n], where.get(n[:2], ""), n[0], n[1], n[2]])
         print("\nEvery test is in %s." % args.raw)
 
 

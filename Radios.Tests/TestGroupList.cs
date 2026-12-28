@@ -18,6 +18,9 @@ namespace JJFlex.TestGroups
     {
         public const string FileName = "test-groups.txt";
 
+        /// <summary>The one group the side-by-side run leaves out, and so the only one of the kind never.</summary>
+        public const string NeverRun = "needs-a-window";
+
         /// <summary>What is wrong with the list, one plain sentence each; empty when nothing is.</summary>
         public static List<string> Problems(string list, IEnumerable<string> testClasses)
         {
@@ -30,8 +33,13 @@ namespace JJFlex.TestGroups
                 if (line.Length == 0 || line.StartsWith('#')) continue;
                 if (line.StartsWith("group ", StringComparison.Ordinal))
                 {
-                    string group = line.Substring(6).Split('|')[0].Trim();
+                    string[] parts = line.Substring(6).Split('|');
+                    string group = parts[0].Trim();
+                    string kind = parts.Length > 1 ? parts[1].Trim() : "";
                     if (!groups.Add(group)) problems.Add($"The group {group} is there twice.");
+                    if (kind is not ("beside" or "alone" or "never")) problems.Add($"The group {group} is not beside, alone or never.");
+                    else if ((kind == "never") != (group == NeverRun))
+                        problems.Add($"The group {group} is {kind}: only {NeverRun} is never run, and it always is.");
                     continue;
                 }
 
