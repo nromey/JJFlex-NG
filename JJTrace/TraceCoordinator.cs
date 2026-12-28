@@ -422,7 +422,7 @@ namespace JJTrace
 
         public static bool Recording
         {
-            get { lock (_gate) { return _sink != null && !_sink.IsClosed; } }
+            get { lock (_gate) { return SinkLiveLocked(); } }
         }
 
         /// <summary>
@@ -503,7 +503,7 @@ namespace JJTrace
                 return new TraceObservation
                 {
                     Handle = _handle,
-                    Recording = _sink != null && !_sink.IsClosed,
+                    Recording = SinkLiveLocked(),
                     LivePath = _sink?.FilePath,
                     Level = _level,
                     ShuttingDown = _shuttingDown,
@@ -690,7 +690,8 @@ namespace JJTrace
         {
             RotatingTraceListener sink = _sink;
             if (sink == null || _sinkFaultPublished) return;
-            string fault = sink.WriteFault;
+            TraceRecordingStop stop = sink.Stop;
+            string fault = sink.WriteFault ?? StopDetail(stop);
             if (fault == null) return;
             _sinkFaultPublished = true;
             string path = sink.FilePath;
@@ -698,7 +699,7 @@ namespace JJTrace
             long generation = _sinkGeneration;
             try
             {
-                FaultRetireQueue(() => RetireFaultedSession(session, fault, path, generation));
+                FaultRetireQueue(() => RetireFaultedSession(session, fault, path, generation, stop));
             }
             catch
             {
@@ -721,9 +722,16 @@ namespace JJTrace
         /// failure overwriting a newer sink's state (Sol's review of H7,
         /// finding 2).</para>
         /// </summary>
-        internal static void RetireFaultedSession(Guid sessionId, string fault, string path, long generation)
+        internal static void RetireFaultedSession(Guid sessionId, string fault, string path, long generation,
+                                                  TraceRecordingStop stop = TraceRecordingStop.None)
         {
-            try { TraceRecordingHealth.NoteSink(TraceSinkState.Failed, fault, path, sessionId, generation); }
+            try
+            {
+                if (stop == TraceRecordingStop.None)
+                    TraceRecordingHealth.NoteSink(TraceSinkState.Failed, fault, path, sessionId, generation);
+                else
+                    TraceRecordingHealth.NoteStopped(stop, fault, path, sessionId, generation);
+            }
             catch { /* the health note must not fail the retirement */ }
             if (sessionId == Guid.Empty) return;
 
@@ -763,9 +771,26 @@ namespace JJTrace
         private static bool RetireFaultedLocked(List<string> faults, out TraceArchiveTicket queued)
         {
             queued = null;
-            if (_session == null || _sink == null || !_sink.IsClosed) return false;
+            if (_session == null || _sink == null || SinkLiveLocked()) return false;
 
             Guid retiring = _session.SessionId;
+            string stopped = _sink.WriteFault == null ? StopDetail(_sink.Stop) : null;
+            if (stopped != null)
+            {
+                // Not a fault: the file is open and whole, so the archive's own
+                // closing line is written into it and says why it ended.
+                string at = _sink.FilePath;
+                TraceTransitionResult ended = ArchiveLocked(new TraceArchiveRequest
+                {
+                    Expected = _handle,
+                    Outcome = TraceSessionOutcome.RecordingStopped,
+                    OutcomeDetail = stopped,
+                    Resume = TraceResumeIntent.None,
+                    OperationId = Guid.Empty,
+                }, faults, out queued);
+                faults.Add("TraceCoordinator: retired session " + retiring + " at " + at + ": " + stopped);
+                return ended.Status == TraceTransition.Accepted || ended.Status == TraceTransition.Failed;
+            }
             string fault = _sink.WriteFault ?? "the trace file closed without reporting why";
             string path = _sink.FilePath;
             TraceTransitionResult retiredResult = ArchiveLocked(new TraceArchiveRequest
@@ -783,6 +808,16 @@ namespace JJTrace
             return retiredResult.Status == TraceTransition.Accepted
                    || retiredResult.Status == TraceTransition.Failed;
         }
+
+        /// <summary>Why a log that reached a limit ended, for its own closing line; null for no limit.</summary>
+        private static string StopDetail(TraceRecordingStop stop) => stop switch
+        {
+            TraceRecordingStop.SizeLimit =>
+                "WORDING PLACEHOLDER: the diagnostic log reached the most it may write in one session",
+            TraceRecordingStop.LowSpace =>
+                "WORDING PLACEHOLDER: the drive the diagnostic log is on is running out of space",
+            _ => null,
+        };
 
         /// <summary>
         /// Caller holds the gate and is a transition. If a failed detach left
@@ -2147,6 +2182,7 @@ namespace JJTrace
             // NotePendingRecord.
             bool recordWritten = NotePendingRecord(ticket, faults);
             TraceEvidencePins.Pin(detached);
+            session.BytesInClosedParts += sink.BytesInCurrentPart;
 
             SetSinkLocked(null);
             // The continuation header IS the next part's verified first write.

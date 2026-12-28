@@ -3481,5 +3481,206 @@ namespace Radios.Tests
             Assert.Contains("CAP-" + (Tracing.MaxDeferredLines - 1) + "|", text);
             Assert.DoesNotContain("CAP-" + Tracing.MaxDeferredLines + "|", text);
         }
+
+        // ── The most one session may write (#1471) ─────────────────────────
+
+        /// <summary>
+        /// A log left on stops at the session's limit: a fixed number of parts,
+        /// every line up to the stop kept, one closing line at the end of the
+        /// last part, nothing after it. Nobody is told that a write failed,
+        /// because none did, and turning the log on again starts a fresh total.
+        /// </summary>
+        [Fact]
+        public void A_session_that_reaches_its_limit_closes_with_one_line_and_stops()
+        {
+            WithLimits(part: 4096, session: 16384, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 1000; i++) Write(Numbered(i));
+                UntilRetired();
+
+                Assert.False(TraceCoordinator.Recording);
+                Assert.False(File.Exists(_livePath));
+                List<string> parts = ArchivedParts(live);
+                Assert.Equal(4, parts.Count);
+                AssertEveryLineUpToTheStop(string.Concat(parts));
+                Assert.All(parts.Take(3), p => Assert.DoesNotContain(ClosingLine, p, StringComparison.Ordinal));
+                Assert.Equal(1, CountOf(parts[3], ClosingLine));
+                Assert.Equal(1, CountOf(parts[3], "level=Off"));
+                Assert.True(parts[3].LastIndexOf("LIMIT-", StringComparison.Ordinal)
+                            < parts[3].IndexOf(ClosingLine, StringComparison.Ordinal), "a line follows the closing line");
+
+                TraceRecordingHealthSnapshot health = TraceRecordingHealth.Snapshot();
+                Assert.Equal(TraceSinkState.Failed, health.SinkState);
+                Assert.Equal(TraceRecordingStop.SizeLimit, health.SinkStop);
+                Assert.False(health.HasUnresolved, "a whole file was reported as at risk");
+                Assert.Equal(0, health.HistoricalFailures);
+                var told = Assert.Single(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                var said = RecordingHealthNotice.Announcement(told).Value;
+                string status = RecordingHealthNotice.StatusSentence(health);
+                foreach (string sentence in new[] { said.What, said.Detail, status })
+                {
+                    Assert.Contains(Lexicon.Get("logging.recording.health.limit_reason_size"), sentence, StringComparison.Ordinal);
+                    Assert.DoesNotContain("failed", sentence, StringComparison.OrdinalIgnoreCase);
+                }
+
+                // On again: a fresh total, so the new session may rotate too.
+                TraceSessionHandle next = Open();
+                Assert.NotEqual(live.SessionId, next.SessionId);
+                for (int i = 0; i < 60; i++) Write(Numbered(i));
+                Assert.True(TraceCoordinator.Recording, "the new session inherited the old one's total");
+                Assert.True(Tracing.CurrentPartNumber >= 2);
+                Assert.Equal(TraceRecordingStop.None, TraceRecordingHealth.Snapshot().SinkStop);
+            });
+        }
+
+        /// <summary>Control: under the limit nothing stops, and every line is there.</summary>
+        [Fact]
+        public void A_session_under_its_limit_keeps_recording_and_is_complete()
+            => WithLimits(part: 4096, session: 1024 * 1024, body: () =>
+            {
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 200; i++) Write(Numbered(i));
+                Assert.True(TraceCoordinator.Recording);
+                TraceCoordinator.TryArchive(new TraceArchiveRequest
+                {
+                    Expected = live, OperationId = Guid.NewGuid(),
+                    Outcome = TraceSessionOutcome.CleanExit, Resume = TraceResumeIntent.None,
+                });
+                string all = string.Concat(ArchivedParts(live));
+                Assert.Equal(200, AssertEveryLineUpToTheStop(all));
+            });
+
+        /// <summary>
+        /// The total is the session's. A problem report's snapshot closes the
+        /// file and opens another for the same session; it must not start the
+        /// count again, or a log reported on now and then would never stop.
+        /// </summary>
+        [Fact]
+        public void A_problem_reports_snapshot_does_not_start_the_total_again()
+            => WithLimits(part: 1024 * 1024, session: 20000, body: () =>
+            {
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                TraceTransitionResult snap = TraceCoordinator.SnapshotForBundle(live);
+                Assert.Equal(TraceTransition.Accepted, snap.Status);
+                TraceEvidencePins.Release(snap.Ticket.SourcePath);
+                Assert.True(TraceCoordinator.Recording, "the limit was reached before the snapshot, so this proves nothing");
+
+                // Fewer than the limit on their own: only with the part before
+                // the snapshot do they reach it.
+                for (int i = 100; i < 200; i++) Write(Numbered(i));
+                UntilRetired();
+
+                List<string> parts = ArchivedParts(live);
+                Assert.Equal(2, parts.Count);
+                Assert.True(parts[1].Length < 20000, "the second part reached the limit without the first");
+                AssertEveryLineUpToTheStop(string.Concat(parts));
+                Assert.Equal(1, CountOf(string.Concat(parts), ClosingLine));
+            });
+
+        /// <summary>
+        /// With less than the least free space on the drive, no new part starts:
+        /// the log stops at the end of the one it is writing. At exactly that
+        /// much, it carries on.
+        /// </summary>
+        [Theory]
+        [InlineData(-1, true)]
+        [InlineData(0, false)]
+        public void A_drive_short_of_space_stops_the_log_where_a_new_part_would_start(long over, bool stops)
+            => WithLimits(part: 4096, session: 1024 * 1024, body: () =>
+            {
+                Tracing.FreeBytesAt = _ => Tracing.MinimumFreeBytes + over;
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                if (!stops)
+                {
+                    Assert.True(TraceCoordinator.Recording);
+                    Assert.True(Tracing.CurrentPartNumber >= 2);
+                    return;
+                }
+                UntilRetired();
+                Assert.Equal(TraceRecordingStop.LowSpace, TraceRecordingHealth.Snapshot().SinkStop);
+                Assert.Contains(Lexicon.Get("logging.recording.health.limit_reason_space"),
+                    RecordingHealthNotice.StatusSentence(TraceRecordingHealth.Snapshot()), StringComparison.Ordinal);
+                string only = Assert.Single(ArchivedParts(live));
+                Assert.Equal(1, CountOf(only, ClosingLine));
+                Assert.True(only.Length < 2 * 4096, "the log carried on past the part it was writing");
+            });
+
+        /// <summary>
+        /// Between the last line and the retirement the log already says it is
+        /// not recording, and a kept line written then waits for the next log
+        /// rather than vanishing into a file that takes no more.
+        /// </summary>
+        [Fact]
+        public void A_kept_line_after_the_limit_waits_for_the_next_log()
+            => WithLimits(part: 1024 * 1024, session: 4096, body: () =>
+            {
+                TraceSessionHandle live = Open();
+                using var held = new HeldFaultRetire();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.NotNull(TraceCoordinator.CurrentHandle);   // not retired yet
+                Assert.False(TraceCoordinator.Recording);
+                Assert.False(TraceCoordinator.RecordingWithoutWaiting());
+                Tracing.TraceLineKept("KEPT-AFTER-THE-LIMIT");
+                held.Run();
+                Assert.Null(TraceCoordinator.CurrentHandle);
+                Assert.DoesNotContain("KEPT-AFTER-THE-LIMIT", Assert.Single(ArchivedParts(live)), StringComparison.Ordinal);
+
+                Tracing.SessionLimitBytes = 1024 * 1024;
+                Open();
+                Assert.Equal(1, CountOf(ReadLiveText(_livePath), "KEPT-AFTER-THE-LIMIT"));
+            });
+
+        private const string ClosingLine = "this recording is closed. Why it ended: Recording stopped.";
+
+        private static string Numbered(int i) => "LIMIT-" + i.ToString("D4") + "| " + new string('x', 80);
+
+        /// <summary>The numbered lines run from 0 without a gap or a repeat. Returns how many.</summary>
+        private static int AssertEveryLineUpToTheStop(string text)
+        {
+            int n = CountOf(text, "LIMIT-");
+            Assert.True(n > 0);
+            for (int i = 0; i < n; i++) Assert.Equal(1, CountOf(text, "LIMIT-" + i.ToString("D4") + "|"));
+            return n;
+        }
+
+        private static void UntilRetired() =>
+            Assert.True(SpinWait.SpinUntil(() => TraceCoordinator.CurrentHandle == null, TimeSpan.FromSeconds(20)),
+                "the session never stopped");
+
+        /// <summary>The text of every archived part of a session, in order.</summary>
+        private List<string> ArchivedParts(TraceSessionHandle session)
+        {
+            Assert.True(TraceCoordinator.DrainArchives(TimeSpan.FromSeconds(60)));
+            var texts = new List<string>();
+            foreach (TraceSessionEntry entry in Manifest().Entries
+                .Where(e => e.SessionId == session.SessionId.ToString()).OrderBy(e => e.PartNumber ?? 0))
+            {
+                string outDir = Path.Combine(_dir, "extract-" + Guid.NewGuid().ToString("N"));
+                texts.Add(File.ReadAllText(SessionArchive.ExtractTraceText(Path.Combine(_archiveDir, entry.Filename), outDir)));
+            }
+            return texts;
+        }
+
+        private static void WithLimits(long part, long session, Action body)
+        {
+            long savedPart = Tracing.RotationThresholdBytes;
+            try
+            {
+                Tracing.RotationThresholdBytes = part;
+                Tracing.SessionLimitBytes = session;
+                Tracing.FreeBytesAt = _ => long.MaxValue;
+                body();
+            }
+            finally
+            {
+                Tracing.RotationThresholdBytes = savedPart;
+                Tracing.SessionLimitBytes = Tracing.DefaultSessionLimitBytes;
+                Tracing.FreeBytesAt = Tracing.DefaultFreeBytesAt;
+            }
+        }
     }
 }

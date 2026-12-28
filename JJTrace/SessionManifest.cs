@@ -36,6 +36,12 @@ namespace JJTrace
         /// </summary>
         public const string RecordingFailed = "recording_failed";
 
+        /// <summary>
+        /// The log ended itself at a limit: the session's size limit, or a
+        /// drive low on space. The file is whole; no write failed.
+        /// </summary>
+        public const string RecordingStopped = "recording_stopped";
+
         public const string Unknown = "unknown";
     }
 

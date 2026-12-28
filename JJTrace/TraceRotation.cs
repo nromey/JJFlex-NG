@@ -62,6 +62,29 @@ namespace JJTrace
         }
 
         /// <summary>
+        /// How much one session may write in all, across every part, before
+        /// the log stops: 16 GB. Rotation bounds a part, not a session, and a
+        /// log left on filled the drive.
+        /// </summary>
+        public const long DefaultSessionLimitBytes = 16L * 1024 * 1024 * 1024;
+
+        /// <summary>No new part starts on a drive with less free than this: 5 GB.</summary>
+        internal const long MinimumFreeBytes = 5L * 1024 * 1024 * 1024;
+
+        /// <summary>The limit in use. Settable so a test need not write 16 GB.</summary>
+        internal static long SessionLimitBytes { get; set; } = DefaultSessionLimitBytes;
+
+        /// <summary>Free bytes on a path's drive. Replaced by a test.</summary>
+        internal static Func<string, long> FreeBytesAt { get; set; } = DefaultFreeBytesAt;
+
+        /// <summary>A drive that cannot be asked (a network path) never stops the log.</summary>
+        internal static long DefaultFreeBytesAt(string path)
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(path))).AvailableFreeSpace; }
+            catch { return long.MaxValue; }
+        }
+
+        /// <summary>
         /// Where closed parts get compressed to — normally
         /// %AppData%\JJFlexRadio\Traces. Null means "rotate but don't archive":
         /// the live file still stays bounded and the plain-text part survives,
