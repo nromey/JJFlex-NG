@@ -77,7 +77,7 @@ namespace JJFlexWpf
         private readonly float[] _lastDry;   // the same frame's last delayed dry sample
         private readonly int[] _fadeAt;      // per channel: samples of the latch fade already applied; -1 none running
         private readonly float[] _fadeFrom;  // per channel: the residual the fade starts from
-        private readonly int[] _quiet;       // per channel: samples still to come out of the engine from before the last ClearCarry (#1169)
+        private readonly int[] _quiet;       // per channel: samples still to come out of the engine from before the last ClearCarry (#1169); only frames it is given bring them out
 
         /// <param name="engineFactory">Called once per channel. Every instance must report the same frame length.</param>
         /// <param name="channels">Interleaved channel count, at least 1.</param>
@@ -421,6 +421,7 @@ namespace JJFlexWpf
                     if (inCount == f)
                     {
                         bool latchedBefore = Latched;
+                        long given = EngineFrames;
                         bool produced = !latchedBefore && RunEngine(ch, engine, inBuf, wet.AsSpan(outCount, f));
                         if (produced) AdoptDelay(ch, engine.LatencySamples);
                         DelayFrame(ch, inBuf, dry.AsSpan(outCount, f));
@@ -439,11 +440,13 @@ namespace JJFlexWpf
                             }
                             if (_fadeAt[ch] >= 0) Fade(ch, wet.AsSpan(outCount, f), dry.AsSpan(outCount, f));
                         }
-                        if (_quiet[ch] > 0)
+                        if (_quiet[ch] > 0 && EngineFrames != given)
                         {
                             // #1169: the engine is still emitting what it was given
                             // before the stop. Its place takes the dry signal, which
                             // the stop cleared, so nothing from before plays after.
+                            // A frame it was not given (latched, or the engine gone) is
+                            // dry already and brings none of that out: it does not count.
                             int n2 = Math.Min(_quiet[ch], f);
                             Array.Copy(dry, outCount, wet, outCount, n2);
                             _quiet[ch] -= n2;

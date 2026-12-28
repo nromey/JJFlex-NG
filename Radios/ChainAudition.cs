@@ -956,16 +956,17 @@ namespace Radios
             "Check your audio audition: " + Number(r.Seconds) + " s, speech " + r.Speech
             + ", raw " + Optional(r.RawSpeechLufs) + "/" + Optional(r.RawFloorLufs) + " LUFS"
             + (r.ChainAvailable
-                ? ", comparison " + r.Comparison
-                  + (r.Withheld is { } note ? " (" + note + ")" // the take less the delay
-                      : r.ComparedSeconds is double c ? " over " + Number(c) + " s" : "")
+                // What is compared is the take less the delay, so how that came out, and
+                // that a figure of it is missing, follow from the delay (#768).
+                ? ", comparison " + (r.Withheld is { } note ? "(" + note + ")" : r.Comparison
+                  + (r.ComparedSeconds is double c ? " over " + Number(c) + " s" : "")
                   + ", cleaned " + Optional(r.CleanedSpeechLufs) + "/" + Optional(r.CleanedFloorLufs) + " LUFS, change "
                   + Optional(r.SpeechToNoiseChangeLu) + " LU, match " + Number(r.MatchGainDb) + " dB"
-                  + (r.LevelMatched ? "" : " (not matched)") + ", gate " + (r.GateEnabled ? "on" : "off")
+                  + (r.LevelMatched ? "" : " (not matched)")) + ", gate " + (r.GateEnabled ? "on" : "off")
                   + (r.ThresholdDb is float t ? " at " + Number(t) + " dB" : "")
                   + (r.ThresholdSource is AuditionThresholdSource src ? " (" + src
                       + (r.ThresholdFloorLufs is float fl ? ", floor " + Number(fl) + " LUFS" : "") + ")" : "")
-                  + ", faults " + r.Faults
+                  + (r.Withheld == null ? ", faults " + r.Faults : "")
                 : ", chain not available" + (r.NothingOn ? " (nothing in the chain is on)"
                     : r.ChainUnavailableKey.Length > 0 ? " (" + (r.Withheld ?? r.ChainUnavailableKey) + ")" : ""))
             + (r.Live is { } lv ? ", live gate " + (lv.Gate.AutoThreshold ? "automatic" : "by hand") + " at "

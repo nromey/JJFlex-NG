@@ -378,6 +378,51 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal((delay, 0L, 0L), (bank.LatencySamples, bank.LateFrames, bank.FallbackFrames));
     }
 
+    /// <summary>
+    /// The same when the bank latches after the stop: while it is latched the engine is
+    /// given nothing, so the old sound is still in it when it runs again, however long
+    /// that was, and still none of it is heard.
+    /// </summary>
+    [Theory]
+    [InlineData(100, 1, 2)]
+    [InlineData(100, 2, 30)]
+    [InlineData(960, 2, 2)]
+    [InlineData(960, 2, 4)]
+    [InlineData(700, 1, 30)]
+    public void In_a_bank_nothing_from_before_a_stop_is_heard_after_a_latch_either(int own, int behind, int latched)
+    {
+        var card = new PretendNvidiaRuntime { Delay = own, Memory = 2 * Frame };
+        using var stuck = new ManualResetEventSlim(true);
+        card.OnRun = _ => { stuck.Wait(); return 0; };
+        NvidiaNoiseEngine engine = null!;
+        using var bank = new PerChannelDenoiserBank(() => engine = new NvidiaNoiseEngine(card.Computer(out _), options: new() { FramesBehind = behind }), 1) { LatchFallback = true };
+        var buffer = new float[Frame];
+        void Play(float level)
+        {
+            Array.Fill(buffer, level);
+            bank.Process(buffer, 1f);
+            if (stuck.IsSet) PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "the card to answer");
+        }
+        for (int b = 0; b < 20; b++) Play(0.5f);
+        Assert.Equal(0.25f + 0.25f * PretendNvidiaRuntime.Faintness, buffer[^1], 5);     // positive control: it is full of the old sound
+        Assert.False(bank.Latched);
+
+        bank.ClearCarry();
+        stuck.Reset();
+        for (int b = 0; !bank.Latched; b++) { Assert.True(b < 10); Play(0); Assert.All(buffer, x => Assert.Equal(0, x)); }
+        long before = bank.LatchedFrames;
+        for (int b = 0; b < latched; b++) { Play(0); Assert.All(buffer, x => Assert.Equal(0, x)); }
+        Assert.Equal(latched, bank.LatchedFrames - before);              // positive control: frames the engine never saw
+        stuck.Set();
+        PretendNvidiaRuntime.Until(() => engine.CaughtUpForTest, "the card to answer");
+        bank.ReleaseLatch();
+        for (int b = 0; b < 20; b++) { Play(0); Assert.All(buffer, x => Assert.Equal(0, x)); }
+
+        for (int b = 0; b < 20; b++) Play(0.5f);
+        Assert.Equal(0.25f + 0.25f * PretendNvidiaRuntime.Faintness, buffer[^1], 5);     // and it cleans again, at its delay
+        Assert.Equal((behind * Frame + own, 0L, false), (bank.LatencySamples, bank.FallbackFrames, bank.Latched));
+    }
+
     /// <summary>What is heard over a hole is the plain signal at the delay the engine had, so nothing moves in time and nothing is missing.</summary>
     [Fact]
     public void In_a_bank_a_hole_is_filled_with_the_unprocessed_signal_at_the_same_delay()
