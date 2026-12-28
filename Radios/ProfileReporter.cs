@@ -1586,7 +1586,7 @@ namespace Radios
             Action<string> progressCallback, ComparisonReport result)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"JJFlexRadio Profile Report");
+            sb.AppendLine("JJ Flexible Profile Report");
             sb.AppendLine($"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"Radio: {rig.RadioNickname} ({rig.RadioModel})");
             sb.AppendLine(new string('=', 60));

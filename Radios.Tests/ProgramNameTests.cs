@@ -20,36 +20,71 @@ namespace Radios.Tests
     /// </remarks>
     public class ProgramNameTests
     {
-        /// <summary>The full name, the retired middle name, and the full name cut short. "JJ Flexible Home" and "JJ Flexible" alone do not match.</summary>
-        private static readonly Regex LongerThanJJFlexible = new(@"JJ Flexible (Radio|Access)\b", RegexOptions.CultureInvariant);
+        private const string Full = "JJ Flexible Radio Access";
 
-        /// <summary>Where the full name belongs, or where it is an identity another program reads. Each with its reason; no entry of the word files is among them.</summary>
-        private static readonly Dictionary<string, string> FullNameBelongs = new(StringComparer.OrdinalIgnoreCase)
+        /// <summary>
+        /// Every way the name has been written, in any case, for a scan to
+        /// compare with "JJ Flexible". It passes over what is not the program's
+        /// name: code names that go on (JJFlexWpf, JJFLEX_CONFIG_DIR), file names
+        /// (jjflexible.exe) and our own links (jjflex-help:, jjflex://).
+        /// </summary>
+        private static readonly Regex Name = new(
+            @"\bJJ[ -]?Flex(?:ible)?(?:[ -]?Radio(?:[ -]?Access)?|[ -]?Access)?\b(?!\.\w|-\w|:)",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// The only other spellings, file by file and in order, so an allowed file
+        /// cannot gain one or change one. The full name is the main window's title,
+        /// About, and what other programs are told; the rest are identities.
+        /// </summary>
+        private static readonly Dictionary<string, string[]> Allowed = new(StringComparer.OrdinalIgnoreCase)
         {
-            ["BridgeForm.vb"] = "the main window's title, and the name of the host that fills it",
-            ["Radios/MainWindowTitle.cs"] = "the main window's title with no radio",
-            ["JJFlexWpf/MainWindow.xaml.cs"] = "the main window's title with a slice on it",
-            ["JJFlexWpf/MainWindow.xaml"] = "the main window's own name",
-            ["JJFlexWpf/Dialogs/AboutDialog.xaml"] = "About",
-            ["JJFlexWpf/Dialogs/AboutDialog.xaml.cs"] = "About",
-            ["My Project/AssemblyInfo.vb"] = "the file properties Windows shows",
-            ["globals.vb"] = "ProgramName, which the radio and SmartLink are given",
-            ["Radios/RecordedQsoOggWriter.cs"] = "the encoder's name inside a recorded file, which is file data",
+            ["BridgeForm.vb"] = new[] { Full, Full },                       // the main window's title, and its host
+            ["Radios/MainWindowTitle.cs"] = new[] { Full },                 // the title with no radio
+            ["JJFlexWpf/MainWindow.xaml.cs"] = new[] { Full },              // the title with a slice on it
+            ["JJFlexWpf/MainWindow.xaml"] = new[] { Full },                 // the main window's own name
+            ["JJFlexWpf/Dialogs/AboutDialog.xaml"] = new[] { Full },
+            ["JJFlexWpf/Dialogs/AboutDialog.xaml.cs"] = new[] { Full, Full, Full },
+            ["JJFlexWpf/Resources/AboutGeneral.html"] = new[] { Full, Full },
+            ["My Project/AssemblyInfo.vb"] = new[] { Full, Full },          // the file properties Windows shows
+            ["globals.vb"] = new[] { Full },                                // ProgramName, given to the radio and SmartLink
+            ["Radios/RecordedQsoOggWriter.cs"] = new[] { "JJ Flexible Radio" }, // the encoder's name inside a recorded file
+            ["Radios/DiagnosticSnapshot.cs"] = new[] { "JJFlexRadio" },     // the settings folder's name
+            ["Radios/ProfileStewardship.cs"] = new[] { "JJFlex" },          // how a restore point on a radio is recognised
+            ["JJFlexWpf/Dialogs/FixerDialog.cs"] = new[] { "jjflex" },      // the test page's own script object
+            ["JJFlexWpf/KeyboardHookThread.cs"] = new[] { "JJFlex" },       // thread names, from here down
+            ["JJPortaudio/JJPortaudio/TxSelfClockedSource.cs"] = new[] { "JJFlex" },
+            ["JJTrace/OffAudioDrainer.cs"] = new[] { "JJFlex", "JJFlex" },
+            ["Radios/Speech/PacedSpeechDelivery.cs"] = new[] { "JJFlex" },
         };
 
-        /// <summary>How many lines of each may carry it, so a sentence added to one of these files is still caught.</summary>
-        private static readonly Dictionary<string, int> LinesAllowed = new(StringComparer.OrdinalIgnoreCase)
+        /// <summary>The spellings on a line that are not "JJ Flexible". In code, one without a space counts only inside a string that has a space, because words have spaces and a folder, a registry key or a mutex does not.</summary>
+        private static IEnumerable<string> OtherSpellings(string line, bool code, bool vb = false)
         {
-            ["BridgeForm.vb"] = 2,
-            ["Radios/MainWindowTitle.cs"] = 1,
-            ["JJFlexWpf/MainWindow.xaml.cs"] = 1,
-            ["JJFlexWpf/MainWindow.xaml"] = 1,
-            ["JJFlexWpf/Dialogs/AboutDialog.xaml"] = 1,
-            ["JJFlexWpf/Dialogs/AboutDialog.xaml.cs"] = 3,
-            ["My Project/AssemblyInfo.vb"] = 2,
-            ["globals.vb"] = 1,
-            ["Radios/RecordedQsoOggWriter.cs"] = 1,
-        };
+            foreach (Match m in Name.Matches(line))
+            {
+                if (m.Value == "JJ Flexible") continue;
+                if (code && !m.Value.Contains(' ')
+                    && !Regex.Matches(line, vb ? "\"(?:[^\"]|\"\")*\"" : "\"(?:[^\"\\\\]|\\\\.)*\"")
+                        .Any(s => s.Index < m.Index && m.Index < s.Index + s.Length && s.Value.Contains(' ')))
+                    continue;
+                yield return m.Value;
+            }
+        }
+
+        /// <summary>The scan itself: what it must catch and what it must pass over.</summary>
+        [Theory]
+        [InlineData("Me.ImportButton.Text = \"Import JJFlexRadio Configuration\"", "JJFlexRadio")]
+        [InlineData("Say(\"JJ Flexible Access disconnected\")", "JJ Flexible Access")]
+        [InlineData("Say(\"JJ Flex is ready\")", "JJ Flex")]
+        [InlineData("Say(\"jj flexible is ready\")", "jj flexible")]
+        [InlineData("Say(\"JJ Flexible is ready\")", null)]
+        [InlineData("Say(\"JJ Flexible Home is ready\")", null)]
+        [InlineData("Path.Combine(root, \"JJFlexRadio\")", null)]
+        [InlineData("Say(\"Run jjflexible.exe again\")", null)]
+        [InlineData("Trace(\"set by JJFLEX_CONFIG_DIR in JJFlexWpf.KeyManifest\")", null)]
+        public void The_scan_tells_a_name_from_an_identity(string line, string? caught) =>
+            Assert.Equal(caught == null ? Array.Empty<string>() : new[] { caught }, OtherSpellings(line, code: true));
 
         private static string Relative(string file) => Path.GetRelativePath(IntegrationPassTree.Root, file).Replace('\\', '/');
 
@@ -66,7 +101,7 @@ namespace Radios.Tests
                 for (int i = 0; i < lines.Length; i++)
                 {
                     if (lines[i].Contains("JJ Flexible", StringComparison.Ordinal)) shortForm++;
-                    if (LongerThanJJFlexible.IsMatch(lines[i])) found.Add(Path.GetFileName(file) + " line " + (i + 1));
+                    if (OtherSpellings(lines[i], code: false).Any()) found.Add(Path.GetFileName(file) + " line " + (i + 1));
                 }
             }
             Assert.True(shortForm > 50, "Only " + shortForm + " lines name the program, so the search did not work.");
@@ -74,36 +109,43 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void Source_says_the_full_name_only_in_the_title_and_About()
+        public void Source_says_another_name_only_where_the_list_allows_it()
         {
-            var found = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            var found = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var lineOf = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
             var source = IntegrationPassTree.AuthoredSource
-                .Concat(IntegrationPassTree.AllFiles.Where(f => f.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) || Relative(f) == "Welcome.txt"))
+                .Concat(IntegrationPassTree.AllFiles.Where(f => f.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)
+                    || Relative(f) == "Welcome.txt"))
+                .Append(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "Resources", "AboutGeneral.html"))
                 .Where(f => !Relative(f).Split('/')[0].EndsWith("Tests", StringComparison.Ordinal))
                 .ToArray();
             foreach (string file in source)
             {
                 string rel = Relative(file);
+                bool vb = file.EndsWith(".vb", StringComparison.OrdinalIgnoreCase);
+                bool code = vb || file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
                 // A comment keeps its line breaks, so the numbers below stay true.
                 string text = Regex.Replace(File.ReadAllText(file), "<!--.*?-->", m => new string('\n', m.Value.Count(c => c == '\n')), RegexOptions.Singleline);
                 string[] lines = text.Split('\n');
                 for (int i = 0; i < lines.Length; i++)
                 {
                     string line = lines[i].TrimStart();
-                    bool comment = line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith("*", StringComparison.Ordinal)
-                        || file.EndsWith(".vb", StringComparison.OrdinalIgnoreCase) && line.StartsWith("'", StringComparison.Ordinal);
-                    if (comment || !LongerThanJJFlexible.IsMatch(line)) continue;
-                    if (!found.TryGetValue(rel, out var at)) found[rel] = at = new List<int>();
-                    at.Add(i + 1);
+                    if (code && (line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith("*", StringComparison.Ordinal)
+                        || vb && line.StartsWith("'", StringComparison.Ordinal))) continue;
+                    foreach (string name in OtherSpellings(line, code, vb))
+                    {
+                        if (!found.TryGetValue(rel, out var names)) { found[rel] = names = new List<string>(); lineOf[rel] = new List<int>(); }
+                        names.Add(name);
+                        lineOf[rel].Add(i + 1);
+                    }
                 }
             }
 
-            // The control: the title is one hit nobody may take away.
-            Assert.True(found.ContainsKey("Radios/MainWindowTitle.cs"), "The search did not find the main window's title.");
-            var wrong = found.Where(f => !FullNameBelongs.ContainsKey(f.Key) || f.Value.Count != LinesAllowed[f.Key])
-                .Select(f => f.Key + " line " + string.Join(", ", f.Value)).OrderBy(s => s, StringComparer.Ordinal).ToList();
-            Assert.True(wrong.Count == 0, wrong.Count + " files say the full or the retired name where \"JJ Flexible\" belongs:\n" + string.Join("\n", wrong));
-            Assert.Equal(LinesAllowed.Keys.OrderBy(k => k, StringComparer.Ordinal), found.Keys.OrderBy(k => k, StringComparer.Ordinal));
+            var wrong = found.Where(f => !Allowed.TryGetValue(f.Key, out string[]? may) || !may.SequenceEqual(f.Value))
+                .Select(f => f.Key + ": " + string.Join(", ", f.Value.Zip(lineOf[f.Key], (n, at) => "\"" + n + "\" on line " + at)))
+                .Concat(Allowed.Keys.Where(k => !found.ContainsKey(k)).Select(k => k + ": the name allowed there is gone"))
+                .OrderBy(s => s, StringComparer.Ordinal).ToList();
+            Assert.True(wrong.Count == 0, wrong.Count + " files name the program in a way the list does not allow. Words a person reads say \"JJ Flexible\":\n" + string.Join("\n", wrong));
         }
     }
 }

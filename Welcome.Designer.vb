@@ -81,7 +81,7 @@ Partial Class Welcome
         Me.ImportButton.Name = "ImportButton"
         Me.ImportButton.Size = New System.Drawing.Size(171, 23)
         Me.ImportButton.TabIndex = 70
-        Me.ImportButton.Text = "Import JJFlexRadio Configuration"
+        Me.ImportButton.Text = "Import JJ Flexible configuration"
         Me.ImportButton.UseVisualStyleBackColor = True
         '
         'Welcome
