@@ -50,6 +50,10 @@ namespace JJFlexWpf
         EngineSpeedFigures? Figures, double MedianMs, double P99Ms, Unavailability Reason = Unavailability.None, string? Detail = null,
         EngineSpeedSource Source = EngineSpeedSource.Timed)
     {
+        /// <summary>The verdict rests on how long the engine took: also a failure found after it was timed (a pairing keeps its half's cost and not its figures).</summary>
+        public bool IsTimed => Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind
+            || Verdict == EngineSpeedVerdict.Failed && (Figures != null || MedianMs > 0);
+
         /// <summary>How much of each packet's time the typical packet uses, in percent.</summary>
         public int PercentUsed => (int)Math.Round(100 * MedianMs / EngineSpeedFigures.PacketMs);
     }
@@ -279,13 +283,10 @@ namespace JJFlexWpf
                 {
                     foreach (var (bank, strength) in banks) bank.Process(buffer, strength);
                 }, cancel);
-                // The detail goes only to the log, so an engine whose counts stay on this computer gives which, not how many.
-                bool counts = ids.All(EngineTimings.MayBeShared);
                 foreach (var (bank, _) in banks)
                     if (bank.FallbackFrames != 0 || bank.LateFrames != 0)
                         return new EngineSpeedResult(ids, null, EngineSpeedVerdict.Failed, figures, figures.MeanMs, figures.P99Ms,
-                            Detail: bank.EngineFor(0).Id + ": " + (counts ? $"{bank.FallbackFrames} frames failed, {bank.LateFrames} late"
-                                : (bank.FallbackFrames != 0 ? "frames failed" : "frames were late") + " (" + EngineTimings.Note + ")"));
+                            Detail: $"{bank.EngineFor(0).Id}: {bank.FallbackFrames} frames failed, {bank.LateFrames} late");
                 return new EngineSpeedResult(ids, null, Judge(figures.MeanMs, figures.P99Ms), figures, figures.MeanMs, figures.P99Ms);
             }
             catch (OperationCanceledException) { throw; }

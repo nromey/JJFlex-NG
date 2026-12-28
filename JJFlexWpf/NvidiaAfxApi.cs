@@ -81,6 +81,10 @@ namespace JJFlexWpf
             Run = e.Bind<RunFrame>("NvAFX_Run"),
         };
 
+        /// <summary>The helpers runtime 1.6.1.2 has beside it: one that is missing there can still come from elsewhere.</summary>
+        private static readonly string[] HelperNames =
+            { "cublas64_12.dll", "cublasLt64_12.dll", "cufft64_11.dll", "libcrypto-3-x64.dll", "nvinfer_10.dll", "nvrtc64_120_0.dll" };
+
         /// <summary>
         /// A helper library somebody else's software had already loaded into this
         /// process is used in place of the one beside the runtime: Windows goes by
@@ -92,7 +96,7 @@ namespace JJFlexWpf
             try
             {
                 string folder = Path.GetDirectoryName(libraryPath)!;
-                var helpers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var helpers = new HashSet<string>(HelperNames, StringComparer.OrdinalIgnoreCase);
                 foreach (string file in Directory.EnumerateFiles(folder, "*.dll")) helpers.Add(Path.GetFileName(file));
                 helpers.Remove(Path.GetFileName(libraryPath));
                 using var process = Process.GetCurrentProcess();

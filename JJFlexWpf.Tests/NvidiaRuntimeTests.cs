@@ -411,6 +411,34 @@ public sealed class NvidiaRuntimeTests
         finally { first.Set(); others.Set(); }
     }
 
+    /// <summary>A look that was overtaken by a running engine reads once more where the runtime is: an engine that fails while it reads is newer than that too.</summary>
+    [Fact]
+    public void A_second_read_does_not_answer_over_a_failure_that_came_in_while_it_read()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.InitFailed, Failed(r, Unavailability.InitFailed, "status 8"));
+        using var first = new ManualResetEventSlim();
+        using var others = new ManualResetEventSlim();
+        int asked = 0;
+        e.OnFileVersion = () => { if (Interlocked.Increment(ref asked) == 1) first.Wait(); else others.Wait(); };
+        try
+        {
+            var look = Task.Factory.StartNew(() => r.Look("the first"), TaskCreationOptions.LongRunning);
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) == 1, 10_000));
+            r.NoteRunning();
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) == 2, 10_000));
+            first.Set();
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) == 3, 10_000), "it never read again");
+            r.NoteFailure(Unavailability.CardLost, "status 14");
+            Assert.Equal(Unavailability.CardLost, r.Probe());
+            others.Set();
+            Assert.True(look.Wait(10_000));
+            Assert.Equal(Unavailability.CardLost, look.Result.Reason);
+        }
+        finally { first.Set(); others.Set(); }
+    }
+
     [Fact]
     public void Asking_answers_at_once_from_what_was_last_known_and_looks_once()
     {

@@ -276,7 +276,13 @@ namespace JJFlexWpf
             }
             // Something newer is known, and it stands. When that is that an engine
             // runs, this one's asker still has to be told where the runtime is.
-            if (newer != null) return newer is { Reason: Unavailability.None, Folder: null } ? SafeJudge(adapters, null) : newer;
+            if (newer is { Reason: Unavailability.None, Folder: null })
+            {
+                var read = SafeJudge(adapters, null);
+                // An engine may have failed while that was read.
+                lock (_state) return _last is { Reason: not Unavailability.None } failed ? failed : read;
+            }
+            if (newer != null) return newer;
             if (changed) Trace.WriteLine($"NvidiaRuntime: {answer.Reason} ({answer.Detail}); looked because: {why}");
             return answer;
         }

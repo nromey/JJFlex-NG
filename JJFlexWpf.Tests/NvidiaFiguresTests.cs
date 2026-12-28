@@ -511,7 +511,9 @@ public sealed class NvidiaFiguresTests
         foreach (var verdict in new[] { EngineSpeedVerdict.KeepsUp, EngineSpeedVerdict.Tight, EngineSpeedVerdict.FallsBehind })
             OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed(id) with { Verdict = verdict }), verdict.ToString());
         Assert.Contains("nvidia_afx: (", EngineSpeedSession.TraceLine(Timed(Id)), StringComparison.Ordinal);
-        // What went wrong is not a timing, and stays; how many frames is left out where the result is made (The_speed_test_times_it_in_its_waiting_form).
+        // Timed, and failed for it: that is a verdict too. The other engine's line keeps it.
+        OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed(id) with { Verdict = EngineSpeedVerdict.Failed, Detail = id + ": 3 frames failed, 91 late" }), "Failed", "3 frames failed, 91 late");
+        // A failure before anything was timed is not a timing, and stays.
         Assert.EndsWith("Failed, it would not load", EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { Id }, null, EngineSpeedVerdict.Failed, null, 0, 0, Detail: "it would not load")), StringComparison.Ordinal);
     }
 
@@ -524,6 +526,7 @@ public sealed class NvidiaFiguresTests
     [InlineData(EngineSpeedVerdict.KeepsUp)]
     [InlineData(EngineSpeedVerdict.Tight)]
     [InlineData(EngineSpeedVerdict.FallsBehind)]
+    [InlineData(EngineSpeedVerdict.Failed)]
     public void The_operator_is_told_and_neither_the_log_nor_the_transcript_is(EngineSpeedVerdict verdict)
     {
         string box = "";
@@ -582,12 +585,13 @@ public sealed class NvidiaFiguresTests
             finally { OutputChannelRecorder.Configure(render: false, record: false); }
         }
 
-        string percent = "72 percent";
+        bool failed = verdict == EngineSpeedVerdict.Failed;     // its sentence has no figure: that it failed is the verdict
+        string percent = failed ? "could not measure" : "72 percent";
         OnlyTheOthersFigures(WithTranscript, percent);
-        if (verdict != EngineSpeedVerdict.FallsBehind) OnlyTheOthersFigures(WithTranscript, percent, " 8.3 "); // with its spaces: a clock can read 58.348
+        if (verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight) OnlyTheOthersFigures(WithTranscript, percent, " 8.3 "); // with its spaces: a clock can read 58.348
         // Nor whether it keeps up, in the words of any verdict.
         string[] verdicts = { "keeps up", "with little time to spare", "falls behind" };
-        OnlyTheOthersFigures(WithTranscript, verdicts[verdict switch { EngineSpeedVerdict.KeepsUp => 0, EngineSpeedVerdict.Tight => 1, _ => 2 }]);
+        if (!failed) OnlyTheOthersFigures(WithTranscript, verdicts[verdict switch { EngineSpeedVerdict.KeepsUp => 0, EngineSpeedVerdict.Tight => 1, _ => 2 }]);
         string written = WithTranscript(Id);
         Assert.All(verdicts, v => Assert.DoesNotContain(v, written, StringComparison.Ordinal));
         Assert.Contains("NVIDIA noise reduction (" + EngineTimings.Note + ")", written, StringComparison.Ordinal);
@@ -613,7 +617,7 @@ public sealed class NvidiaFiguresTests
             ["JJFlexWpf/Controls/ScreenFieldsPanel.TransmitNoise.cs"] = "shows the delay on Home; writes none",
             ["JJFlexWpf/DeepFilterNet3Engine.cs"] = "its own delay only",
             ["JJFlexWpf/EngineSpeedSession.cs"] = "The_speed_tests_line and The_operator_is_told, above",
-            ["JJFlexWpf/EngineSpeedTest.cs"] = "writes only that a run failed, and why; a failed result's counts, NvidiaSurfaceTests",
+            ["JJFlexWpf/EngineSpeedTest.cs"] = "writes only that a run threw, and why",
             ["JJFlexWpf/NoiseController.Levers.cs"] = "shows delays; writes none",
             ["JJFlexWpf/NoiseReductionProvider.cs"] = "the audition's; its own engines only, and no figure written",
             ["JJFlexWpf/NvidiaNoiseEngine.cs"] = "says what it did and why it gave up, never how long anything took",

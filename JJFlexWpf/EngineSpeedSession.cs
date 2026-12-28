@@ -217,30 +217,30 @@ namespace JJFlexWpf
         private string WordsToSay(EngineSpeedResult r)
         {
             string words = _words(r);
-            if (MayBeShared(r) || !IsTimed(r)) return words;
-            // Where this sentence parts from the one for any other verdict is
-            // where it begins to say how fast the engine is.
-            int at = words.Length;
+            if (MayBeShared(r) || !r.IsTimed) return words;
+            // What the sentences of every verdict begin with is the engine's name;
+            // where they part is where they begin to say how fast it is.
+            string? name = null;
             foreach (var verdict in new[] { EngineSpeedVerdict.KeepsUp, EngineSpeedVerdict.Tight, EngineSpeedVerdict.FallsBehind })
             {
-                if (verdict == r.Verdict) continue;
                 string other = _words(r with { Verdict = verdict });
                 int same = 0;
-                while (same < at && same < other.Length && words[same] == other[same]) same++;
-                at = same;
+                while (name != null && same < name.Length && same < other.Length && name[same] == other[same]) same++;
+                name = name == null ? other : name.Substring(0, same);
             }
-            if (at < words.Length) JJTrace.WithheldText.Withhold(words, at, words.Substring(0, at) + "(" + EngineTimings.Note + ")");
+            // That it failed is said in a sentence of its own, with the name later: it
+            // gives something away once it has come to the name. Never sooner than a
+            // dozen characters, so that no other line can be taken for it.
+            int at = name!.Length > 0 && words.StartsWith(name, StringComparison.Ordinal) ? name.Length : Math.Max(words.IndexOf(name.TrimEnd(), StringComparison.Ordinal), 12);
+            JJTrace.WithheldText.Withhold(words, at, name + "(" + EngineTimings.Note + ")");
             return words;
         }
-
-        /// <summary>The verdict rests on how long the engine took; the others say that nothing was timed.</summary>
-        private static bool IsTimed(EngineSpeedResult r) => r.Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind;
 
         /// <summary>The trace line for one result: without its verdict, its figures and the detail that gives a half's, for an engine whose timings stay on this computer.</summary>
         internal static string TraceLine(EngineSpeedResult r) =>
             "AudioWorkshop speed test: " + string.Join(" then ", r.EngineIds)
             + (r.Model != null ? " model " + r.Model : "") + ": "
-            + (IsTimed(r) && !MayBeShared(r) ? "(" + EngineTimings.Note + ")"
+            + (r.IsTimed && !MayBeShared(r) ? "(" + EngineTimings.Note + ")"
                 : r.Verdict
                     + (r.Figures is { } f && MayBeShared(r) ? FormattableString.Invariant($", mean {f.MeanMs:F3} ms, 99th percentile {f.P99Ms:F3} ms, worst {f.WorstMs:F3} ms over {f.Frames} packets") : "")
                     + (r.Detail != null ? ", " + r.Detail : ""));

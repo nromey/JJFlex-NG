@@ -597,12 +597,12 @@ public sealed class NvidiaSurfaceTests
         afx.OnRun = _ => { Thread.Sleep(1); return 0; };
         var failed = EngineSpeedTest.Time(new[] { Live(runtime) with { OfflineFactory = null } }, noise, NoProfile);
         Assert.Equal(EngineSpeedVerdict.Failed, failed.Verdict);
-        // The log says that it failed and at what, and not how many: that is how fast it is.
+        // It was timed, and that it failed says how fast it is: the log has the note and nothing else, for it and for a pair worked out from it.
         var pair = EngineSpeedTest.Compose(new DenoiseEngineCatalog().Find("nr2")!, Live(runtime),
             new Dictionary<string, EngineSpeedResult> { [Id] = failed }, new HelperSpeedFigures(new[] { new HelperEngineCost("nr2", null, 100, 0.1, 0.2, HelperCostSource.Handshake) }));
         Assert.Equal(EngineSpeedVerdict.Failed, pair.Verdict);
         foreach (var result2 in new[] { failed, pair })
-            Assert.EndsWith(": Failed, nvidia_afx: frames were late (" + EngineTimings.Note + ")", EngineSpeedSession.TraceLine(result2), StringComparison.Ordinal);
+            Assert.EndsWith("nvidia_afx: (" + EngineTimings.Note + ")", EngineSpeedSession.TraceLine(result2), StringComparison.Ordinal);
         Assert.NotEqual(EngineSpeedVerdict.Failed, EngineSpeedTest.Time(new[] { Live(runtime) }, noise, NoProfile).Verdict);
     }
 

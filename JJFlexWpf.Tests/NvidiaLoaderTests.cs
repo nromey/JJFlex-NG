@@ -127,6 +127,25 @@ public sealed class NvidiaLoaderTests : IDisposable
         finally { NativeLibrary.Free(other); }
     }
 
+    /// <summary>The same when the runtime has no copy of its own: one of the names it is known to need, taken from another folder, is still written down.</summary>
+    [Fact]
+    public void A_helper_missing_beside_the_runtime_and_loaded_from_another_folder_is_written_down()
+    {
+        const string helper = "cufft64_11.dll";                 // the name only: the file is one of the tiny ones
+        string elsewhere = Path.Combine(_root, "elsewhere-" + _tag);
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllBytes(Path.Combine(elsewhere, helper), TinyLibrary.Answers(5));
+        nint other = NativeLibrary.Load(Path.Combine(elsewhere, helper));
+        try
+        {
+            string main = Main("without-its-own", helper);
+            using var trace = new HelperTestRig.TraceCapture();
+            Assert.Throws<EntryPointNotFoundException>(() => JJFlexWpf.NvidiaAfxApi.From(main)); // Windows loaded it, with the other's helper
+            Assert.EndsWith(Path.Combine("elsewhere-" + _tag, helper), Assert.Single(trace.Lines, l => l.StartsWith("NvidiaAfxApi:", StringComparison.Ordinal) && l.Contains(_tag, StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { NativeLibrary.Free(other); }
+    }
+
     /// <summary>A load that does not come back, or whose binding or refusal does not, keeps no other engine from loading or being found.</summary>
     [Theory]
     [InlineData(true)]
