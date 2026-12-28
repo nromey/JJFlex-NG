@@ -4040,8 +4040,13 @@ public partial class NativeMenuBar : IDisposable
 
                 // Read the name BEFORE this: the callback disposes the rig.
                 // Blocks this thread for the duration of the teardown; the
-                // acknowledgment is already the reader's to finish.
-                _window.CloseRadioCallback?.Invoke();
+                // acknowledgment is already the reader's to finish. Home then
+                // offers a connection at once (#1337).
+                _window.DisconnectForOperator();
+
+                // Let the page's focus change be read before the news is
+                // queued, so the news is still the last thing heard.
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
 
                 // The completed event, once it is true — queued, so it lands
                 // behind the Home landing announcements instead of cancelling

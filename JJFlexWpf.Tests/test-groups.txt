@@ -86,6 +86,7 @@ JJFlexWpf.Tests.DialogEarlyExitTests : needs-a-window
 JJFlexWpf.Tests.DialogInvariantTests : needs-a-window
 JJFlexWpf.Tests.DialogLoadedFocusKeptTests : help-and-words
 JJFlexWpf.Tests.DialogTransmitKeysTests : transmit-safety
+JJFlexWpf.Tests.DisconnectHomeTests : connecting
 JJFlexWpf.Tests.DocumentViewsWebView2FolderTests : desk-harness
 JJFlexWpf.Tests.EarconTrimReachTests : speech-and-sounds
 JJFlexWpf.Tests.EarlierTransmitWarningReplacedTests : transmit-safety

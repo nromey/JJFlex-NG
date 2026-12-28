@@ -2096,11 +2096,10 @@ public partial class MainWindow : UserControl
     /// Home has no radio: start the countdown to the rescue page.
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
-    /// point where Home becomes a no-radio Home however the radio went away —
-    /// operator disconnect, unexpected drop, or a failed reconnect. One rule
-    /// for all three, because from Home's point of view they are the same
-    /// state, and two descriptions of "no radio" is the whole reason this work
-    /// exists.</para>
+    /// point where Home becomes a no-radio Home however the radio went away.
+    /// An unexpected drop and a failed reconnect wait here. The operator's own
+    /// Disconnect does not (#1337, ruled by Noel 2026-12-07): see
+    /// <see cref="DisconnectForOperator"/>.</para>
     /// </summary>
     private void BeginRescueCountdown()
     {
@@ -2117,6 +2116,42 @@ public partial class MainWindow : UserControl
         Tracing.TraceLine(
             $"Rescue Home: no radio on Home — rescue page in {RescueGracePeriod.TotalMinutes} minutes unless one arrives",
             TraceLevel.Info);
+    }
+
+    /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
+    private bool _operatorDisconnecting;
+
+    /// <summary>
+    /// The operator's own Disconnect: close the radio, then offer a connection
+    /// at once instead of after <see cref="RescueGracePeriod"/> (#1337, ruled
+    /// by Noel 2026-12-07, J6). The wait is for a radio that may come back by
+    /// itself; one he let go will not.
+    /// </summary>
+    /// <remarks>
+    /// Only the Radio menu's Disconnect comes this way. Choosing another radio,
+    /// a failed connect and closing the program close the radio without it, so
+    /// none of them shows the page between two radios.
+    /// </remarks>
+    public void DisconnectForOperator()
+    {
+        // Read first: a field group with the focus is hidden on the way, and
+        // WPF may have let the focus go by the time the page is up.
+        bool homeHadFocus = IsKeyboardFocusWithin;
+        bool pageWasUp = _rescueMode;
+        _operatorDisconnecting = true;
+        try
+        {
+            CloseRadioCallback?.Invoke();
+            EnterRescueMode("");
+        }
+        finally
+        {
+            _operatorDisconnecting = false;
+            // The radio did not go: wait for it as after a drop.
+            if (!_rescueMode) BeginRescueCountdown();
+        }
+        if (homeHadFocus && !pageWasUp && !IsKeyboardFocusWithin && !AnotherOwnWindowHasForeground())
+            FocusRescuePage();
     }
 
     private void CancelRescueCountdown()
@@ -2159,10 +2194,11 @@ public partial class MainWindow : UserControl
     {
         if (_rescueMode || RigControl != null) return;
         _rescueMode = true;
-        _rescueReason = "mid-session: " + lead;
-        Tracing.TraceLine($"Rescue Home: entering mid-session — {lead}", TraceLevel.Info);
+        _rescueReason = "mid-session: " + (lead.Length == 0 ? "the operator disconnected" : lead);
+        Tracing.TraceLine("Rescue Home: entering " + _rescueReason, TraceLevel.Info);
 
-        RescuePanel.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, lead + " " + RescuePanelBaseName);
+        RescuePanel.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            lead.Length == 0 ? RescuePanelBaseName : lead + " " + RescuePanelBaseName);
         RescuePanel.GotKeyboardFocus -= RescuePanel_GotKeyboardFocus;
         RescuePanel.GotKeyboardFocus += RescuePanel_GotKeyboardFocus;
 
@@ -5236,7 +5272,17 @@ public partial class MainWindow : UserControl
                 + " | before: " + DescribeHomePanelVisibility(),
                 TraceLevel.Info);
 
-            RadioControlsPanel.Visibility = Visibility.Visible;
+            // In Logging mode the log is what the operator is using, so the
+            // radio controls stay away and the focus stays where it is (#1337).
+            bool logging = ActiveUIMode == UIMode.Logging;
+            RadioControlsPanel.Visibility = logging ? Visibility.Collapsed : Visibility.Visible;
+            // Nothing to tune or key with until a radio is back (#1337, J6).
+            // Each one by itself, not their panel: the frequency display is in
+            // it, and leaving Logging mode shows the panel again.
+            // ConfigureVariableControls brings them back.
+            AntennaTuneButton.Visibility = Visibility.Collapsed;
+            TuneToggleButton.Visibility = Visibility.Collapsed;
+            TransmitButton.Visibility = Visibility.Collapsed;
             FieldsPanel.Visibility = Visibility.Collapsed;
             // Capture once, before the shell hides it. A failed reconnect or
             // repeated disconnect must not overwrite this with the shell's collapse.
@@ -5247,6 +5293,12 @@ public partial class MainWindow : UserControl
             // #410: the next radio to arrive owes a restore, whether the
             // rescue page has engaged by then or not.
             _disconnectShellUp = true;
+            // A connect started from the no-radio page that failed leaves the
+            // page up: it is still what Home is, so nothing shows behind it.
+            ApplyRescueVisibility();
+            // His own Disconnect opens the page as soon as the radio is gone
+            // (DisconnectForOperator): no landing on the way, and no wait.
+            if (_operatorDisconnecting) return;
             // FreqOut is the cold-start focus anchor (SpeakWelcome focuses it
             // after MainWindow loads). Returning focus here means the user
             // doesn't lose a meaningful focus location during the visibility
@@ -5254,10 +5306,9 @@ public partial class MainWindow : UserControl
             // it Collapses gets routed by WPF to whatever the next visible
             // focusable element happens to be, which is screen-reader hostile.
             //
-            // Through FocusHome so this stays correct if the mid-session
-            // radio-lost case ever adopts the rescue page (Sprint 30 Track A
-            // deliberately scoped that OUT; today this is always FreqOut).
-            FocusHome();
+            // Through FocusHome, which lands on the no-radio page when that is
+            // what is up.
+            if (!logging) FocusHome();
 
             // Sprint 31 Track R — it adopted it. This shell is the interim
             // state now, not the destination: three minutes from here, with no
@@ -5904,6 +5955,8 @@ public partial class MainWindow : UserControl
             TransmitButton.Visibility = Visibility.Collapsed;
             TuneToggleButton.Visibility = Visibility.Collapsed;
         }
+        // Offered on every radio; only the no-radio shell hides it (#1337).
+        AntennaTuneButton.Visibility = Visibility.Visible;
     }
 
     // ── Event Handlers ──────────────────────────────────────
