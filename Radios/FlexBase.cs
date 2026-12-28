@@ -9395,11 +9395,18 @@ namespace Radios
             // withholds it there. The same question COMMITS the key to its bytes
             // (repair round four), so a check that stops waiting for it can revoke
             // it first, and then it is never written (OwnKeyWrittenAsync).
+            // What a hold last answered at the bytes, so a refusal there is known
+            // to be the hold's and not the connection's: an Audio Check's, for a
+            // key that is not the check's own, and the callsign's for every key.
+            string heldAtTheBytes = null;
             Func<string> claimAtTheBytes = powerClaim == null ? null : () =>
             {
                 // A send may have started flowing for VOX before the claim
                 // opened, while the radio still reported receive.
                 if (TxFilePlaying && Volatile.Read(ref _referenceVoxLease) == null) return "a recording is being sent";
+                // The operator may have changed to one with no callsign (#1477).
+                // Before the commit below: a committed key only its writer can stop.
+                if (NoCallsignForQueuedKeyWhy() is { } noCallsign) return heldAtTheBytes = noCallsign;
                 string refused = powerClaim.CommitKeyAtTheBytes();
                 // Admitted: marked here, at the bytes, under the write gate
                 // (repair round eleven, Codex's fourteenth recheck, blocking 3).
@@ -9427,16 +9434,13 @@ namespace Radios
             // the tuner's first queued write and this key's run was keyed over.
             TunerKeyTicket tunerKey = t_tunerKeySkipsTransmitRules ? IssueTunerKeyTicket() : null;
             if (tunerKey != null)
-                claimAtTheBytes = () => tunerKey.Revoked ?? CheckHoldingTransmitterWhy();
+                claimAtTheBytes = () => tunerKey.Revoked ?? NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy();
             // Every other key that is not the check's own asks the same at its run
             // and at the bytes (repair round nine, blocking 1): one asked before a
             // check's claim opened, and still queued when it did, is revoked there
             // and never written. The check's own key asks its claim, above.
             else if (powerClaim == null)
-                claimAtTheBytes = () => CheckHoldingTransmitterWhy();
-            // What that question last answered at the bytes, so a refusal there
-            // is known to be the hold's and not the connection's.
-            string heldAtTheBytes = null;
+                claimAtTheBytes = () => NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy();
             if (powerClaim == null)
             {
                 var ask = claimAtTheBytes;
@@ -9464,7 +9468,8 @@ namespace Radios
                 long onMark = 0;
                 bool markedAtTheBytes = false;
                 // Withheld because an Audio Check holds the transmitter (repair
-                // round nine): never continues a carrier, never the record.
+                // round nine), or the operator now has no callsign (#1477):
+                // never continues a carrier, never the record.
                 bool heldForCheck = false;
                 // An admitted key ON's outcome told to the late-key watch once (#1452 repair round 6).
                 bool keySettled = false;
@@ -9474,6 +9479,17 @@ namespace Radios
                     bool releasedAtTheBytes = false;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
+                        // Asked under one operator, run under one with no
+                        // callsign (#1477): dropped before FlexLib's setter is
+                        // touched, so nothing is cached or announced. Silent,
+                        // like a key the check holds; every key, the check's
+                        // own and the tuner's included.
+                        if (HeldForNoCallsignSilently(what))
+                        {
+                            if (tunerKey != null) _FlexTunerOn = false;
+                            heldForCheck = true;
+                            return;
+                        }
                         if (powerClaim != null && ClaimRefusalOn(powerClaim, keyedOn, keyedConnection) is { } notHeld)
                         {
                             Tracing.TraceLine("TransmitWork: " + what + " for " + powerClaim.Name + " was not written - " + notHeld,
@@ -9553,7 +9569,7 @@ namespace Radios
                             KeyOnBytesDone();
                         }
                         on = PinnedWritesSoFar > before;
-                        if (!on && powerClaim == null && heldAtTheBytes is { } atTheBytes)
+                        if (!on && heldAtTheBytes is { } atTheBytes)
                         {
                             // Refused at the bytes (repair round nine): a check's
                             // claim opened, or the tuner's start was held, while
@@ -9566,10 +9582,13 @@ namespace Radios
                             // TRANSMITTING stands); no xmit 0 is sent, since these
                             // bytes never reached the radio. _ownKeyRequested is
                             // left as it was, and the tuner's state is put back.
+                            // Refused for the callsign (#1477) it is settled the
+                            // same; a check's own key went raw, so FlexLib cached
+                            // nothing and there is nothing to put back for it.
                             heldForCheck = true;
-                            string putBack = cachedBefore ? "" : "; " + PutMoxCacheBack(keyedOn, moxReportsBefore);
+                            string putBack = cachedBefore || powerClaim != null ? "" : "; " + PutMoxCacheBack(keyedOn, moxReportsBefore);
                             if (tunerKey != null) _FlexTunerOn = false;
-                            Tracing.TraceLine("TransmitWork: " + what + " was not written - refused at the bytes: " + atTheBytes
+                            Tracing.TraceLineDeferred("TransmitWork: " + what + " was not written - refused at the bytes: " + atTheBytes
                                 + putBack, TraceLevel.Warning);
                             return;
                         }
@@ -12249,11 +12268,12 @@ namespace Radios
                     NoteOperatorChangedRadioSetting("Vox");
                     if (!simpleVox)
                     {
-                        q.Enqueue((FunctionDel)(() => { theRadio.CWBreakIn = val; }), "BreakIn");
+                        // Turning it ON is asked again at its run (#1477); off never is.
+                        q.Enqueue((FunctionDel)(() => { if (val && HeldForNoCallsignSilently("CW break-in")) return; theRadio.CWBreakIn = val; }), "BreakIn");
                     }
                     else
                     {
-                        q.Enqueue((FunctionDel)(() => { theRadio.SimpleVOXEnable = val; }), "SimpleVOXEnable");
+                        q.Enqueue((FunctionDel)(() => { if (val && HeldForNoCallsignSilently("VOX")) return; theRadio.SimpleVOXEnable = val; }), "SimpleVOXEnable");
                     }
                 }
             }

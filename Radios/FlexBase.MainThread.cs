@@ -287,11 +287,14 @@ namespace Radios
                 // nine): CW asked before the hold is held at its run, silently,
                 // and asked again at the bytes.
                 if (CheckHoldsTransmitterSilently(cwWhat)) return;
+                // Nor under an operator with no callsign (#1477), asked again at
+                // the bytes. The stop above is never asked.
+                if (HeldForNoCallsignSilently(cwWhat)) return;
                 SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
                 {
                     if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
                     else sendCWString(cwt.Text);
-                }, () => CheckHoldingTransmitterWhy());
+                }, () => NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy());
             }
             // A raw char item (sent without an admission check) is no longer
             // accepted: characters are admitted cwText items (integration fix).
