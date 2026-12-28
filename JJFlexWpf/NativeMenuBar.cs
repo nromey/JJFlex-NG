@@ -4315,7 +4315,7 @@ public partial class NativeMenuBar : IDisposable
         // dialog-local illusion that evaporated on Cancel-after-Apply.
         dialog.SettingsApplied = () =>
         {
-            _window.ApplySettingsChanges(dialog.CoarseTuneStep, dialog.FineTuneStep);
+            _window.ApplySettingsChanges(dialog.CoarseTuneStep, dialog.FineTuneStep, audioConfig);
 
             // Persist user-scope fields to root so they're available in any
             // subsequent session regardless of which radio is connected. When

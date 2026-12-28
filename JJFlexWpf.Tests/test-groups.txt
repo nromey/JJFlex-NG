@@ -273,6 +273,7 @@ JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio
 JJFlexWpf.Tests.SendsRound1030WindowlessTests : check-your-audio
 JJFlexWpf.Tests.SetModeRefusalTests : keys-and-tuning
+JJFlexWpf.Tests.SettingsAppliedWithNoRadioTests : facts-and-settings
 JJFlexWpf.Tests.SettingsChoicesKeptTests : facts-and-settings
 JJFlexWpf.Tests.SettingsConnectionFollowRealizedTests : needs-a-window
 JJFlexWpf.Tests.SettingsConnectionFollowTests : facts-and-settings

@@ -1442,7 +1442,11 @@ public partial class MainWindow : UserControl
     /// Apply settings changes from the Settings dialog.
     /// Propagates PttConfig to controller, tuning steps to handler, and saves to disk.
     /// </summary>
-    internal void ApplySettingsChanges(int coarseStep, int fineStep)
+    /// <param name="committed">The settings the dialog just committed. Used only
+    /// when no radio has loaded a config into this window yet: until #1378 the
+    /// Morse and braille choices then waited for the first connect, and the
+    /// Morse heard during that connect used the old ones.</param>
+    internal void ApplySettingsChanges(int coarseStep, int fineStep, AudioOutputConfig? committed = null)
     {
         // Update PttSafetyController with modified config
         if (CurrentPttConfig != null)
@@ -1482,11 +1486,12 @@ public partial class MainWindow : UserControl
         // Re-apply braille config to the engine so Settings changes take effect
         // without requiring a reconnect. PowerOn also applies these at connect
         // time; this covers the Settings-while-running case.
-        if (CurrentAudioConfig != null)
+        var applied = CurrentAudioConfig ?? committed;
+        if (applied != null)
         {
-            _brailleEngine.Enabled = CurrentAudioConfig.BrailleEnabled;
-            _brailleEngine.CellCount = CurrentAudioConfig.BrailleCellCount;
-            _brailleEngine.EnabledFields = (BrailleFields)CurrentAudioConfig.BrailleFields;
+            _brailleEngine.Enabled = applied.BrailleEnabled;
+            _brailleEngine.CellCount = applied.BrailleCellCount;
+            _brailleEngine.EnabledFields = (BrailleFields)applied.BrailleFields;
             _brailleEngine.UpdateTimerState();
         }
 
@@ -1494,10 +1499,10 @@ public partial class MainWindow : UserControl
         // sidetone frequency, enable toggle, mode-announce toggle) take effect
         // at runtime. PowerOn applies these at connect; this covers the
         // Settings-while-running case, same as the braille pattern above.
-        if (CurrentAudioConfig != null)
+        if (applied != null)
         {
-            ApplyCwNotifierSettings(CurrentAudioConfig);
-            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = CurrentAudioConfig.SpeakConnectionProgress;
+            ApplyCwNotifierSettings(applied);
+            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = applied.SpeakConnectionProgress;
         }
 
         // Reflect any "Show panadapter" change immediately (toggle acts live)
