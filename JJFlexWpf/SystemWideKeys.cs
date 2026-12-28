@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
@@ -97,6 +98,9 @@ namespace JJFlexWpf
         private const int VK_SHIFT = 0x10;
         private const int VK_CONTROL = 0x11;
         private const int VK_MENU = 0x12;
+        private const int VK_LSHIFT = 0xA0;
+        private const int VK_RSHIFT = 0xA1;
+        private const uint LLKHF_INJECTED = 0x10;
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
         private static LowLevelKeyboardProc? _hookProc;   // held so the unmanaged side keeps a live target
@@ -374,6 +378,81 @@ namespace JJFlexWpf
             get { lock (_gate) return _decider.Waiting; }
         }
 
+        // ── the bridge to a layer window (#749) ──────────────────────────
+
+        /// <summary>
+        /// From now on, hold the keys that follow a layer's door key pressed in
+        /// another program, for the layer window to take. Until this is called
+        /// the hook holds nothing: held keys that no window takes are lost.
+        /// </summary>
+        internal static void HoldKeysForLayerWindow()
+        {
+            var doors = LayerDoors.Chords();
+            lock (_gate) _decider.LayerDoors = doors;
+        }
+
+        /// <summary>
+        /// When the hook can no longer swallow a held Space, the window
+        /// can consult the same press owner on each Space edge. Never
+        /// intercept the release of a real push-to-talk hold here. It does not
+        /// ask whether the hook is gone: Windows can remove it without a word.
+        /// </summary>
+        internal static bool RetainedSpaceAfterHookLoss(bool down)
+        {
+            lock (_gate)
+                return _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
+        }
+
+        /// <summary>
+        /// Called on the dispatcher with the complete hook decision. An old
+        /// callback cannot open a cancelled or superseded window. Part two
+        /// will use this same request for handoff and return.
+        /// </summary>
+        private static void DispatchLeaderKey(SystemWideDecision decision)
+        {
+            if (decision.Request is { } request)
+            {
+                lock (_gate)
+                    if (request != _decider.PendingRequest) return;
+            }
+            LeaderKey?.Invoke(decision.Key, decision.FromOutside);
+        }
+
+        /// <summary>
+        /// The layer window has the keyboard. The held keys, in order, and the
+        /// end of the holding, in one step under the lock, so no key falls
+        /// between the two. Null when half a second had already passed, or the
+        /// hook has gone: the keys are dropped and the layer has failed to open.
+        /// </summary>
+        internal static IReadOnlyList<SystemWideHeldKey>? TakeHeldKeys(SystemWideLayerRequest request)
+        {
+            IReadOnlyList<SystemWideHeldKey>? keys;
+            lock (_gate) keys = _decider.TakeHeldKeys(request, Environment.TickCount64);
+            Tracing.TraceLineDeferred("SystemWideKeys: " + (keys == null
+                ? "the layer request expired or is no longer current"
+                : keys.Count + " held keys handed to the layer window"), TraceLevel.Info);
+            return keys;
+        }
+
+        /// <summary>The layer window did not get the keyboard: drop the held keys and hold no more.</summary>
+        internal static void DropHeldKeys(SystemWideLayerRequest request)
+        {
+            lock (_gate)
+                if (!_decider.DropHeldKeys(request)) return;
+            Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
+        }
+
+        /// <summary>Which Shift is down, as the hook sees it, before the event reaches any window.</summary>
+        private static ShiftSide ShiftSideAtTheHook()
+        {
+            bool left = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0;
+            bool right = (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+            return left && right ? ShiftSide.Both
+                : left ? ShiftSide.Left
+                : right ? ShiftSide.Right
+                : ShiftSide.None;
+        }
+
         // ── the hook thread ──────────────────────────────────────────────
 
         /// <summary>Runs ONLY on the hook thread.</summary>
@@ -496,10 +575,23 @@ namespace JJFlexWpf
                     (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
 
                 SystemWideDecision d;
+                uint secondKeyPid;
                 BareControlRelease? bare;
                 long now = Environment.TickCount64;
                 lock (_gate)
                 {
+                    // One foreground for the bridge, queued action and trace.
+                    // Bare Control observes its own edge after the decision.
+                    IntPtr under = isDown && _decider.Waiting ? GetForegroundWindow() : IntPtr.Zero;
+                    secondKeyPid = ProcessOf(under);
+                    // A key already down in Windows' eyes, before this event
+                    // counts, was pressed in the other program.
+                    bool holding = isDown && _decider.HoldingAt(now);
+                    _decider.NoteMoment(now, secondKeyPid != (uint)_ownPid,
+                        holding ? ShiftSideAtTheHook() : ShiftSide.None, under,
+                        madeUp: (data.flags & LLKHF_INJECTED) != 0,
+                        alreadyDown: holding && (GetAsyncKeyState((int)data.vkCode) & 0x8000) != 0);
+
                     d = _decider.Decide(data.vkCode, isDown, held);
                     // Every edge, passed or swallowed, in the order it came: the
                     // one place a bare Control can be told from a chord whose
@@ -573,13 +665,10 @@ namespace JJFlexWpf
                         break;
                     case SystemWideAction.LeaderKey:
                         {
-                            uint pid = ForegroundProcessId();
-                            bool fromOutside = pid != (uint)_ownPid;
-                            var key = d.Key;
-                            Tracing.TraceLineDeferred("SystemWideKeys: second key " + key
-                                + (fromOutside ? " from " + DescribeForeground(pid) : " with our own window focused"), TraceLevel.Info);
-                            if (fromOutside) NameTheForegroundLater(pid);
-                            Post(() => LeaderKey?.Invoke(key, fromOutside));
+                            Tracing.TraceLineDeferred("SystemWideKeys: second key " + d.Key
+                                + (d.FromOutside ? " from " + DescribeForeground(secondKeyPid) : " with our own window focused"), TraceLevel.Info);
+                            if (d.FromOutside) NameTheForegroundLater(secondKeyPid);
+                            Post(() => DispatchLeaderKey(d));
                         }
                         break;
                 }
@@ -833,12 +922,16 @@ namespace JJFlexWpf
         {
             try
             {
-                IntPtr fg = GetForegroundWindow();
-                if (fg == IntPtr.Zero) return 0;
-                GetWindowThreadProcessId(fg, out uint pid);
-                return pid;
+                return ProcessOf(GetForegroundWindow());
             }
             catch { return 0; }
+        }
+
+        private static uint ProcessOf(IntPtr window)
+        {
+            if (window == IntPtr.Zero) return 0;
+            GetWindowThreadProcessId(window, out uint pid);
+            return pid;
         }
 
         /// <summary>
