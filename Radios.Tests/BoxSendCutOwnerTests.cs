@@ -56,11 +56,14 @@ namespace Radios.Tests
             var rig = Rig();
             try
             {
+                rig.TxFilePlayer.Load(new float[4800], 48000, "cq");
                 using (var owned = BoxSendOwnedRig.Own(rig, new FlexBaseVoiceMessageRig(rig), "the box send of CQ"))
                 {
                     Assert.True(TransmitKillSwitch.Armed, "the box send keyed with no cut owner armed");
                     Assert.Contains("CQ", TransmitKillSwitch.WhatIsArmed);
                     var send = VoiceMessageSend.BeginKeyed(owned, "CQ", 0, new KeyedSendOptions());
+                    Assert.NotNull(send);
+                    Assert.True(rig.TxFilePlaying);
                     send.Stop();
                     Assert.True(TransmitKillSwitch.Armed, "the arm must outlive the unkey request; the owner disposes it");
                 }

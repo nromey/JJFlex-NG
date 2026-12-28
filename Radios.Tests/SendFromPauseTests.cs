@@ -72,7 +72,7 @@ namespace Radios.Tests
             string body = SendFixRoundTests.Body(sender, "private static void SendComputerRecording(FlexBase rig, string path, SendRoute route, double fromSeconds,");
             int admitted = body.IndexOf("if (!Admitted(rig, ptt, info, route)) return;", StringComparison.Ordinal);
             int length = body.IndexOf("if (!LengthAgreed(", StringComparison.Ordinal);
-            int load = body.IndexOf("TxAudioFile.TryLoadPieceInto(", StringComparison.Ordinal);
+            int load = body.IndexOf("DecodeSendPiece(", StringComparison.Ordinal);
             int stop = body.IndexOf("info.HandOff = beforeSending;", StringComparison.Ordinal);
             int start = body.IndexOf("StartComputerPiece(rig, info, loaded, route);", StringComparison.Ordinal);
             Assert.True(admitted >= 0 && length > admitted && load > length && stop > load && start > stop,

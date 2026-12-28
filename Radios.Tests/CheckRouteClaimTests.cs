@@ -772,6 +772,96 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
+    public async Task A_check_does_not_key_over_a_file_already_flowing_for_vox()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        r.Rig.TxFileStartForVox();
+        Assert.True(r.Rig.TxFilePlaying);
+        try
+        {
+            Assert.True(await r.Loopback());
+            using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+            r.Drain();
+            Assert.DoesNotContain("xmit 1", r.Commands);
+            Assert.True(r.Rig.TxFilePlaying);
+        }
+        finally { r.Rig.TxFileStop(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_cannot_replace_the_microphone_through_the_checks_release(bool vox)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=SW");
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        void Start() { if (vox) r.Rig.TxFileStartForVox(); else r.Rig.TxFileStart(); }
+        Start();
+        bool during = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.Contains("xmit 0", r.Commands);
+        Start();
+        bool tail = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        r.C.F.Vendor.Status("interlock state=READY");
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=MIC");
+        Start();
+        Assert.True(r.Rig.TxFilePlaying);
+        r.Rig.TxFileStop();
+        Assert.False(tail);
+        Assert.False(during);
+    }
+
+    /// <summary>
+    /// A check the radio never put on the air: with nothing left to report, the
+    /// radio sends no receive after the release, and every file was refused as
+    /// though a check still ran, until one came.
+    /// </summary>
+    [Theory]
+    [InlineData("refused, nothing ever reported")]
+    [InlineData("refused, receive already known")]
+    [InlineData("asked to transmit, then not ready")]
+    [InlineData("accepted, never reported")]
+    public async Task A_check_the_radio_never_put_on_the_air_does_not_go_on_refusing_files(string radio)
+    {
+        using var r = new RouteRadio("AU-520");
+        if (radio != "refused, nothing ever reported") r.C.F.Vendor.Status("interlock state=READY");
+        Assert.True(await r.Loopback());
+        r.Override = command =>
+        {
+            if (command != "xmit 1") return false;
+            r.C.F.Vendor.Reply(r.C.F.Vendor.LastSequence, radio.StartsWith("refused") ? Refused : 0, "");
+            return true;
+        };
+        using (r.Rig.KeyBoundToPowerClaim(r.Rig.LoopbackPowerClaim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        if (radio == "asked to transmit, then not ready")
+        {
+            r.C.F.Vendor.Status("interlock state=PTT_REQUESTED source=SW");
+            r.C.F.Vendor.Status("interlock state=NOT_READY");
+        }
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.Contains("xmit 0", r.Commands);
+        await r.C.Pump(r.Rig.EndLoopbackArrangementWithOutcomeAsync());
+
+        r.Rig.TxFilePlayer.Load(new float[4800], 48000, "message");
+        r.Rig.TxFileStart();
+        bool played = r.Rig.TxFilePlaying;
+        r.Rig.TxFileStop();
+        Assert.True(played, "a message was refused for a check that is over");
+    }
+
+    [Fact]
     public async Task Control_stopping_a_tune_carrier_during_a_check_is_never_refused()
     {
         using var r = new RouteRadio("AU-520");

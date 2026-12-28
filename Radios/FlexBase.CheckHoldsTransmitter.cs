@@ -350,6 +350,25 @@ public partial class FlexBase
     /// </summary>
     public bool CheckHoldsTransmitter => CheckHoldingTransmitterWhy() != null;
 
+    // Files replace the microphone even on an existing carrier. Unlike
+    // a key request, a join must also stay out between OFF and receive.
+    // Read the same snapshots as command admission, including at play=1.
+    internal bool CheckOwnsAudio()
+    {
+        object? connection;
+        try { connection = theRadio?.CurrentCommandConnection; }
+        catch { return false; }
+        if (connection == null) return false;
+        foreach (var claim in Volatile.Read(ref s_lineClaims))
+            if (claim.IsOpen && ReferenceEquals(claim.Connection, connection)) return true;
+        foreach (var pair in Volatile.Read(ref s_lineKeys))
+            if (CheckKeyHolds(pair.Key, pair.Value, connection, record: false)) return true;
+        var key = LatestOwnKey;
+        while (key != null && key.State is OwnKey.Asked or OwnKey.NeverWentState) key = key.Previous;
+        return key != null && ReferenceEquals(key.Connection, connection) && key.AwaitingCheckReceive
+            && KeyPowerClaimOf(key) != null && !s_checkCarrierEnded.TryGetValue(key, out _);
+    }
+
     private long _lastCheckHoldsSpokenMs;
 
     /// <summary>The sentence a refused tune start says while a check holds the transmitter.</summary>

@@ -747,16 +747,20 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             bool armed = false;
             b.AtAdmission = () =>
             {
-                // A restore's power write, which goes out with its own reply
-                // and leaves FlexLib's reading alone until the radio answers:
-                // queued ahead of the key, and its answer still out at the key.
+                // Attempt a reply-bearing restore at admission. The check's
+                // hold must reject it before the key is allowed to proceed.
                 if (armed)
                 {
                     armed = false;
-                    _ = b.Rig.CheckPowerWriteAcceptedAsync("a restore", () =>
+                    var restore = b.Rig.CheckPowerWriteAcceptedAsync("a restore", () =>
                     {
                         using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 50;
                     });
+                    // Its refusal is finished before the key goes on: this stand-in
+                    // opens a claim of its own, and a key written while that claim is
+                    // still open is withheld for it, which is not what is asked here.
+                    Assert.True(restore.Wait(TimeSpan.FromSeconds(10)), "the restore's refusal did not finish");
+                    Assert.False(restore.Result.Accepted, "the restore's power was accepted under the check");
                 }
                 return true;
             };

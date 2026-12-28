@@ -127,11 +127,11 @@ namespace Radios
         public static IReadOnlyList<string> PipSounds { get; } = new[] { "Sine", "Square", "Sawtooth", "Reed", "Hollow", "Bell" };
 
         /// <summary>
-        /// The default pip sound: Hollow, the sound the countdown has always
-        /// had. The ruling leaves the default to Noel once he has heard all
-        /// six; until he picks, it does not change.
+        /// The default pip sound: Sine, ruled 2026-12-27 11:53 (#835) after all
+        /// six were heard. It was Hollow until then, and every save writes the
+        /// sound, so settings already saved keep Hollow: nothing moves them.
         /// </summary>
-        public const string DefaultPipSound = "Hollow";
+        public const string DefaultPipSound = "Sine";
 
         /// <summary>
         /// Whether anything counts down before it keys: Check your audio, and

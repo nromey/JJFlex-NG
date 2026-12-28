@@ -2332,6 +2332,7 @@ namespace Radios
                     // A file source cannot reach the air under a tune carrier
                     // (#860). Asked here, after the VOX wait; the arm says why.
                     if (TuningNow) return FailReferenceArm(lease);
+                    if (RefusedForCheckTeardown("a recording")) return FailReferenceArm(lease);
                     TxFileStartReference();
                     return true;
                 }
@@ -2369,7 +2370,25 @@ namespace Radios
         /// VOX on, calls <see cref="TxFileStartForVox"/> instead so the radio
         /// can key on the recording.
         /// </remarks>
-        public void TxFileStart() => TxFileStartPass(reference: false);
+        public void TxFileStart() => TryStartSendFile(false);
+
+        // Decoding can precede the VOX pause and the spoken notice. Loading
+        // stops the current source, so defer it until admission, too.
+        internal bool TryStartSendFile(bool vox, float[] samples = null, int rate = 0, string name = null)
+        {
+            if (RefusedForCheckTeardown("a recording")) return false;
+            if (vox && RefusedForNoCallsign("a recording for VOX")) return false;
+            if (samples != null && (TxReferenceArmed || TxFilePlaying)) return false;
+            if (CheckOwnsAudio())
+            {
+                ScreenReaderOutput.Speak(CheckHoldsTransmitterRefusal, Speech.SpeechIntent.Interrupt,
+                    VerbosityLevel.Critical, subject: Speech.SpeechSubject.TransmitKeyRefused);
+                return false;
+            }
+            if (samples != null) txFilePlayer.Load(samples, rate, name);
+            TxFileStartPass(reference: false, vox);
+            return txFilePlayer.Engaged;
+        }
 
         /// <summary>
         /// <see cref="TxFileStart"/> for the Check your audio reference, the one
@@ -2379,18 +2398,19 @@ namespace Radios
         /// </summary>
         private void TxFileStartReference() => TxFileStartPass(reference: true);
 
-        private void TxFileStartPass(bool reference)
+        private void TxFileStartPass(bool reference, bool vox = false)
         {
-            if (RefusedForCheckTeardown("a recording")) return;   // #835, see FlexBase.CheckRestore.cs
-            Tracing.TraceLine("TxFileStart: \"" + txFilePlayer.ContentName + "\", "
-                + txFilePlayer.ContentSeconds.ToString("F1") + " s at "
-                + txFilePlayer.ContentSampleRate + " Hz"
-                + (reference ? ", a reference: silence in place of the microphone after its end" : ""), TraceLevel.Info);
             _txFileFlowsWhileReceiving = false;
             StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
             if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
             else txFilePlayer.Start();
+            if (vox) _txFileFlowsWhileReceiving = true;
             SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
+            Tracing.TraceLine("TxFileStart: \"" + txFilePlayer.ContentName + "\", "
+                + txFilePlayer.ContentSeconds.ToString("F1") + " s at "
+                + txFilePlayer.ContentSampleRate + " Hz"
+                + (reference ? ", a reference: silence in place of the microphone after its end"
+                    : vox ? ", flowing for VOX" : ""), TraceLevel.Info);
         }
 
         /// <summary>
@@ -2423,19 +2443,7 @@ namespace Radios
         /// the radio whole; nothing here pre-rolls or pads it.
         /// </para>
         /// </remarks>
-        public void TxFileStartForVox()
-        {
-            if (RefusedForCheckTeardown("a recording for VOX")) return;   // #835, see FlexBase.CheckRestore.cs
-            if (RefusedForNoCallsign("a recording for VOX")) return;   // #335: VOX keys it, no transmit write
-            Tracing.TraceLine("TxFileStartForVox: \"" + txFilePlayer.ContentName + "\", "
-                + txFilePlayer.ContentSeconds.ToString("F1") + " s at "
-                + txFilePlayer.ContentSampleRate + " Hz — reaching the radio while receiving so VOX can key on it",
-                TraceLevel.Info);
-            StaleReferenceSilenceWaits();
-            txFilePlayer.Start();
-            _txFileFlowsWhileReceiving = true;
-            SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
-        }
+        public void TxFileStartForVox() => TryStartSendFile(true);
 
         /// <summary>Stop transmitting the recording and restore the microphone.</summary>
         /// <remarks>

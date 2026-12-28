@@ -544,8 +544,8 @@ public partial class ScreenFieldsPanel : UserControl
         // the menu item) answer back identically. A tone here as well would
         // sound twice per press, the same defect the sweep audit removed from
         // the PC audio chord on 2026-08-21.
-        _peakWatcherCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = true; ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_on"), VerbosityLevel.Terse); } };
-        _peakWatcherCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = false; ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_off"), VerbosityLevel.Terse); } };
+        _peakWatcherCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = true; MetersPanel.PersistPeakWatcher(); ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_on"), VerbosityLevel.Terse); } };
+        _peakWatcherCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.PeakWatcherEnabled = false; MetersPanel.PersistPeakWatcher(); ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.peak_watcher_off"), VerbosityLevel.Terse); } };
         DspContent.Children.Add(_peakWatcherCheck);
     }
 
@@ -921,7 +921,7 @@ public partial class ScreenFieldsPanel : UserControl
                     if (_txPowerXvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
                     else _rig.XmitPower = v;
                 },
-                () => _txPowerControl.Value = _txPowerXvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower);
+                () => _txPowerControl.ShowRefusedChange(_txPowerXvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower));
         };
         // A radio that cannot run at zero (#859), in watts only: the same
         // field on the transverter port is dBm, where zero is an ordinary value.
@@ -1003,7 +1003,7 @@ public partial class ScreenFieldsPanel : UserControl
         _tunePowerControl.ValueChanged += (s, v) =>
         {
             if (_rig == null || _polling) return;
-            RefusedByCheck(() => _rig.TunePower = v, () => _tunePowerControl.Value = _rig.TunePower);
+            RefusedByCheck(() => _rig.TunePower = v, () => _tunePowerControl.ShowRefusedChange(_rig.TunePower));
         };
         PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);
         TxContent.Children.Add(_tunePowerControl);

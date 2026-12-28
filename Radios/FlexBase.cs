@@ -9397,6 +9397,9 @@ namespace Radios
             // it first, and then it is never written (OwnKeyWrittenAsync).
             Func<string> claimAtTheBytes = powerClaim == null ? null : () =>
             {
+                // A send may have started flowing for VOX before the claim
+                // opened, while the radio still reported receive.
+                if (TxFilePlaying && Volatile.Read(ref _referenceVoxLease) == null) return "a recording is being sent";
                 string refused = powerClaim.CommitKeyAtTheBytes();
                 // Admitted: marked here, at the bytes, under the write gate
                 // (repair round eleven, Codex's fourteenth recheck, blocking 3).
@@ -13710,6 +13713,7 @@ namespace Radios
             if (!await LoopbackSliceCommandAsync(arrangementRadio, arrangementConnection, ears,
                 $"slice set {ears.Index} rfgain={resources.EarsRFGain}", "ears RF gain setup").ConfigureAwait(false))
                 throw new InvalidOperationException("loopback-ears-setting-refused");
+            resources.ArrangedPanGain = resources.Pan.RFGain;
             // Sent unconditionally: the cache may not yet hold the mute the
             // radio gave the new slice, and the slice is removed at the end,
             // so there is nothing of the operator's to restore.
@@ -13992,6 +13996,16 @@ namespace Radios
                         return RestoreOutcome.Retry;
                     return RestoreOutcome.Done;
                 }),
+                // The listening slice's own receive antenna and RF gain, before it
+                // goes (#1529): the radio gives the next new slice what the last
+                // one had, so the operator's came up on the transverter port.
+                // Gain first, while it is still on the check's port: receivers on
+                // one antenna share one gain, so back on the operator's antenna its
+                // gain would read as theirs.
+                owner.Register("loopback: listening slice RF gain", () => ListeningSlicePutBackAsync(
+                    arrangementRadio, arrangementConnection, resources, resources?.Slice == null ? null : resources.RFGainPutBack())),
+                owner.Register("loopback: listening slice antenna", () => ListeningSlicePutBackAsync(
+                    arrangementRadio, arrangementConnection, resources, resources?.Slice == null ? null : resources.AntennaPutBack())),
                 owner.Register("loopback: listening slice removal", async () =>
                 {
                     if (!Same()) return RestoreOutcome.Failed;
@@ -14016,7 +14030,7 @@ namespace Radios
                         bool ok = false;
                         try
                         {
-                            if (!ReferenceEquals(theRadio, arrangementRadio) || resources == null) return;
+                            if (!Same() || resources == null || resources.Slice?.LifeEnded == true) return;
                             // Asked again at its run, as every check restore is (Codex round 2, R2-B1).
                             if (RestoreRefusalAtRun() is string why)
                             {
@@ -14117,16 +14131,61 @@ namespace Radios
         }
 
         /// <summary>
+        /// One setting of the check's own listening slice, put back on the radio's
+        /// reply before the slice is removed (#1529). The queue checks the
+        /// roster and the transport checks the same object's lifetime and
+        /// setting. A slice number alone can already refer to a new receiver.
+        /// </summary>
+        private Task<RestoreOutcome> ListeningSlicePutBackAsync(Radio radio, CommandConnection connection,
+            LoopbackSliceResources resources, Listenback.SavedRadioSetting write)
+        {
+            if (resources?.Slice == null || string.IsNullOrEmpty(resources.SavedRxAnt))
+                return Task.FromResult(RestoreOutcome.Done);
+            if (PinnedTargetRefused(radio, connection) != null) return Task.FromResult(RestoreOutcome.Failed);
+            var slice = resources.Slice;
+            string Refusal()
+            {
+                if (PinnedTargetRefused(radio, connection) is string why) return why;
+                if (slice.LifeEnded || !ReferenceEquals(slice.Panadapter, resources.Pan) ||
+                    slice.IsTransmitSlice || slice.Active) return "listening slice gone or in use";
+                bool unchanged = write.StatusKey == "rxant" ? slice.RXAnt == write.RequestedValue
+                    : resources.GainStillOurs();
+                return unchanged ? null : "listening setting changed";
+            }
+            return RestoreWritesAtReceiveAsync(write.Name, () =>
+            {
+                var replies = RestoreWriteReplies.Ambient;
+                q.Enqueue((FunctionDel)(() =>
+                {
+                    lock (mySlices)
+                    {
+                        if (!mySlices.Contains(slice) || ReferenceEquals(slice, VFOToSlice(RXVFO)) ||
+                            ReferenceEquals(slice, SliceForTransmitSetting()))
+                        {
+                            replies.NotSent(write.RestoreCommand, "listening slice gone or in use");
+                            return;
+                        }
+                    }
+                    string why = StepOnPinnedTarget(radio, connection, () =>
+                    {
+                        if (Refusal() is string reason) return reason;
+                        SendRestoreWrite(replies, write);
+                        return null;
+                    }, atTheBytes: Refusal);
+                    if (why != null) replies.NotSent(write.RestoreCommand, why);
+                }), write.Name);
+            });
+        }
+
+        /// <summary>
         /// What each station-wide Loopback restore puts back, and what the
         /// arrangement had set (Loopback arranged: the transmit antenna on the
         /// transverter port, 1 watt, the monitor off, full duplex on, the
         /// transverter drive at -10 dBm), so a disconnect that comes before a
         /// restore has run can put it back at the next connect (#835, fix round
-        /// 1030). The slices' mutes and the listening slice are left out on
-        /// purpose: slices belong to the connection, the radio removes a
-        /// client's slices when it goes, and the reconnect's station restore
-        /// makes them again with their own mutes, so there is nothing of the
-        /// check's left on them to put back.
+        /// 1030). Never replay a slice number on reconnect. The radio can
+        /// remember the ears' settings, so the ending reports those failures
+        /// even when the connection went away before the steps could run.
         /// </summary>
         private void DescribeLoopbackPutBacks(List<CheckRestorations.Entry> steps, string savedTxAnt, string arrangedTxAnt,
             int savedPower, bool savedMonitor, bool savedFdx, Xvtr driveBand, double savedDriveDbm)
@@ -14142,22 +14201,20 @@ namespace Radios
                     LoopbackEndOutcome.Drive when driveBand != null => CheckPutBack.Drive(driveBand.Index, savedDriveDbm, -10.0),
                     _ => null,
                 };
-                // Every step is described, the slice-only ones and an unchanged
-                // part with nothing in the list (round 1030 repair TD, D2): after a
-                // disconnect they owe the station nothing, for the reason above,
-                // so a teardown that leaves only them unfinished is not said as
-                // power and antenna not put back.
+                // A missing listening setting is reported at the ending.
+                // It has no safe write to carry over to the next connection.
                 DescribeCheckPutBack(step, item != null ? new[] { item } : Array.Empty<CheckPutBack>());
             }
         }
 
         /// <summary>
         /// Which part of the operator's station a Loopback ending step puts
-        /// back, by the name it was registered under, or null for the steps
-        /// that only concern the listening slice (item 2).
+        /// back, or null for a step with no setting to report.
         /// </summary>
         internal static string LoopbackPartOf(string stepName) => stepName switch
         {
+            "loopback: listening slice antenna" => LoopbackEndOutcome.EarsAntenna,
+            "loopback: listening slice RF gain" => LoopbackEndOutcome.EarsGain,
             "loopback: transmit antenna" => LoopbackEndOutcome.Antenna,
             "loopback: power" => LoopbackEndOutcome.Power,
             "loopback: monitor" => LoopbackEndOutcome.Monitor,

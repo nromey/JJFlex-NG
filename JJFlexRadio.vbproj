@@ -52,7 +52,7 @@
          The scripts still pass -p:Version=X.Y.Z.N explicitly; a 4-part Version
          on the command line wins, because the target below only fires when the
          version it is given has fewer than four parts. -->
-    <Version>4.1.16</Version>
+    <Version>4.3.0</Version>
     <!-- Keep in step with BUILDNUM_OFFSET in build-debug.bat and
          build-installers.bat. Two copies is one too many, but the scripts run
          before MSBuild exists and cannot read this file. -->

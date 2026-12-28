@@ -453,7 +453,7 @@ public sealed class RadioPowerFloorTests
         int method = src.IndexOf("private TypedEntry ConfirmNumberEntry()", StringComparison.Ordinal);
         int judge = src.IndexOf("ValueFieldRules.Judge(parsed, val, _min, _max, TypedValueRefusal,", method, StringComparison.Ordinal);
         int taken = src.IndexOf("_value = value;", judge, StringComparison.Ordinal);
-        int changed = src.IndexOf("ValueChanged?.Invoke(this, _value);", taken, StringComparison.Ordinal);
+        int changed = src.IndexOf("if (!HostTookTheChange())", taken, StringComparison.Ordinal);
         int fallThrough = src.IndexOf("default:", judge, StringComparison.Ordinal);
         Assert.True(judge > method && fallThrough > judge && taken > fallThrough && changed > taken);
     }

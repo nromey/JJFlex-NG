@@ -1105,6 +1105,7 @@ public partial class NativeMenuBar : IDisposable
         AddChecked(parent, "Peak Watcher", () =>
         {
             MeterToneEngine.PeakWatcherEnabled = !MeterToneEngine.PeakWatcherEnabled;
+            Controls.MetersPanel.PersistPeakWatcher();
             SpeakAfterMenuClose(MeterToneEngine.PeakWatcherEnabled
                 ? Radios.Lexicon.Get("audio.meter.peak_watcher_on")
                 : Radios.Lexicon.Get("audio.meter.peak_watcher_off"));
@@ -4595,8 +4596,26 @@ public partial class NativeMenuBar : IDisposable
     private void ShowManageProfilesDialog()
     {
         if (Rig == null) { SpeakNoRadio(); return; }
+        new Dialogs.ProfileDialog(ProfileCallbacks()).ShowDialog();
+    }
 
-        var callbacks = new Dialogs.ProfileDialogCallbacks
+    /// <summary>The question before a profile is deleted, by its name; true is Yes. A test answers it in the window's place.</summary>
+    internal static Func<string, bool> ConfirmProfileDelete { get; set; } = AskProfileDelete;
+
+    /// <summary>
+    /// #1557, in the shape of the microphone setup's delete: Yes is never the
+    /// default, and Escape is No.
+    /// </summary>
+    private static bool AskProfileDelete(string name) =>
+        new Dialogs.ConfirmActionDialog(
+            Radios.Lexicon.Get("settings.profile.delete_title"),
+            Radios.Lexicon.Get("settings.profile.delete_body", ("profile", name)),
+            question: Radios.Lexicon.Get("audio.micprofile.delete_question"),
+            yesLabel: Radios.Lexicon.Get("audio.micprofile.delete_yes_label")).ShowDialog() == true;
+
+    /// <summary>What each button of the Profiles window does. Apart from the window, so a test drives it with none.</summary>
+    private Dialogs.ProfileDialogCallbacks ProfileCallbacks() =>
+        new Dialogs.ProfileDialogCallbacks
         {
             GetDisplayItems = () =>
             {
@@ -4694,14 +4713,23 @@ public partial class NativeMenuBar : IDisposable
                     // overwrite that with a generic one and send the operator
                     // to a bug report instead of to Settings. Only a genuine
                     // failure returns a message.
-                    switch (Rig.DeleteProfileGuarded(profile))
+                    // #1557: what will be refused is refused before the
+                    // question, the profile loaded now among it; and gone is
+                    // said only on Done, after a radio or local removal.
+                    var rig = Rig;
+                    string name = profile.Name;
+                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name)))
                     {
+                        case Radios.GuardedOutcome.Skipped:
+                            return Radios.Lexicon.Get("settings.profile.cannot_delete_current");
                         case Radios.GuardedOutcome.Done:
+                            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.profile.deleted", ("profile", name)));
+                            return null;
                         case Radios.GuardedOutcome.Refused:
                             return null;
                         default:
                             return Radios.Lexicon.Get("settings.profile.delete_failed",
-                                ("profile", profile.Name));
+                                ("profile", name));
                     }
                 }
                 return Radios.Lexicon.Get("settings.profile.invalid_data");
@@ -4723,6 +4751,9 @@ public partial class NativeMenuBar : IDisposable
                         case Radios.GuardedOutcome.Refused:
                             // The guard already spoke; say nothing more.
                             return null;
+                        case Radios.GuardedOutcome.Skipped:
+                            // The radio does not have it (#578); nothing was sent.
+                            return Radios.Lexicon.Get("settings.profile.must_select_global_on_radio");
                         default:
                             return Radios.Lexicon.Get("settings.profile.select_failed",
                                 ("profile", profile.Name));
@@ -4776,10 +4807,6 @@ public partial class NativeMenuBar : IDisposable
                 return ("", 0, false);
             }
         };
-
-        var dialog = new Dialogs.ProfileDialog(callbacks);
-        dialog.ShowDialog();
-    }
 
     /// <summary>
     /// Radio ▸ Save Station Setup to Radio — the one-step answer to "how do I

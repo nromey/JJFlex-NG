@@ -26,6 +26,8 @@ namespace Radios
         public const string Duplex = "duplex";
         public const string Drive = "drive";
         public const string Mutes = "mutes";
+        public const string EarsAntenna = "ears-antenna";
+        public const string EarsGain = "ears-rf-gain";
 
         /// <summary>The order the parts are named in: the transmit chain first, the slices last.</summary>
         internal static readonly string[] Order = { Antenna, Power, TunePower, Monitor, Duplex, Drive, Mutes };
@@ -66,18 +68,26 @@ namespace Radios
         /// </summary>
         public string Sentence()
         {
+            // Listening settings have their own sentences explaining what
+            // the next slice may inherit. Count abandoned steps here too.
+            static bool Station(string part) => part is not (EarsAntenna or EarsGain);
+            var missing = NotRestored.Where(Station).ToList();
+            var restored = Restored.Where(Station).ToList();
             string lead;
             if (!Ended) lead = "";
-            else if (NotRestored.Count == 0)
+            else if (missing.Count == 0)
                 lead = Lexicon.Get("audio.check.loopback_ended");
-            else if (Restored.Count == 0)
+            else if (restored.Count == 0)
                 // DRAFT PROSE (#835): awaiting Noel.
-                lead = Lexicon.Get("audio.check.loopback_ended_nothing_restored", ("missing", Join(NotRestored)));
+                lead = Lexicon.Get("audio.check.loopback_ended_nothing_restored", ("missing", Join(missing)));
             else
                 // DRAFT PROSE (#835): awaiting Noel.
                 lead = Lexicon.Get("audio.check.loopback_ended_partly_restored",
-                    ("restored", Join(Restored)), ("missing", Join(NotRestored)));
-            return string.Join(" ", new[] { lead, Notes }.Where(s => s.Length > 0));
+                    ("restored", Join(restored)), ("missing", Join(missing)));
+            var sentences = new List<string> { lead, Notes };
+            if (NotRestored.Contains(EarsAntenna)) sentences.Add(Lexicon.Get("audio.check.loopback_ears_antenna_not_restored"));
+            if (NotRestored.Contains(EarsGain)) sentences.Add(Lexicon.Get("audio.check.loopback_ears_gain_not_restored"));
+            return string.Join(" ", sentences.Where(s => s.Length > 0));
         }
 
         private static IReadOnlyList<string> InOrder(IReadOnlyList<string>? parts) =>

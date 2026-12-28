@@ -43,7 +43,7 @@ public sealed class SendLoadSkipsMeasureTests : IDisposable
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         int measuredBefore = TxAudioFile.MeasureCallsOnThisThread;
-        Assert.True(TxAudioFile.TryLoadPieceInto(_rig, _wav, 0, out var loaded, out string trouble), trouble);
+        Assert.True(VoiceMessageSender.DecodeSendPiece(_wav, 0, out var loaded, out string trouble), trouble);
         // The measurement itself, not only the flag the load returns
         // (Codex's follow-up: Measure called unconditionally with the flag
         // left false would have passed the flag check).

@@ -78,9 +78,8 @@ namespace JJFlexWpf.Dialogs
                 VoiceCombo.Items.Add(Describe(v, "earcon voice"));
             }
 
-            // The CW waveform spectra. They are listed because one of them —
-            // Hollow, the clarinet — is what the countdown below actually
-            // plays, and a bench that cannot select the shipping voice can
+            // The CW waveform spectra. They are listed because the countdown
+            // below plays whichever of them the operator chose, and a bench that cannot select the shipping voice can
             // only audition approximations of it.
             foreach (var w in EarconVoices.CwWaveforms)
             {

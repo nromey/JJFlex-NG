@@ -1054,6 +1054,10 @@ namespace Radios.Tests
                 "settings.network.test_punched_declined",
                 "settings.radio.check.punched_declined",
                 "settings.profile.mode_automatic",
+                // The Profiles window's delete question and receipt (#1557).
+                "settings.profile.delete_title",
+                "settings.profile.delete_body",
+                "settings.profile.deleted",
                 // SmartLink connection tiers, Track C (2026-11-19): the network diagnostic's
                 // three parts, its export and its refusals. Codex's words, approved by Noel
                 // 2026-11-20.
@@ -2705,6 +2709,9 @@ namespace Radios.Tests
                 // connect. Draft prose, awaiting Noel.
                 "audio.check.loopback_ended_partly_restored",
                 "audio.check.loopback_ended_nothing_restored",
+                // #1529: a put-back on the listening slice itself that the radio refused. WORDING PLACEHOLDERS.
+                "audio.check.loopback_ears_antenna_not_restored",
+                "audio.check.loopback_ears_gain_not_restored",
                 "audio.check.loopback_part.antenna",
                 "audio.check.loopback_part.power",
                 "audio.check.loopback_part.monitor",
@@ -3080,6 +3087,7 @@ namespace Radios.Tests
                 "audio.noise_advanced.difference_unknown",
                 "audio.noise_advanced.defaults_button",
                 "audio.noise_advanced.defaults",
+                "audio.noise_advanced.defaults_done",
                 "audio.noise_help.advanced.understood",
                 "audio.noise_help.advanced.crossfade",
                 "audio.noise_help.advanced.delays",

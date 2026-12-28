@@ -42,6 +42,24 @@ public sealed class AdvancedDepthResetTests
         _out = output;
     }
 
+    /// <summary>
+    /// #1556: the button changed three settings and said nothing. One press is one
+    /// Windows notification from the button itself, with the result's words, and
+    /// nothing through our own speech, which would say it twice.
+    /// </summary>
+    [Fact]
+    public void Return_to_defaults_says_so_through_a_windows_notification()
+    {
+        var raised = new System.Collections.Generic.List<string>();
+        var spokenBefore = ScreenReaderOutput.RecentMessages.ToList();
+        UiaNotify.RaiseOverride = (peer, words) => raised.Add(peer.GetName() + " | " + words);
+        try { Return_to_defaults_restores_the_displayed_saved_and_live_depths(); }
+        finally { UiaNotify.RaiseOverride = null; }
+        Assert.Equal(new[] { Lexicon.Get("audio.noise_advanced.defaults") + " | " + Lexicon.Get("audio.noise_advanced.defaults_done") }, raised);
+        Assert.DoesNotContain(ScreenReaderOutput.RecentMessages.Except(spokenBefore),
+            m => m == Lexicon.Get("audio.noise_advanced.defaults_done"));
+    }
+
     [Fact]
     public void Return_to_defaults_restores_the_displayed_saved_and_live_depths()
     {

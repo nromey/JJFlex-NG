@@ -152,13 +152,14 @@ namespace Radios.Tests
 
             // And the flag's two ends: only the VOX start sets it, and the stop
             // clears it, so the hard kill's disarm (#699) ends the flow.
-            string forVox = MethodBody(src, "public void TxFileStartForVox()");
-            string start = MethodBody(src, "public void TxFileStart()");
+            string start = MethodBody(src, "private void TxFileStartPass(");
             string stop = MethodBody(src, "public void TxFileStop()");
-            Assert.Contains("_txFileFlowsWhileReceiving = true;", forVox);
+            Assert.Contains("public void TxFileStartForVox() => TryStartSendFile(true);", src);
+            Assert.Contains("public void TxFileStart() => TryStartSendFile(false);", src);
+            Assert.Contains("if (vox) _txFileFlowsWhileReceiving = true;", start);
             Assert.Contains("_txFileFlowsWhileReceiving = false;", start);
             Assert.Contains("_txFileFlowsWhileReceiving = false;", stop);
-            Assert.DoesNotContain("_txFileFlowsWhileReceiving = true;", start);
+            Assert.Equal(1, start.Split("_txFileFlowsWhileReceiving = true;").Length - 1);
             Assert.DoesNotContain("_txFileFlowsWhileReceiving = true;", stop);
         }
 

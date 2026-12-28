@@ -52,6 +52,15 @@ public partial class PowerDialog : JJFlexDialog
 
         ConfigureForCurrentMode();
 
+        WirePowerFields();
+
+        Loaded += PowerDialog_Loaded;
+        Closed += (s, e) => { _pollTimer?.Stop(); _pollTimer = null; };
+    }
+
+    /// <summary>The two fields' writes to the radio.</summary>
+    private void WirePowerFields()
+    {
         RfPowerField.ValueChanged += (s, v) =>
         {
             if (_polling || _rig == null) return;
@@ -60,22 +69,20 @@ public partial class PowerDialog : JJFlexDialog
                     if (_xvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
                     else _rig.XmitPower = v;
                 },
-                () => RfPowerField.Value = _xvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower);
+                () => RfPowerField.ShowRefusedChange(_xvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower));
         };
         TunePowerField.ValueChanged += (s, v) =>
         {
             if (_polling || _rig == null) return;
-            RefusedByCheck(() => _rig.TunePower = v, () => TunePowerField.Value = _rig.TunePower);
+            RefusedByCheck(() => _rig.TunePower = v, () => TunePowerField.ShowRefusedChange(_rig.TunePower));
         };
-
-        Loaded += PowerDialog_Loaded;
-        Closed += (s, e) => { _pollTimer?.Stop(); _pollTimer = null; };
     }
 
     /// <summary>
     /// As Home's power fields (#1444, repair round eight): a write an Audio
     /// Check holding the transmitter refused shows the radio's own value again,
-    /// with the invalid tone; the rig has said why.
+    /// with the invalid tone; the rig has said why, and the field says nothing
+    /// over it (#1530, <see cref="Controls.ValueFieldControl.ShowRefusedChange"/>).
     /// </summary>
     private void RefusedByCheck(Action write, Action reshow)
     {

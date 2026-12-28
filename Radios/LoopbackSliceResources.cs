@@ -13,6 +13,18 @@ internal sealed class LoopbackSliceResources
     internal Slice Slice { get; private set; }
     internal Panadapter Pan { get; private set; }
     internal string SavedRxAnt { get; private set; }
+    internal string EarsRxAnt { get; private set; }
+    internal int? ArrangedPanGain { get; set; }
+
+    // The check sends a slice command. Some radios only acknowledge it,
+    // leaving the old slice cache alone. In that case sending the saved
+    // value cannot overwrite a different reported slice choice. The
+    // operator's gain control changes the pan, so check that as well.
+    internal bool GainStillOurs()
+    {
+        int gain = Slice.RFGain;
+        return Pan.RFGain == ArrangedPanGain && (gain == EarsRFGain || gain == SavedRFGain);
+    }
     internal int SavedRFGain { get; private set; }
     internal bool SavedMute { get; private set; }
     /// <summary>The RF gain sent to the ears slice; the restore's expected value.</summary>
@@ -20,6 +32,27 @@ internal sealed class LoopbackSliceResources
     internal double SavedFrequency { get; private set; }
     internal string SavedMode { get; private set; }
     internal double SavedPanCenter { get; private set; }
+
+    /// <summary>
+    /// The listening slice's own receive antenna, as it stood before
+    /// <see cref="Configure(IEnumerable{Slice}, IEnumerable{Panadapter}, Slice, string, double)"/>,
+    /// put back before the slice is removed (#1529): the radio remembers what a
+    /// slice last had and hands it to the next one, so a removal alone left the
+    /// operator's next slice on the transverter port. One record for both
+    /// endings, the off-air take's and the Loopback Check's.
+    /// </summary>
+    internal Listenback.SavedRadioSetting AntennaPutBack() => new("ears-antenna", SavedRxAnt,
+        $"slice set {Slice.Index} rxant={SavedRxAnt}", $"slice {Slice.Index}",
+        "rxant", "slice", (uint)Slice.Index, RequestedValue: EarsRxAnt);
+
+    /// <summary>The listening slice's own RF gain, put back with <see cref="AntennaPutBack"/>.</summary>
+    internal Listenback.SavedRadioSetting RFGainPutBack()
+    {
+        string gain = SavedRFGain.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return new("ears-rf-gain", gain, $"slice set {Slice.Index} rfgain={gain}", $"slice {Slice.Index}",
+            "rfgain", "slice", (uint)Slice.Index,
+            RequestedValue: EarsRFGain.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
     private uint? _replyPan;
     private bool _requireReply;
     internal void ExpectCreationReply() => _requireReply = true;
@@ -101,6 +134,7 @@ internal sealed class LoopbackSliceResources
         if (Slice.Freq != before && outcome != CommandLineOutcome.NotWritten)
             SliceTuneEvidence.TypedWritten(connection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
         Slice.DemodMode = transmit.DemodMode;
+        EarsRxAnt = antenna;
         Slice.RXAnt = antenna;
         return true;
     }

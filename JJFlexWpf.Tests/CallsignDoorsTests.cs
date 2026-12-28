@@ -446,6 +446,75 @@ public sealed class CallsignDoorsTests : IDisposable
         Assert.Contains(said, s => s.StartsWith("Sending CQ test", StringComparison.Ordinal));
     }
 
+    // ── A send while an Audio Check holds the transmitter (#1532) ───────
+
+    /// <summary>
+    /// The carrier up is a check's, not the operator's: a message joining it
+    /// went out in place of the voice being checked. Refused with the sentence
+    /// Tune says there, and nothing starts. The control beside it is the same
+    /// press on the operator's own push to talk, which still takes the message
+    /// (<see cref="A_voice_message_joining_a_hardware_push_to_talk_goes_out_with_no_callsign"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_voice_message_joins_a_held_transmission_unless_it_is_a_checks(bool checks)
+    {
+        _noCallsign = false;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => checks && ReferenceEquals(rig, _rig);
+        try
+        {
+            List<string> said = PressAMessageKey(hardwarePushToTalkHeld: true, out bool sent);
+            if (checks) Assert.Equal(new[] { NotDuringCheck }, said);
+            else Assert.Contains(said, s => s.StartsWith("Sending CQ test", StringComparison.Ordinal));
+            Assert.Equal(!checks, sent);
+        }
+        finally { ZeroPowerDoors.CheckHoldsTransmitterOverride = null; }
+    }
+
+    /// <summary>The recording sends' doors, both routes: through the box, and joining what is on the air.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_recording_is_not_sent_into_a_checks_transmission(bool slice)
+    {
+        _noCallsign = false;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => ReferenceEquals(rig, _rig);
+        try
+        {
+            Transmitting(true);
+            Assert.Equal(new[] { NotDuringCheck }, Said(() =>
+            {
+                if (slice) VoiceMessageSender.SendSliceRecording(_rig, SliceRecorderTarget.ActiveSlice);
+                else VoiceMessageSender.SendComputerRecording(_rig, "x.flac", SendRoute.JoinTransmission);
+            }));
+            Assert.False(VoiceMessageSender.InFlight);
+        }
+        finally
+        {
+            VoiceMessageSender.Stop();
+            Transmitting(false);
+            ZeroPowerDoors.CheckHoldsTransmitterOverride = null;
+        }
+    }
+
+    [Fact]
+    public void A_check_that_started_during_decode_refuses_the_message_without_a_start_receipt()
+    {
+        _noCallsign = false;
+        int reads = 0;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => ReferenceEquals(rig, _rig) && ++reads > 1;
+        try
+        {
+            var said = PressAMessageKey(true, out bool sent);
+            Assert.False(sent);
+            Assert.Equal(new[] { NotDuringCheck }, said);
+        }
+        finally { ZeroPowerDoors.CheckHoldsTransmitterOverride = null; }
+    }
+
+    private static string NotDuringCheck => Lexicon.Get("audio.tune.not_during_check");
+
     /// <summary>
     /// The refusal stays where the send would key: the same press, the same
     /// recording, the radio receiving.
