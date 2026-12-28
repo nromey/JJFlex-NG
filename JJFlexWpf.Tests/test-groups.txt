@@ -272,6 +272,7 @@ JJFlexWpf.Tests.RxContentClassifierTests : noise-engines
 JJFlexWpf.Tests.RxDuckTimingTests : needs-a-window
 JJFlexWpf.Tests.SafetyStopsDropTheTuneCarrierTests : transmit-safety
 JJFlexWpf.Tests.SameFileStopSaidOnceTests : check-your-audio
+JJFlexWpf.Tests.SavedAudioSettingsFileTests : facts-and-settings
 JJFlexWpf.Tests.SendKeyedAlwaysGetsItsTimerTests : transmit-safety
 JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio

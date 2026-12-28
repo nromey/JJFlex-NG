@@ -27,6 +27,8 @@ namespace Radios
         PcAudio = 2,
         /// <summary>Instrumentation running that the operator cannot see.</summary>
         RunningInstrumentation = 3,
+        /// <summary>A saved settings file was damaged at start; what is in use instead.</summary>
+        DamagedSettingsFile = 4,
     }
 
     /// <summary>

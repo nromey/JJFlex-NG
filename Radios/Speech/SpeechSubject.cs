@@ -516,6 +516,13 @@ namespace Radios.Speech
         public const string RunningInstrumentation = "running-instrumentation";
 
         /// <summary>
+        /// The saved audio settings file was damaged at start: what is in use
+        /// instead, and that the damaged file was kept (#1445). Said once for
+        /// one damaged file, and nothing else replaces it.
+        /// </summary>
+        public const string DamagedAudioSettings = "damaged-audio-settings";
+
+        /// <summary>
         /// The foreground watchdog's explanation after it takes the keyboard
         /// back from another program (#529): "Microsoft Teams had taken the
         /// keyboard. You are back in Select Radio." Only the newest is worth
