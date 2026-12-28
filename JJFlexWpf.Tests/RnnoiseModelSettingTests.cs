@@ -123,6 +123,20 @@ public sealed class RnnoiseModelSettingTests
     }
 
     [Fact]
+    public void A_model_change_names_RNNoise_once_and_claims_a_new_delay_only_when_there_is_one()
+    {
+        using var f = new NoiseFixture();
+        f.Noise.Set(ModelLever(f), null, RnnoiseModels.Tag, "test");   // RNNoise off
+        Assert.StartsWith("RNNoise model, April 2024.", f.Spoken.Last);
+        f.Noise.Toggle("rnnoise", "test");
+        f.Noise.Set(ModelLever(f), null, RnnoiseModels.Newest, "test");   // 20 ms to 20 ms
+        Assert.Equal("RNNoise model, January 2025.", f.Spoken.Last);
+        f.Noise.Set(ModelLever(f), null, RnnoiseModels.V011, "test");     // 20 ms to 10 ms
+        Assert.Equal(Radios.Lexicon.Get("audio.noise_surface.lever_model", VerbosityLevel.Chatty,
+            ("engine", "RNNoise"), ("value", "Original")), f.Spoken.Last);
+    }
+
+    [Fact]
     public void The_model_is_app_wide_and_per_mode_memory_does_not_carry_it()
     {
         using var f = new NoiseFixture();

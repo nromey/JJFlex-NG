@@ -360,7 +360,9 @@ namespace Radios
             [CallerFilePath] string callerFile = "",
             [CallerLineNumber] int callerLine = 0,
             [CallerMemberName] string callerMember = "")
-            => _arbiter.LatestComposed(coalesceKey, compose, level, FormatOrigin(callerFile, callerLine, callerMember));
+            => _arbiter.LatestComposed(coalesceKey,
+                () => compose() is { } said ? said with { Text = Speech.PressedKeyName.Lead(said.Text) } : null,
+                level, FormatOrigin(callerFile, callerLine, callerMember));
 
         // ── The paced delivery (#521) ─────────────────────────────────────
         //
@@ -598,6 +600,7 @@ namespace Radios
                 RecordGated(message, level, intent, origin);
                 return;
             }
+            if (intent != Speech.SpeechIntent.Urgent) message = Speech.PressedKeyName.Lead(message);
 
             switch (intent)
             {
@@ -674,7 +677,7 @@ namespace Radios
                 RecordGated(message, level, Speech.SpeechIntent.Interrupt, origin);
                 return;
             }
-            _arbiter.EmitYieldingToSafety(message, level, origin, subject);
+            _arbiter.EmitYieldingToSafety(Speech.PressedKeyName.Lead(message), level, origin, subject);
         }
 
         /// <summary>
@@ -1026,7 +1029,7 @@ namespace Radios
             if (string.IsNullOrEmpty(message)) return;
             // Delegating keeps behaviour identical to the intent overloads and
             // gives the #171 transcript one funnel.
-            _arbiter.Emit(message, interrupt, null, null,
+            _arbiter.Emit(Speech.PressedKeyName.Lead(message), interrupt, null, null,
                 FormatOrigin(callerFile, callerLine, callerMember));
         }
 
@@ -1060,6 +1063,7 @@ namespace Radios
                 RecordGated(message, level, null, origin);
                 return;
             }
+            message = Speech.PressedKeyName.Lead(message);
             _arbiter.Emit(message, interrupt, null, level, origin, subject, additive: false, stillValid: stillValid);
         }
 

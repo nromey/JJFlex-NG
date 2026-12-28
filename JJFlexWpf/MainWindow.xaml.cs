@@ -1351,6 +1351,7 @@ public partial class MainWindow : UserControl
         var field = FreqOut.GetFocusedField();
         if (field == null) return null;
 
+        if (field.Key == "Mode") return ModeHelp.ForField(field.Label ?? field.Key, RigControl?.RadioModeList);   // #942
         if (field.Key != "Freq")
             return KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key);
 
@@ -2879,6 +2880,7 @@ public partial class MainWindow : UserControl
         // (MainWindow.CallsignReminder.cs, _arrivalJustReplayed).
         bool arrivalJustReplayed = TakeArrivalJustReplayed();
         var rig = RigControl;
+        if (rig != null && KeyCommands.AValueLayerIsLive) return; // a layer's key list closed: "layer active" is the last word (#1544)
         if (rig != null && rig.MyNumSlices > 0)
         {
             // Compact status on return — but only once the radio's slice
@@ -3322,6 +3324,11 @@ public partial class MainWindow : UserControl
         var rawKey = e.Key == Key.System ? e.SystemKey : e.Key;
         // Any key outlives a pending late reply (#1117, repair round 3).
         NoteOperatorKey();
+        if (KeyCommands.AValueLayerIsLive && KeyCommandsRef?.StopLayerTune(WpfKeyConverter.ToWinFormsKeys(e)) == true)
+        {
+            e.Handled = true;
+            return;
+        }
         if (rawKey == Key.Tab && (Keyboard.Modifiers == ModifierKeys.Control ||
             Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin))
@@ -3444,14 +3451,11 @@ public partial class MainWindow : UserControl
             }
             if (rawKey == Key.OemOpenBrackets || rawKey == Key.OemCloseBrackets)
             {
-                // A live value layer gets first refusal on its own keys
-                // (Sprint 49 Track E repair round 1, B2; "a layer's own key
-                // always wins", Noel 2026-10-21 14:36): the noise layer's
-                // brackets step favourites. A layer that binds no bracket
-                // passes it straight back, and with no layer live nothing
-                // is asked, so the filter keys are exactly as they were.
+                // With a layer open every bracket is the layer's, to use or
+                // to refuse (#778; Noel, 2026-10-21 06:37). With none live
+                // nothing is asked, and the filter keys work as ever.
                 if (KeyCommands.AValueLayerIsLive &&
-                    KeyCommands.LiveLayerTakesKeyFirst(WpfKeyConverter.ToWinFormsKeys(e)))
+                    WithKeyRepeat(e.IsRepeat, () => KeyCommands.LiveLayerTakesKeyFirst(WpfKeyConverter.ToWinFormsKeys(e))))
                 {
                     e.Handled = true;
                     return;
@@ -3529,10 +3533,8 @@ public partial class MainWindow : UserControl
             // The registry takes the chord only, so the key event's repeat flag
             // is held here for the tune key's press gate while the command runs
             // (batch 14 repair 12): a genuine key repeat then does nothing.
-            bool handled;
-            _registryKeyIsRepeat = e.IsRepeat;
-            try { handled = winFormsKey != System.Windows.Forms.Keys.None && DoCommandHandler(winFormsKey); }
-            finally { _registryKeyIsRepeat = false; }
+            bool handled = winFormsKey != System.Windows.Forms.Keys.None
+                && WithKeyRepeat(e.IsRepeat, () => DoCommandHandler(winFormsKey));
             if (handled)
             {
                 e.Handled = true;
@@ -9058,6 +9060,16 @@ public partial class MainWindow : UserControl
     /// refused, so a pair still stops it.
     /// </summary>
     private bool _registryKeyIsRepeat;
+    internal bool RegistryKeyIsRepeat => _registryKeyIsRepeat;
+
+    /// <summary>A modal command can dispatch another press before returning. Restore the outer event's flag.</summary>
+    public bool WithKeyRepeat(bool isRepeat, Func<bool> dispatch)
+    {
+        bool outer = _registryKeyIsRepeat;
+        _registryKeyIsRepeat = isRepeat;
+        try { return dispatch(); }
+        finally { _registryKeyIsRepeat = outer; }
+    }
 
     /// <summary>The clock the tune key's press gate reads; a test stands in for it.</summary>
     internal static Func<long> TuneKeyClock = () => Environment.TickCount64;
@@ -9626,9 +9638,11 @@ public partial class MainWindow : UserControl
     /// menu's Next and Previous Mode rows say it once the menu has closed, so
     /// the menu's own close announcements do not cut it (#1117, repair round 1).
     /// Null when there is no radio to ask, or when the cycle has nowhere to
-    /// go (that refusal is said here, as main's cycle always said it).
+    /// go, or when the radio is not asked. That refusal is said here, unless
+    /// <paramref name="sayRefusal"/> takes it: the menu's rows say it once the
+    /// menu has closed, as they do the mode.
     /// </summary>
-    public string? CycleModeQuietly(int direction)
+    public string? CycleModeQuietly(int direction, Action<string>? sayRefusal = null)
     {
         if (RigControl == null || !_radioPowerOn) return null;
 
@@ -9646,25 +9660,55 @@ public partial class MainWindow : UserControl
         {
             // DRAFT PROSE: an emptied cycle has nowhere to go; a cycle whose
             // modes this radio does not have says so instead.
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(saved.Count > 0
+            Refuse(Radios.Lexicon.Get(saved.Count > 0
                     ? "settings.mode_cycle.none_on_radio_press"
-                    : "settings.mode_cycle.empty_press"),
-                Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
-                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+                    : "settings.mode_cycle.empty_press"));
             return null;
         }
         if (string.Equals(newMode, currentMode, StringComparison.OrdinalIgnoreCase))
         {
             // DRAFT PROSE: one mode in the cycle, and the slice is already in it.
-            Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get(Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle), ("mode", Radios.ModeWords.Spoken(newMode))),
-                Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
-                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+            Refuse(Radios.Lexicon.Get(Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle), ("mode", Radios.ModeWords.Spoken(newMode))));
             return null;
         }
 
-        AskRadioForMode(() => RigControl.Mode = newMode);
-        return newMode;
+        return TryChooseMode(newMode, sayRefusal) ? newMode : null;
+
+        void Refuse(string sentence)
+        {
+            if (sayRefusal != null) sayRefusal(sentence);
+            else Radios.ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
+                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+        }
+    }
+
+    private bool TryChooseMode(string mode, Action<string>? sayRefusal = null)
+    {
+        string? refusal = AskRadioForMode(RigControl!, mode);
+        if (refusal == null) return true;
+        if (sayRefusal != null) sayRefusal(refusal);
+        else Radios.ScreenReaderOutput.Speak(refusal, VerbosityLevel.Terse, true);
+        return false;
+    }
+
+    /// <summary>
+    /// A mode request with an outcome. Count only a queued choice. Return the
+    /// refusal so Escape can include it in the layer's one closing sentence.
+    /// </summary>
+    internal string? AskRadioForMode(FlexBase rig, string mode)
+    {
+        var result = rig.RequestMode(mode);
+        if (result == ModeRequestOutcome.Sent)
+        {
+            NoteModeChoice();
+            return null;
+        }
+        return Radios.Lexicon.Get(result switch
+        {
+            ModeRequestOutcome.RefusedTransmitting => "settings.mode_layer.transmitting",
+            ModeRequestOutcome.RefusedNoSlice => "settings.mode_layer.no_slice",
+            _ => "settings.mode_layer.stopped",
+        });
     }
 
     // Created on first use, so a window built without its constructor (the
@@ -9700,14 +9744,18 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// THE road every mode request takes (#1117, repair round 3): count the
-    /// choice, then ask. Counting at each road separately let one road forget
+    /// For an action that cannot say whether it was queued: count the choice,
+    /// then ask. A plain mode request uses the overload above, which counts it
+    /// only once it is queued.
+    /// </summary>
+    /// <remarks>
+    /// Counting at each road separately let one road forget
     /// (Codex, round 2: the band jump's 60 m correction), and a text search for
     /// roads could be evaded. A structural test (Radios.Tests'
     /// ModeRequestFunnelTests) finds every mode write, 60 m correction and
     /// memory recall in the WPF project and the app's VB files and fails on one
-    /// made outside this call.
-    /// </summary>
+    /// made outside these calls.
+    /// </remarks>
     /// <param name="ask">The request itself, run at once, on the operator's action: a write of the mode, a 60 m correction, a memory recalled.</param>
     public void AskRadioForMode(Action ask)
     {
@@ -9750,15 +9798,16 @@ public partial class MainWindow : UserControl
         }
 
         string currentMode = RigControl.Mode ?? "";
-        if (string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
+        if (!RigControl.Transmit && RigControl.RXSliceIdentity != null
+            && string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
         {
             Radios.ScreenReaderOutput.Speak(
                 Radios.Lexicon.Get("connect.home.already_in_mode", ("mode", Radios.ModeWords.Spoken(mode))),
                 VerbosityLevel.Terse, true);
             return;
         }
-        AskRadioForMode(() => RigControl.Mode = mode);
-        Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(mode), VerbosityLevel.Terse, true);
+        if (TryChooseMode(mode))
+            Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(mode), VerbosityLevel.Terse, true);
     }
 
     #endregion

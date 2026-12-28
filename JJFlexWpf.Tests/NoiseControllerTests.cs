@@ -470,7 +470,7 @@ public sealed class NoiseControllerTests
         using var f = new NoiseFixture();
         string before = f.Pipeline.NeuralSlot.ChosenEngineId;
         f.Noise.Toggle("nvidia_afx", "test");
-        Assert.Equal("NVIDIA NR is not available in this version of JJ Flexible.", f.Spoken.Last);
+        Assert.Equal("NVIDIA noise reduction is not available in this version of JJ Flexible.", f.Spoken.Last);
         Assert.Equal(before, f.Pipeline.NeuralSlot.ChosenEngineId);
         Assert.False(f.Pipeline.NeuralSlot.Enabled);
         Assert.Equal("not in this version", f.Noise.Marker("nvidia_afx"));
@@ -1398,9 +1398,10 @@ public sealed class NoiseControllerTests
         }
 
         // The mode rows: hold the noise answer, then write at the click, then hand the sentence on. No wait before the write.
-        string row = Body("AddRadioChecked(modeSub, m + accel, () =>", "() => string.Equals(Rig?.Mode, m");
+        Assert.Contains("AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () => ChooseModeFromMenu(m),", menu);
+        string row = Body("internal void ChooseModeFromMenu(string m)", "\n    }\n");
         int hold = row.IndexOf("_window.Noise.HoldModeAnswer()", StringComparison.Ordinal);
-        int write = row.IndexOf("_window.AskRadioForMode(() => rig.Mode = m);", StringComparison.Ordinal);
+        int write = row.IndexOf("_window.AskRadioForMode(rig, m)", StringComparison.Ordinal);
         int say = row.IndexOf("SayModeAfterMenuClose(", StringComparison.Ordinal);
         Assert.True(hold >= 0 && write > hold && say > write, "hold " + hold + ", write " + write + ", say " + say);
         Assert.DoesNotContain("Delay", row);
@@ -1408,8 +1409,11 @@ public sealed class NoiseControllerTests
 
         // Next and Previous Mode: the same, through CycleModeQuietly.
         // The write at the click, in the row itself; the word and the hold after it.
-        Assert.Contains("AddWired(modeSub, \"Next Mode\\tAlt+M\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));", menu);
-        Assert.Contains("AddWired(modeSub, \"Previous Mode\\tAlt+Shift+M\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));", menu);
+        Assert.Contains("AddWired(modeSub, \"Next Mode\", () => CycleModeFromMenu(1));", menu);
+        Assert.Contains("AddWired(modeSub, \"Previous Mode\", () => CycleModeFromMenu(-1));", menu);
+        Assert.Contains("SayCycledModeAfterMenuClose(_window.CycleModeQuietly(direction, SayModeRefusalAfterMenuClose));", menu);
+        Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Next Mode\", CommandValues.ModeNext));", menu);
+        Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Previous Mode\", CommandValues.ModePrev));", menu);
         string cycle = Body("private void SayCycledModeAfterMenuClose(string? mode)", "\n    }\n");
         Assert.Contains("SayModeAfterMenuClose(Radios.ModeWords.Spoken(mode), rig, rig.RXVFO, _window.ModeChoices, _window.Noise.HoldModeAnswer());", cycle);   // main's mode words   // since the trial merge of Sprint 49 into main (2026-12-12)
         Assert.DoesNotContain("Mode =", cycle);

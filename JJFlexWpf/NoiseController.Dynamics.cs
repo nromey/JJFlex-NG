@@ -275,6 +275,10 @@ namespace JJFlexWpf
             SetDynamics(lever, next, source);
         }
 
+        /// <summary>Backspace on a compressor or limiter setting (#1553): back to what a new setup has.</summary>
+        public void ReturnDynamicsToDefault(DynamicsLever lever, string source) =>
+            SetDynamics(lever, TxDynamicsEditorModel.ValueOf(lever, new TxCompressorSetup(), new TxLimiterSetup()), source);
+
         /// <summary>Set a lever and say it: a continuous lever is live (S15); a switch waits for the unkey and says so.</summary>
         public void SetDynamics(DynamicsLever lever, double value, string source, bool speak = true)
         {

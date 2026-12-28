@@ -48,6 +48,7 @@ The noise layer also controls transmit cleanup: press `Ctrl+J`, then `N`, then `
 <!-- DRAFT (#1429) -->
 - **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
 - **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
+- **M** — Enter the mode layer: U is USB, L is LSB, C is CW, A is AM, F is FM, S is SAM, D is digital USB, Shift+D is digital LSB, Alt+D is DSB, the brackets are the previous and next mode, Space says the mode, Escape goes back to the mode you started in
 
 ## Slices — Shift plus the letter
 
@@ -69,6 +70,7 @@ Ctrl plus a letter switches something on or off, and the letter is the thing's o
 - **Ctrl+Q** — Start or stop the QSO signal analyzer — watch the S-meter, then hear what the signal did, QSB and all. Saved captures live under Tools, Signal captures
 - **Ctrl+S** — Switch the connected radio's S-meter between S-units and dBm. One S-unit is 6 dB, which is a factor of four in power hiding inside a single reading, so dBm is what you want for "did that antenna change help?" and S-units are the comfortable everyday scale. The chord says which unit you landed on, and the choice sticks for that radio — so `Ctrl+S` on its own reads the meter in whichever one you're in, and says the unit either way. The same setting is **Signal strength unit** on the Per-radio settings tab in Settings, where you can check the selected unit without switching units.
 - **Ctrl+D** — Start or stop a detailed capture of what the app is doing. Works with no radio connected, and from inside any dialog. Stopping saves the capture as its own session in Saved Diagnostic Logs
+- **Ctrl+L** — Enter or exit Logging mode
 
 ## Actions — Alt plus the initial
 
@@ -78,7 +80,7 @@ Alt plus a letter does something that is neither a layer nor a switch: speaks a 
 - **Alt+Q** — Capture a noise profile for PC Spectral NR — Q for "quiet." Press `Alt+Q` again while it runs to cancel. See the PC-Side Noise Reduction help page
 - **Alt+E** — Re-send the CW notifications you just heard — E for echo. Press it again to step back to an earlier one
 - **Alt+L** — Speak log statistics
-- **Alt+M** — Open the Flex memory list — M for memories. Plain `M` is reserved for the mode layer
+- **Alt+M** — Open the Flex memory list — M for memories
 - **Alt+O** — Say what is still running and what it is costing — recording, captures, meter tones. O for "what's on"
 - **Alt+R** — Read the problems recorded this session — everything that has gone wrong since you started, in case you missed an announcement
 - **Alt+V** — Speak the version, the build type and the date this copy was built. The answer to "which build are you on?" without leaving what you are doing

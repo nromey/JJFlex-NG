@@ -548,6 +548,33 @@ namespace JJFlexWpf
                 : lever.Kind is NoiseLeverKind.RadioLevel or NoiseLeverKind.Floor ? new EngineSettingValue(shown ?? 0)
                 : new EngineSettingValue(FromShown(lever, shown ?? 0)), 0);
 
+        /// <summary>
+        /// What a number typed in the noise layer sets on a lever (#778), on the
+        /// scale the lever is said in, or null for a lever with no number. Set
+        /// through <see cref="Set"/>'s road, on to a value the lever takes.
+        /// </summary>
+        public TypedNumberTarget? TypedNumber(NoiseLever lever, string source)
+        {
+            if (_catalog.Find(lever.EngineId) is not { } e) return null;
+            switch (lever.Kind)
+            {
+                case NoiseLeverKind.RadioLevel:
+                    return new() { Min = e.Level!.Min, Max = e.Level.Max, Set = v => Set(lever, v, null, source) };
+                case NoiseLeverKind.Floor:
+                    return new() { Min = NoiseFloor.Min, Max = NoiseFloor.Max, Set = v => Set(lever, v, null, source) };
+                case NoiseLeverKind.Setting when lever.Descriptor is { Kind: not EngineSettingKind.Choice } d:
+                    double a = ToShown(lever, d.Edge(-1).Number), b = ToShown(lever, d.Edge(+1).Number);
+                    bool whole = IsPercent(d) || (d.Stops?.All(s => s == Math.Floor(s)) ?? d.Step == Math.Floor(d.Step));
+                    return new()
+                    {
+                        Min = Math.Min(a, b), Max = Math.Max(a, b), Decimals = !whole,
+                        Set = v => Move(lever, source, _ => d.Snap(new EngineSettingValue(FromShown(lever, v))), 0),
+                    };
+                default:
+                    return null;
+            }
+        }
+
         private EngineSettingValue? Next(NoiseLever lever, EngineSettingValue current, int direction)
         {
             var e = _catalog.Find(lever.EngineId)!;
@@ -656,7 +683,77 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.lever_refused", ("lever", LeverName(lever))), SpeechSubject.NoiseLevel);
                 return;
             }
-            SpeakLever(lever, e);
+            if (lever.Kind == NoiseLeverKind.RadioLevel) SayLevelOnceAnswered(lever, e, _radio()!);
+            else SpeakLever(lever, e, before.Choice);
+        }
+
+        // Only another write of this same engine can supersede its answer.
+        private readonly Dictionary<string, IDisposable> _levelAnswers = new();
+
+        private void ClearLevelAnswers()
+        {
+            foreach (var timer in _levelAnswers.Values) timer.Dispose();
+            _levelAnswers.Clear();
+            _levelShadow.Clear();
+        }
+
+        /// <summary>
+        /// Say a radio level once the radio has had time to refuse it (#1553).
+        /// A level that still reads as asked is said plainly. FlexLib writes
+        /// its own copy first and the radio never acknowledges a level, so that
+        /// is all an accepted one can show; a refused one comes straight back
+        /// (measured on an 8600, 2026-12-27) and is corrected, here or at the
+        /// second look. "Couldn't confirm" is only for a request that never
+        /// left the rig's queue.
+        /// </summary>
+        private void SayLevelOnceAnswered(NoiseLever lever, DenoiseEngineEntry e, INoiseRadio r)
+        {
+            if (r.LevelAnswerMs <= 0) { SpeakLever(lever, e, null); return; }
+            if (!_levelShadow.TryGetValue(e.Id, out var asked)) return;
+            var drain = r.LevelWriteDrain;
+            long actions = _operatorActions;
+            Look(4);
+
+            void Look(int tries)
+            {
+                int delay = tries < 0 ? 1000 : r.LevelAnswerMs;
+                _levelAnswers[e.Id] = _scheduler.After(TimeSpan.FromMilliseconds(delay), () =>
+                {
+                    _levelAnswers.Remove(e.Id);
+                    if (_radio() != r || !ReferenceEquals(asked.Slice, r.SliceIdentity)) return;
+                    // Until the request leaves the queue, a level that reads
+                    // as before says nothing about a refusal.
+                    if (!drain.IsCompletedSuccessfully || !drain.Result)
+                    {
+                        if (tries > 0) { Look(tries - 1); return; }
+                        _levelShadow.Remove(e.Id);   // the next step goes from what the radio holds
+                        if (_operatorActions == actions)
+                            Say(L("audio.noise_surface.level_unknown", ("engine", NameOf(e.Id))), SpeechSubject.NoiseLevel);
+                        return;
+                    }
+
+                    if (e.Level!.ReportedBack && r.ReadLevel(e) != asked.Level)
+                    {
+                        _levelShadow.Remove(e.Id);
+                        // A correction still matters after a different action.
+                        // Queue it behind that action rather than interrupting,
+                        // and take the level sentence that names its engine:
+                        // the operator may be on another one by now.
+                        bool movedOn = _operatorActions != actions;
+                        string correction = L("audio.noise_surface.lever_refused", ("lever", LeverName(lever)))
+                            + " " + Lexicon.Get(IsOn(e.Id) ? "audio.noise_surface.level" : "audio.noise_surface.level_off",
+                                movedOn ? VerbosityLevel.Chatty : _speaker.Verbosity,
+                                ("engine", NameOf(e.Id)), ("value", ValueText(lever)));
+                        if (!movedOn) Say(correction, SpeechSubject.NoiseLevel);
+                        else SayAfter(correction, SpeechSubject.NoiseLevel);
+                        return;
+                    }
+
+                    if (tries < 0) return;
+                    if (_operatorActions == actions) SpeakLever(lever, e, null);
+                    if (e.Level.ReportedBack) Look(-1);
+                });
+            }
         }
 
         private bool Write(NoiseLever lever, DenoiseEngineEntry e, EngineSettingValue value, string source)
@@ -669,6 +766,7 @@ namespace JJFlexWpf
                     FollowActiveSlice();
                     int v = Math.Clamp((int)Math.Round(value.Number), e.Level!.Min, e.Level.Max);
                     int? was = ReadRadioLevel(e);
+                    if (_levelAnswers.Remove(e.Id, out var previous)) previous.Dispose();
                     r.WriteLevel(e, v);
                     _levelShadow[e.Id] = (v, _clock() + ShadowMs, r.SliceIdentity);
                     NoteRadioTouched(e.Id, level: true);
@@ -710,7 +808,19 @@ namespace JJFlexWpf
         private static string FloorText(float strength) => NoiseFloor.FromStrength(strength).ToString(CultureInfo.InvariantCulture);
         private static string Describe(EngineSettingValue v) => v.Choice ?? v.Number.ToString(CultureInfo.InvariantCulture);
 
-        private void SpeakLever(NoiseLever lever, DenoiseEngineEntry e)
+        /// <summary>
+        /// The lever's name as it reads after the engine's: "RNNoise model" is
+        /// "model" there, so the engine is not named twice.
+        /// </summary>
+        private static string LeverAfterEngine(string engine, string lever) =>
+            (lever.StartsWith(engine + " ", StringComparison.CurrentCultureIgnoreCase) ? lever.Substring(engine.Length + 1) : lever).ToLowerInvariant();
+
+        /// <summary>Do two of an engine's models have different delays, as far as is known before either runs?</summary>
+        private static bool ModelDelayDiffers(string id, string? from, string? to) =>
+            (DenoiseEngineCatalog.ExpectedHelperDelayMs(id, from) ?? DenoiseEngineCatalog.ExpectedEngineDelayMs(id, from))
+            != (DenoiseEngineCatalog.ExpectedHelperDelayMs(id, to) ?? DenoiseEngineCatalog.ExpectedEngineDelayMs(id, to));
+
+        private void SpeakLever(NoiseLever lever, DenoiseEngineEntry e, string? choiceBefore)
         {
             string name = Lexicon.Get(e.LabelKey), leverName = LeverName(lever), value = ValueText(lever);
             bool on = IsOn(e.Id);
@@ -729,10 +839,14 @@ namespace JJFlexWpf
             }
             string key;
             if (lever.Kind == NoiseLeverKind.RadioLevel) key = on ? "audio.noise_surface.level" : "audio.noise_surface.level_off";
-            else if (lever.Key == "model") key = on ? "audio.noise_surface.lever_model" : "audio.noise_surface.lever_choice_off";
+            else if (lever.Key == "model")
+                // The delay is only said to have changed between two models that
+                // have different ones; the same sentence without it is transmit's.
+                key = !on ? "audio.noise_surface.lever_choice_off"
+                    : ModelDelayDiffers(e.Id, choiceBefore, ChoiceOf(lever)) ? "audio.noise_surface.lever_model" : "audio.noise_surface.tx.lever_model";
             else if (lever.Descriptor is { Kind: EngineSettingKind.Choice }) key = on ? "audio.noise_surface.lever_choice" : "audio.noise_surface.lever_choice_off";
             else key = on ? "audio.noise_surface.lever" : "audio.noise_surface.lever_off";
-            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", leverName.ToLowerInvariant()), ("value", value)), SpeechSubject.NoiseLevel);
+            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", LeverAfterEngine(name, leverName)), ("value", value)), SpeechSubject.NoiseLevel);
         }
 
         /// <summary>Say a lever's name and value, changing nothing (the layer's Tab, a Home field gaining focus).</summary>
@@ -788,6 +902,36 @@ namespace JJFlexWpf
             if (CurrentLever is { } lever) { Place(lever, edge, source); return; }
             Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
         }
+
+        /// <summary>
+        /// Backspace (#1553, ruled 2026-12-27): the level the arrows are on goes
+        /// back to its default, and nothing else moves. A radio level has no
+        /// known default, so it says why and writes nothing, as
+        /// <see cref="ReturnToDefaults"/> does.
+        /// </summary>
+        public void ReturnCurrentToDefault(string source)
+        {
+            if (CurrentLever is not { } lever)
+            {
+                Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
+                return;
+            }
+            var e = _catalog.Find(lever.EngineId)!;
+            if (lever.Kind == NoiseLeverKind.RadioLevel) { SayNoRadioDefault(NameOf(e.Id)); return; }
+            Move(lever, source, _ => lever.Kind switch
+            {
+                NoiseLeverKind.Floor => new EngineSettingValue(NoiseFloor.DefaultFloor(e.Id, lever.Direction)),
+                NoiseLeverKind.ListenRemoved => new EngineSettingValue(0),
+                _ when lever.Direction == DenoiseDirection.Transmit => lever.Descriptor!.Default,
+                // As Return to defaults: in CW the model is the CW rule's pick.
+                _ when e.Id == "nnr" && lever.Key == "model" && CurrentGroup == NoiseModeGroup.Cw => new EngineSettingValue(0, ChooseCwModel(source).Model),
+                _ => DefaultFor(e, lever.Descriptor!),
+            }, 0);
+        }
+
+        /// <summary>The radio reports no factory level, so there is none to return to (open fact 16); nothing is written.</summary>
+        public void SayNoRadioDefault(string name) =>
+            Say(L("audio.noise_surface.defaults_radio", ("engine", name)), SpeechSubject.NoiseDefaults);
 
         /// <summary>
         /// What the layer says for an engine with no lever: the general "a switch,
@@ -942,6 +1086,35 @@ namespace JJFlexWpf
         }
 
         public void SpeakActive() => Say(ActiveSummary(), SpeechSubject.NoiseActiveSummary);
+
+        /// <summary>
+        /// An engine's name with its state, as a list's row says it (#158,
+        /// #1552): a radio engine is on or off; a computer engine is one of a
+        /// group, so it is selected or unselected, or the summary's own words
+        /// when it is chosen and not running yet. A choice kept in a group that
+        /// is off is not selected. Null for a radio engine on transmit, which
+        /// has none.
+        /// </summary>
+        public string? EngineRowText(string id, DenoiseDirection direction)
+        {
+            var e = _catalog.Find(id);
+            if (e == null) return null;
+            string name = Lexicon.Get(e.LabelKey);
+            if (e.Factory == null && e.Side != DenoiseSide.Radio) return L("audio.noise_help.row.unavailable", ("engine", name)).TrimEnd('.');
+            if (!e.Serves(direction)) return null;
+            bool transmit = direction == DenoiseDirection.Transmit;
+            if (e.Side == DenoiseSide.Radio) return ValueSubLayer.OnOffName(name, IsOn(id));
+            bool selected = transmit ? TransmitIsOn(id) : IsOn(id);
+            if (selected)
+            {
+                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
+                var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);
+                if (!transmit && _radio() is { PcAudioOn: false }) return L("audio.noise_surface.active.waiting_pc_audio", ("engine", name)).TrimEnd('.');
+                if (running != null && running.ProcessingEngineId != id) return L("audio.noise_surface.active.waiting", ("engine", name));
+            }
+            return L("leader.help.list.name_state", ("name", name),
+                ("state", L(selected ? "audio.noise_help.row.selected" : "audio.noise_help.row.unselected")));
+        }
 
         /// <summary>
         /// The two facts the summary's main levers leave out (Track E follow-up

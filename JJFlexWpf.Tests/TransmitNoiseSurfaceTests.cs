@@ -1362,7 +1362,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         Assert.Equal(Lexicon.Get("audio.noise_surface.tx.no_engine_yet", VerbosityLevel.Chatty), f.Spoken.Last);
         Assert.Equal("audio.noise_layer.tx.switches_only", f.Noise.SwitchesOnlyKey);
         string commands = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "KeyCommands.cs"));
-        Assert.Contains("PickTargetHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
+        Assert.Contains("PickTargetHint = () => keys.SomethingChosen ? \"\" : Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
         Assert.Contains("WrongAxisHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey)", commands);
     }
 
@@ -1742,7 +1742,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         var keys = LayerKeys(f);
         EnterTransmit(f, keys);
         keys.Handle(Keys.G | Keys.Control);
-        Assert.Equal(Lexicon.Get("audio.noise_surface.not_in_version", ("engine", Tx("NVIDIA NR"))), f.Spoken.Last);
+        Assert.Equal(Lexicon.Get("audio.noise_surface.not_in_version", ("engine", Tx("NVIDIA noise reduction"))), f.Spoken.Last);
         keys.Handle(Keys.Up);                                           // the arrows have no engine: it was never the cursor
         Assert.Equal(Lexicon.Get("audio.noise_surface.tx.no_engine_yet", VerbosityLevel.Chatty), f.Spoken.Last);
         f.Noise.Toggle("nvidia_afx", "test");                           // receive's twin

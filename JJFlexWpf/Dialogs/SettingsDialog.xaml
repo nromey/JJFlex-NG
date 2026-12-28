@@ -1914,7 +1914,10 @@
                          a mode, the checkbox and the two buttons act on it.
                          Every word is set from Radios/Lexicon/settings.json
                          under settings.mode_cycle, and is DRAFT. Code in
-                         SettingsDialog.ModeCycle.cs. -->
+                         SettingsDialog.ModeCycle.cs, with the checkbox above it
+                         that names the key you pressed (#778). -->
+                    <CheckBox x:Name="SpeakPressedKeysCheck" Margin="4,4,0,8"/>
+
                     <GroupBox x:Name="ModeCycleGroup" Margin="0,4,0,8">
                         <StackPanel Margin="4">
                             <TextBlock x:Name="ModeCycleIntro" TextWrapping="Wrap" Margin="0,0,0,6"/>

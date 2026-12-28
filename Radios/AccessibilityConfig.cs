@@ -199,6 +199,13 @@ namespace Radios
         public bool ReclaimStolenForeground { get; set; } = true;
 
         /// <summary>
+        /// At Chatty, name the key pressed in front of what it did (#778). On
+        /// until the operator turns it off; below Chatty it does nothing. See
+        /// <see cref="Speech.PressedKeyName"/>.
+        /// </summary>
+        public bool SpeakPressedKeys { get; set; } = true;
+
+        /// <summary>
         /// The modes the mode cycle visits, in the operator's order (see
         /// <see cref="ModeCycle"/>). Null means never set, which is the cycle
         /// as shipped (<see cref="ModeCycle.DefaultCycle"/>); an empty array is

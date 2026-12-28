@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
 using Xunit;
+using Keys = System.Windows.Forms.Keys;
 
 namespace JJFlexWpf.Tests;
 
@@ -1422,9 +1423,9 @@ public sealed class TuneKeyCarrierTests : IDisposable
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf", "MainWindow.xaml.cs"));
         int at = src.IndexOf("// 4. Route through scope-aware KeyCommands registry", StringComparison.Ordinal);
         string route = src.Substring(at, src.IndexOf("// 5. Fall through", at, StringComparison.Ordinal) - at);
-        Assert.Contains("_registryKeyIsRepeat = e.IsRepeat;", route);
-        Assert.Contains("finally { _registryKeyIsRepeat = false; }", route);
-        Assert.True(route.IndexOf("_registryKeyIsRepeat = e.IsRepeat;", StringComparison.Ordinal) < route.IndexOf("DoCommandHandler(winFormsKey)", StringComparison.Ordinal));
+        Assert.Contains("WithKeyRepeat(e.IsRepeat, () => DoCommandHandler(winFormsKey))", route);
+        Assert.Contains("_registryKeyIsRepeat = isRepeat;", src);
+        Assert.Contains("finally { _registryKeyIsRepeat = outer; }", src);
         Assert.Equal(2, src.Split("isRepeat: _registryKeyIsRepeat,").Length - 1);   // TunePressFor and ToggleTuneCarrier
         Assert.DoesNotContain(".Decide(TuneKeyClock(), isRepeat: false,", src);
     }
@@ -1798,5 +1799,59 @@ public sealed class TuneKeyCarrierTests : IDisposable
         Assert.False(r.StrandedAfterStop);
         Assert.Equal(false, r.CheckedAfterStop);
         Assert.Contains(Lexicon.Get("audio.tune.tune_off"), r.SaidAtStop);
+    }
+
+    [Theory]
+    [InlineData(Keys.T | Keys.Control | Keys.Shift, false)]
+    [InlineData(Keys.F11 | Keys.Alt, false)]
+    [InlineData(Keys.T | Keys.Control | Keys.Shift, true)]
+    [InlineData(Keys.F11 | Keys.Alt, true)]
+    [InlineData(Keys.Down, true)]
+    public void A_layer_and_its_list_can_only_stop_our_Tune(Keys chord, bool fromList)
+    {
+        RadioFor();
+        var main = OwnedWindow(new());
+        // This test inspects only the stop request. A queued SWR reading
+        // can otherwise reach the following test's speech history.
+        main.CurrentAudioConfig = new AudioOutputConfig { AnnounceSwrAfterTune = false };
+        bool presenting = false;
+        var commands = new KeyCommands(new KeyCommandContext
+        {
+            GetRigControl = () => _rig,
+            GetPower = () => true,
+            GetMainWindow = () => presenting ? null : main,
+        }, setDefault: true) { LayerWindowProbe = () => null };
+        commands.SetValues(new[] { new KeyDefType(chord, CommandValues.TuneToggle, KeyScope.Radio) },
+            KeyTypes.AllKeys, false);
+        Assert.Equal(CommandValues.TuneToggle, commands.Lookup(chord)!.KeyDef.Id);
+        Assert.True(commands.DoCommand(Keys.J | Keys.Control));
+        Assert.True(commands.DoCommand(Keys.M));
+        LayerKeyList? list = null;
+        if (fromList)
+        {
+            KeyLayerHelp.PresentationSink = model => list = model.List;
+            presenting = true; // Present inline without a dispatcher.
+            try { Assert.True(commands.DoCommand(Keys.H)); }
+            finally { presenting = false; KeyLayerHelp.PresentationSink = null; }
+            Assert.NotNull(list);
+        }
+        void Send()
+        {
+            if (list == null) Assert.True(commands.DoCommand(chord));
+            else Assert.Equal(LayerKeyList.Answer.Handled, list.Press(chord));
+        }
+        // Model our outstanding request on the disconnected rig, without starting Tune.
+        typeof(FlexBase).GetField("_tuneOnQueued", Any)!.SetValue(_rig, true);
+        typeof(FlexBase).GetField("_tuneRequested", Any)!.SetValue(_rig, true);
+        Assert.True(_rig.TuneAskedOrUp);
+        Send();
+        Assert.False(LastWriteWasOn());
+        DebounceSpent(main);
+        // Once down, a list may leave an Alt chord to normal dialog routing.
+        if (list == null) Assert.True(commands.DoCommand(chord));
+        else if (list.Press(chord) == LayerKeyList.Answer.LeaveAlone)
+            commands.DispatchFromDialogWindow(chord);
+        Assert.False(LastWriteWasOn());
+        Assert.True(commands.LiveValueLayer!.IsLive);
     }
 }

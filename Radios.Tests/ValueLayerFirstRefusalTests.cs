@@ -11,10 +11,8 @@ namespace Radios.Tests
     /// <see cref="ValueSubLayer.OfferFirst"/> runs a key as
     /// <see cref="ValueSubLayer.HandleKey(Keys)"/> does up to the point where
     /// every key the layer binds has been tried, and hands anything else back
-    /// untouched. The contrast is the point: asked with HandleKey, a layer
-    /// REFUSES a bracket it does not bind (the in-place refusal, #778b), which
-    /// on Home would swallow the filter keys. The host side is
-    /// <c>JJFlexWpf.Tests.NoiseLayerRouteTests</c>.
+    /// untouched, where HandleKey refuses it. The layer's key list asks it for
+    /// an Alt chord, which is the window's when the layer does not bind it.
     /// </summary>
     [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class ValueLayerFirstRefusalTests : IDisposable
@@ -34,11 +32,8 @@ namespace Radios.Tests
                 DescribeClosed = () => "closed",
                 // The noise layer's own bracket keys, and nothing else.
                 HostKeys = k => { if (k != Keys.OemCloseBrackets && k != Keys.OemOpenBrackets) return false; took.Add(k); return true; },
-                // As the shipped host answers on Home: a bracket acts in place
-                // elsewhere but nothing here would act on it, so it is refused.
                 PassThroughKeys = _ => false,
-                DescribeUnavailableHere = k => (k & Keys.KeyCode) is Keys.OemOpenBrackets or Keys.OemCloseBrackets
-                    ? "You can't use that filter key here." : null,
+                DescribeUnknownKey = (_, _) => "not a key here",
             };
             return ValueSubLayer.EnterForTest(def, (_, _) => { }, (_, s) => said.Add(s), s => said.Add(s), () => VerbosityLevel.Chatty);
         }
@@ -60,7 +55,7 @@ namespace Radios.Tests
             var took = new List<Keys>(); var said = new List<string>();
             var layer = Open(took, said);
             int before = said.Count;
-            foreach (var k in new[] { Keys.OemOpenBrackets | Keys.Shift, Keys.OemCloseBrackets | Keys.Control, Keys.Q })
+            foreach (var k in new[] { Keys.OemOpenBrackets | Keys.Shift, Keys.OemCloseBrackets | Keys.Control, Keys.C | Keys.Alt, Keys.F1, Keys.Q })
             {
                 Assert.Equal(ValueLayerKeyResult.PassThrough, layer.OfferFirst(k));
                 Assert.True(layer.IsLive);
@@ -68,10 +63,9 @@ namespace Radios.Tests
             Assert.Equal(before, said.Count);   // nothing refused, nothing said
             Assert.Empty(took);
 
-            // The contrast: the same bracket asked the ordinary way is refused
-            // and consumed, which is why Home must not simply ask HandleKey first.
+            // The contrast: the same bracket asked the ordinary way is refused and consumed.
             Assert.Equal(ValueLayerKeyResult.Handled, layer.HandleKey(Keys.OemOpenBrackets | Keys.Shift));
-            Assert.Contains("You can't use that filter key here.", said);
+            Assert.Contains("not a key here", said);
         }
     }
 }

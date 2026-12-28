@@ -189,7 +189,7 @@ public partial class CycleFieldControl : UserControl
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (HandleKey(e.Key)) e.Handled = true;
+        if (HandleKey(e.Key, e.IsRepeat)) e.Handled = true;
     }
 
     /// <summary>
@@ -200,6 +200,9 @@ public partial class CycleFieldControl : UserControl
     /// the field, so the other users of this control do not move.
     /// </summary>
     public Func<Key, bool>? KeyFirst { get; set; }
+
+    /// <summary>True while <see cref="KeyFirst"/> is asked about a key held down rather than pressed (#1542).</summary>
+    public bool KeyIsRepeat { get; private set; }
 
     /// <summary>
     /// True when the value only shows something set elsewhere (Home's Band
@@ -213,8 +216,9 @@ public partial class CycleFieldControl : UserControl
     public bool ValueReadOnly { get; set; }
 
     /// <summary>The key handling itself, separate from the event so it can be driven without a window. True when the key was the field's.</summary>
-    internal bool HandleKey(Key key)
+    internal bool HandleKey(Key key, bool isRepeat = false)
     {
+        KeyIsRepeat = isRepeat;
         if (KeyFirst?.Invoke(key) == true) return true;
         if (_options.Length == 0) return false;
 

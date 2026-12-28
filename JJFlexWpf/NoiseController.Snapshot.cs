@@ -349,7 +349,7 @@ namespace JJFlexWpf
             // A sibling observation belongs to the slice it was seen on.
             if (_readingSlice != null) RetireSiblingNotice("the radio now reads another slice");
             _switchShadow.Clear();
-            _levelShadow.Clear();
+            ClearLevelAnswers();
             _readingSlice = now;
             if (_live is { } snap && !ReferenceEquals(now, snap.SliceIdentity)) ReadRadioPart(snap);
         }

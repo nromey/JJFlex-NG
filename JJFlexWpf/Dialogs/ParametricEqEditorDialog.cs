@@ -197,6 +197,16 @@ namespace JJFlexWpf
             return Write(s, Lexicon.Get("audio.eq.field_value", ("field", FieldName(Current)), ("value", FieldValue(b, Current))));
         }
 
+        /// <summary>What a typed number may be on the field the cursor is on (#778); null for the kind, a gain this kind does not use, or no band.</summary>
+        internal (double Min, double Max, bool Decimals)? TypedRange =>
+            CurrentBand(_read()) is not { } b ? null : Current switch
+            {
+                Field.Frequency => (MinFrequencyHz, MaxFrequencyHz, false),
+                Field.Gain when ParametricEqKinds.UsesGain(b.Kind) => (MinGainDb, MaxGainDb, true),
+                Field.Q => (JJPortaudio.BiquadCoefficients.MinQ, JJPortaudio.BiquadCoefficients.MaxQ, true),
+                _ => null,
+            };
+
         /// <summary>Set one field of the current band to a value (the editor's fields).</summary>
         public string Set(Field field, double value)
         {
@@ -216,6 +226,15 @@ namespace JJFlexWpf
             s.PresetId = "";
             return Write(s, Lexicon.Get("audio.eq.field_value", ("field", FieldName(field)), ("value", FieldValue(b, field))));
         }
+
+        /// <summary>The field the cursor is on, back to what an added band has.</summary>
+        public string ReturnFieldToDefault() => Current switch
+        {
+            Field.Kind => Set(Field.Kind, ParametricEqKinds.All.ToList().IndexOf(ParametricEqKinds.Peaking)),
+            Field.Frequency => Set(Field.Frequency, 1000),
+            Field.Gain => Set(Field.Gain, 0),
+            _ => Set(Field.Q, 1),
+        };
 
         /// <summary>Add a band after the current one: a bell at 1 kHz, 0 dB, Q 1, which changes nothing until it is moved.</summary>
         public string AddBand()

@@ -216,7 +216,9 @@ Public Class ShellForm
 
         ' Let DoCommandHandler try first (scope-aware key routing)
         If WpfContent?.DoCommandHandler IsNot Nothing Then
-            If WpfContent.DoCommandHandler(keyData) Then
+            ' Bit 30 is the previous key state in WM_KEYDOWN and WM_SYSKEYDOWN.
+            Dim repeated = (msg.LParam.ToInt64() And &H40000000L) <> 0
+            If WpfContent.WithKeyRepeat(repeated, Function() WpfContent.DoCommandHandler(keyData)) Then
                 JJTrace.Tracing.TraceLine("KEYROUTE shell.ProcessCmdKey key=" & keyData.ToString() & " CLAIMED by DoCommandHandler")
                 Return True
             End If
@@ -392,6 +394,10 @@ Public Class ShellForm
                               " hMenu=0x" & m.LParam.ToInt64().ToString("X"))
         ElseIf m.Msg = WM_SYSCOMMAND AndAlso (m.WParam.ToInt64() And &HFFF0) = SC_KEYMENU Then
             JJTrace.Tracing.TraceLine("KEYROUTE shell.WM_SYSCOMMAND SC_KEYMENU char=" & m.LParam.ToInt64().ToString())
+            ' #778: a bare Alt or F10 asks for the menu bar here, with no key for
+            ' a JJ key layer to refuse on the way. With a layer open on Home the
+            ' layer refuses it and the bar stays shut, as for Alt and a letter.
+            If JJFlexWpf.KeyCommands.ALiveLayerRefusesTheMenuBar() Then Return
         End If
 
         ' Track native menu loop entry/exit for safe focus return.

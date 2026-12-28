@@ -611,8 +611,22 @@ Friend Class LogEntry
         Next
     End Sub
 
+    ' WinForms drops the previous key state when building KeyEventArgs.
+    ' Read it from the same key message before the field gets KeyDown.
+    Private repeatedKeyDown As Boolean
+    Protected Overrides Function ProcessKeyPreview(ByRef m As Message) As Boolean
+        If m.Msg = &H100 OrElse m.Msg = &H104 Then
+            repeatedKeyDown = (m.LParam.ToInt64() And &H40000000L) <> 0
+        End If
+        Return MyBase.ProcessKeyPreview(m)
+    End Function
+
     Private Sub handleKeyDown(ByVal Sender As System.Object, ByVal e As System.Windows.Forms.KeyEventArgs)
         If e.Handled Then
+            Return
+        End If
+        If myCommands.StopLayerTune(e.KeyData) Then
+            e.SuppressKeyPress = True
             Return
         End If
         If Not (e.Alt Or e.Shift) Then
@@ -644,7 +658,7 @@ Friend Class LogEntry
             End Select
         End If
         If Not e.Handled Then
-            e.SuppressKeyPress = myCommands.DoCommand(e.KeyData)
+            e.SuppressKeyPress = myCommands.WithKeyRepeat(repeatedKeyDown, Function() myCommands.DoCommand(e.KeyData))
             GotoCommand()
         End If
     End Sub

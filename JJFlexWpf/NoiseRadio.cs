@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Radios;
 
 namespace JJFlexWpf
@@ -42,6 +43,10 @@ namespace JJFlexWpf
         /// <summary>The radio's current level (for the one unreported level, NR Filter's, only what this session wrote, or zero).</summary>
         int ReadLevel(DenoiseEngineEntry engine);
         void WriteLevel(DenoiseEngineEntry engine, int level);
+        /// <summary>Delay before looking for a correction. Zero for synchronous radios.</summary>
+        int LevelAnswerMs => 0;
+        /// <summary>The queue marker for the last write. Capture it before another engine writes.</summary>
+        Task<bool> LevelWriteDrain => Task.FromResult(true);
         /// <summary>Why a write of this capability would be refused, hardware first, then the licence; null when it is open.</summary>
         string? CapabilityRefusal(RadioCapability capability);
         /// <summary>Whether the capability is shut on this radio (for the marker on a menu row or list entry).</summary>
@@ -94,7 +99,15 @@ namespace JJFlexWpf
         public bool ReadSwitch(DenoiseEngineEntry engine) => engine.ReadRadio?.Invoke(_rig) == FlexBase.OffOnValues.on;
         public void WriteSwitch(DenoiseEngineEntry engine, bool on) => engine.WriteRadio?.Invoke(_rig, on ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off);
         public int ReadLevel(DenoiseEngineEntry engine) => engine.Level?.Read(_rig) ?? 0;
-        public void WriteLevel(DenoiseEngineEntry engine, int level) => engine.Level?.Write(_rig, level);
+        public void WriteLevel(DenoiseEngineEntry engine, int level)
+        {
+            engine.Level?.Write(_rig, level);
+            LevelWriteDrain = _rig.DrainCommandQueueAsync(TimeSpan.FromSeconds(2));
+        }
+
+        public int LevelAnswerMs => 120;
+        public Task<bool> LevelWriteDrain { get; private set; } = Task.FromResult(false);
+
         public string? CapabilityRefusal(RadioCapability capability) => _rig.CapabilityWriteRefusal(capability);
         public bool CapabilityClosed(RadioCapability capability) => _rig.CapabilityIsClosedOnThisRadio(capability);
         public bool ClosedByHardware(RadioCapability capability) => _rig.CapabilityClosedReason(capability) == CapabilityBlock.Hardware;

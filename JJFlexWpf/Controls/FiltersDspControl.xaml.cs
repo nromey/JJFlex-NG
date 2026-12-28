@@ -233,13 +233,13 @@ public partial class FiltersDspControl : UserControl
         RFGainBox.Increment = 10;
 
         // Noise Reduction level
-        NRLevelBox.LowValue = 0;
-        NRLevelBox.HighValue = 100;
+        NRLevelBox.LowValue = Radios.FlexBase.NoiseReductionValueMin;
+        NRLevelBox.HighValue = Radios.FlexBase.NoiseReductionValueMax;
         NRLevelBox.Increment = 1;
 
         // ANF level
-        ANFLevelBox.LowValue = 0;
-        ANFLevelBox.HighValue = 100;
+        ANFLevelBox.LowValue = Radios.FlexBase.AutoNotchLevelMin;
+        ANFLevelBox.HighValue = Radios.FlexBase.AutoNotchLevelMax;
         ANFLevelBox.Increment = 1;
 
         // NB level

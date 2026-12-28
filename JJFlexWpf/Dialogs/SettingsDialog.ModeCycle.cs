@@ -10,7 +10,8 @@ namespace JJFlexWpf.Dialogs
 {
     /// <summary>
     /// Settings → Notifications → Mode Cycle: which modes Alt+M and
-    /// Alt+Shift+M step through, in the operator's order.
+    /// Alt+Shift+M step through, in the operator's order. And, just before it,
+    /// whether Chatty names the key you pressed (#778).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -61,6 +62,10 @@ namespace JJFlexWpf.Dialogs
         /// <summary>Fill the section from the saved cycle. Called once, from the constructor.</summary>
         private void InitializeModeCycle()
         {
+            SpeakPressedKeysCheck.Content = Lexicon.Get("settings.pressed_keys.check");
+            AutomationProperties.SetName(SpeakPressedKeysCheck, Lexicon.Get("settings.pressed_keys.check"));
+            SpeakPressedKeysCheck.IsChecked = AccessibilityConfig.Current.SpeakPressedKeys;
+
             // DRAFT PROSE: every settings.mode_cycle string, awaiting Noel.
             ModeCycleGroup.Header = Lexicon.Get("settings.mode_cycle.header");
             AutomationProperties.SetName(ModeCycleGroup, Lexicon.Get("settings.mode_cycle.header"));
@@ -87,9 +92,14 @@ namespace JJFlexWpf.Dialogs
             ModeCycleList.Loaded += (_, _) => MergeRadioModes();
         }
 
-        /// <summary>Write the edited cycle into the operator's config, on OK or Apply.</summary>
+        /// <summary>
+        /// Write the edited cycle into the operator's config, on OK or Apply,
+        /// and the pressed-key choice, which the commit's own save writes after
+        /// this (<see cref="AccessibilityConfig.SaveChoices"/>).
+        /// </summary>
         private void CommitModeCycle()
         {
+            AccessibilityConfig.Current.SpeakPressedKeys = SpeakPressedKeysCheck.IsChecked == true;
             if (_modeCycleIn.SequenceEqual(_modeCycleAtOpen, StringComparer.OrdinalIgnoreCase)) return;
             // Into the file start-up reads, not only the per-radio folder the
             // dialog saves the rest of this object to (see ChooseModeCycle).
@@ -159,7 +169,7 @@ namespace JJFlexWpf.Dialogs
                 : Lexicon.Get(notInMenu.Count == 1
                         ? (onRadio ? "settings.mode_cycle.menu_note_radio_except" : "settings.mode_cycle.menu_note_except")
                         : (onRadio ? "settings.mode_cycle.menu_note_radio_except_many" : "settings.mode_cycle.menu_note_except_many"),
-                    ("modes", JoinModes(notInMenu)));
+                    ("modes", JoinModes(notInMenu.Select(ModeWords.Spoken).ToList())));
         }
 
         /// <summary>"DSB", "DSB and RTTY", "A, B and C".</summary>
@@ -200,7 +210,7 @@ namespace JJFlexWpf.Dialogs
                             inCycle
                                 ? (unavailable ? "settings.mode_cycle.row_in_unavailable" : "settings.mode_cycle.row_in")
                                 : (unavailable ? "settings.mode_cycle.row_out_unavailable" : "settings.mode_cycle.row_out"),
-                            ("mode", m)),
+                            ("mode", ModeWords.Spoken(m))),
                         Tag = m,
                     });
                 }
@@ -281,7 +291,7 @@ namespace JJFlexWpf.Dialogs
             // not read out by itself; say where the mode went.
             ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.mode_cycle.moved",
-                    ("mode", mode), ("position", to + 1), ("count", _modeCycleIn.Count)),
+                    ("mode", ModeWords.Spoken(mode)), ("position", to + 1), ("count", _modeCycleIn.Count)),
                 Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode cycle"));
 

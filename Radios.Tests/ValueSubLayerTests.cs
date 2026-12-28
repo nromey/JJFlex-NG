@@ -46,7 +46,7 @@ namespace Radios.Tests
         /// fine-step sentence is wired by neither: the tuning layer's Shift
         /// arrows tune, and the band layer has no fine step. That count stays 3.
         /// </summary>
-        private const int ShippedLayerCount = 5;
+        private const int ShippedLayerCount = 6;
 
         private readonly RadioConfigStaticsScope _scope = new(nameof(ValueSubLayerTests));
 
@@ -408,14 +408,69 @@ namespace Radios.Tests
 
         [Theory]
         [InlineData(Keys.F4 | Keys.Alt)]
-        [InlineData(Keys.F1)]
         [InlineData(Keys.V | Keys.Control | Keys.Shift)]
-        public void Single_system_and_whitelisted_chords_pass_through_and_the_layer_stays(Keys k)
+        public void Single_the_windows_own_key_and_whitelisted_chords_pass_through_and_the_layer_stays(Keys k)
         {
             var (h, rig) = OpenSingle(40, VerbosityLevel.Terse);
             Assert.Equal(ValueLayerKeyResult.PassThrough, h.Layer.HandleKey(k));
             Assert.True(h.Layer.IsLive);
             Assert.Empty(rig.Writes);
+        }
+
+        [Theory]
+        [InlineData(Keys.F1)]
+        [InlineData(Keys.F1 | Keys.Control)]
+        [InlineData(Keys.T | Keys.Alt)]                     // the Tools menu: how Noel met it
+        [InlineData(Keys.F | Keys.Alt)]
+        [InlineData(Keys.OemOpenBrackets | Keys.Alt)]
+        [InlineData(Keys.C | Keys.Alt | Keys.Shift)]
+        public void Audio_help_and_the_Alt_keys_are_refused_with_the_layer_still_open(Keys k)
+        {
+            // Noel, 2026-10-21 20:50: "I'd drop alt and f1 as well, I don't see
+            // a need for either." The test this replaces pinned the older answer.
+            var (h, rig) = OpenAudio(VerbosityLevel.Chatty);
+            h.Layer.HandleKey(Keys.M);
+            int said = h.Said.Count;
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(k));
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal(30, rig.Mic);
+            Assert.Equal(said + 1, h.Said.Count);   // the plain line, or the near miss
+        }
+
+        [Fact]
+        public void The_menu_bar_asked_for_with_Alt_alone_is_refused_and_the_layer_stays()
+        {
+            var (h, rig) = OpenAudio(VerbosityLevel.Chatty);
+            h.Layer.HandleKey(Keys.M);
+            h.Layer.RefuseMenuBar();
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal(NotAKeyInAudio, h.LastSaid);
+            Assert.Equal(30, rig.Mic);
+
+            // The road to it: Windows turns a bare Alt into SC_KEYMENU, which
+            // no key handler sees, so the window asks there.
+            Assert.Contains("ALiveLayerRefusesTheMenuBar()", ReadSource("BridgeForm.vb"));
+        }
+
+        [Fact]
+        public void A_zero_after_a_refused_digit_is_refused_and_a_zero_on_its_own_still_jumps()
+        {
+            var (h, rig) = OpenAudio(VerbosityLevel.Chatty);
+            h.Layer.HandleKey(Keys.P);                                // pan, whose 0 is the centre
+            h.Layer.HandleKey(Keys.Right);
+            int moved = rig.Pan[rig.Slice];
+            Assert.NotEqual(50, moved);
+
+            h.Layer.HandleKey(Keys.D7);
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(Keys.D0));
+            Assert.Equal(moved, rig.Pan[rig.Slice]);
+            h.Layer.HandleKey(Keys.D0);                               // 700 is still one number
+            Assert.Equal(moved, rig.Pan[rig.Slice]);
+            Assert.True(h.Layer.IsLive);
+
+            h.Layer.HandleKey(Keys.Right);                            // any other key ends it
+            h.Layer.HandleKey(Keys.D0);
+            Assert.Equal(50, rig.Pan[rig.Slice]);
         }
 
         [Fact]
@@ -521,8 +576,7 @@ namespace Radios.Tests
         private static bool InPlaceChord(Keys k)
         {
             Keys code = k & Keys.KeyCode, mods = k & Keys.Modifiers;
-            if (code == Keys.Space) return mods == Keys.Control || mods == Keys.Shift;
-            return code == Keys.OemOpenBrackets || code == Keys.OemCloseBrackets;
+            return code == Keys.Space && (mods == Keys.Control || mods == Keys.Shift);
         }
 
         private const string NotAKeyInAudio = "Not a key in the Audio layer. Press H to list available keys for this layer.";
@@ -699,8 +753,8 @@ namespace Radios.Tests
                 DescribeFineStep = () => Lexicon.Get("audio.value_layer.fine_step"),
                 // #778b: the shipped hosts' ActsInPlaceInsideALayer — the
                 // verbosity cycle from the registry (Ctrl+Shift+V by default)
-                // and KeyCommands.IsInPlaceChord: Ctrl+Space, Shift+Space and
-                // the brackets in every form. JJFlexWpf.Tests'
+                // and KeyCommands.IsInPlaceChord: Ctrl+Space and Shift+Space.
+                // JJFlexWpf.Tests'
                 // ValueLayerRoutingTests drive the real one.
                 PassThroughKeys = k => k == (Keys.V | Keys.Control | Keys.Shift) || InPlaceChord(k),
                 HostKeys = k =>
@@ -1616,19 +1670,11 @@ namespace Radios.Tests
         [Theory]
         [InlineData(Keys.Control | Keys.Space)]                  // hold to talk
         [InlineData(Keys.Shift | Keys.Space)]                    // transmit lock, which also unlocks
-        [InlineData(Keys.OemOpenBrackets)]                       // the bracket filter keys,
-        [InlineData(Keys.OemCloseBrackets)]                      // every form the app binds
-        [InlineData(Keys.OemOpenBrackets | Keys.Shift)]
-        [InlineData(Keys.OemCloseBrackets | Keys.Shift)]
-        [InlineData(Keys.OemOpenBrackets | Keys.Control)]
-        [InlineData(Keys.OemCloseBrackets | Keys.Control)]
-        [InlineData(Keys.OemOpenBrackets | Keys.Control | Keys.Shift)]   // TX filter low edge, a registry row
         [InlineData(Keys.V | Keys.Control | Keys.Shift)]         // the verbosity cycle
         public void Audio_a_key_that_acts_in_place_travels_on_and_the_layer_stays(Keys chord)
         {
-            // #778 ruling 2, as filed (to confirm at the radio): push to talk,
-            // the transmit lock and the bracket filter keys keep working inside
-            // a layer because they do not leave it. The main window handles
+            // #778 ruling 2: push to talk and the transmit lock keep working
+            // inside a layer because they do not leave it. The main window handles
             // them in branches the registry never lists, which is how #778's
             // first round came to swallow push to talk (Codex, B1). The host
             // names them; the engine lets them go UNCONSUMED with the layer
@@ -1646,6 +1692,25 @@ namespace Radios.Tests
             // Still the layer it was.
             h.Layer.HandleKey(Keys.Up);
             Assert.Equal(40, rig.Mic);
+        }
+
+        [Theory]
+        [InlineData(Keys.OemOpenBrackets)]
+        [InlineData(Keys.OemCloseBrackets | Keys.Shift)]
+        [InlineData(Keys.OemOpenBrackets | Keys.Control)]
+        [InlineData(Keys.OemCloseBrackets | Keys.Alt)]
+        [InlineData(Keys.OemOpenBrackets | Keys.Control | Keys.Shift)]
+        [InlineData(Keys.OemCloseBrackets | Keys.Control | Keys.Alt)]
+        public void Audio_a_bracket_is_refused_and_never_travels_on_to_the_filter(Keys chord)
+        {
+            // Noel, 2026-10-21 06:37: "a random layer shouldn't do filters."
+            // Until 2026-12-27 a bracket here went on to the main window.
+            var (h, rig) = OpenAudio(VerbosityLevel.Chatty);
+            h.Layer.HandleKey(Keys.M);
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(chord));
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal(30, rig.Mic);
+            Assert.Equal(NotAKeyInAudio, h.LastSaid);
         }
 
         [Theory]
@@ -1707,15 +1772,12 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void A_layer_that_binds_a_bracket_itself_takes_it_ahead_of_the_in_place_list()
+        public void A_layer_that_binds_a_key_itself_takes_it_ahead_of_the_in_place_list()
         {
-            // Noel, 14:36: brackets move the filter inside a layer unless the
-            // layer claims them itself; the planned mode layer uses them for
-            // next and previous mode. "A layer's own key always wins." So the
-            // host's in-place list is asked only after every key the layer
-            // binds. A two-target layer selecting by [ and ] stands in for the
-            // mode layer; the host names the brackets as in place, exactly as
-            // the shipped hosts do.
+            // Noel, 14:36: "A layer's own key always wins." So the host's
+            // in-place list is asked only after every key the layer binds. A
+            // two-target layer selecting by [ and ] stands in; its host names
+            // every bracket as in place, which no shipped host does any more.
             var h = new Harness { Verbosity = VerbosityLevel.Chatty };
             int a = 1, b = 2;
             h.Open(new ValueSubLayerDefinition
@@ -1732,7 +1794,7 @@ namespace Radios.Tests
                             Axes = ValueLayerAxes.UpDown, Number = v => "next " + v },
                 },
                 DescribeClosed = () => "Mode layer closed",
-                PassThroughKeys = InPlaceChord,
+                PassThroughKeys = k => (k & Keys.KeyCode) is Keys.OemOpenBrackets or Keys.OemCloseBrackets,
             });
 
             Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(Keys.OemCloseBrackets));
@@ -1841,7 +1903,8 @@ namespace Radios.Tests
             //   - Escape stops an in-flight voice message, and cancels
             //     filter-edge mode and RIT/XIT scale-adjust.
             //   - The bracket filter keys, bare, Shift and Ctrl, go to
-            //     FreqOutHandlers.HandleFilterHotkey.
+            //     FreqOutHandlers.HandleFilterHotkey, unless a layer is open:
+            //     then they are the layer's (#778).
             //   - Shift+Space toggles the transmit lock (and UNLOCKS it).
             //   - Ctrl+Space is hold-to-talk; Escape while transmitting unkeys.
             //   - Then step 4, the registry dispatch, which is where the main
@@ -2911,7 +2974,8 @@ namespace Radios.Tests
             // duplicate builder Track I wrote is gone (#524).
             // Present takes the layer's gating since #741, so the list window
             // lifts the keys this radio cannot use as the spoken form does.
-            Assert.Contains("KeyLayerHelp.Present(context, lifted)", source);
+            // Since #158 it also takes the live layer, so the list can work its keys.
+            Assert.Contains("KeyLayerHelp.Present(context, lifted, layer == null ? null : new LayerListHost(this, layer, context))", source);
             Assert.Contains("Dialogs.KeyExplorerDialog.Open(context)", source);
             Assert.Contains("KeyLayerHelp.SpokenList(KeyInventory.AudioLayerContext)", source);
             Assert.Contains("KeyLayerHelp.SpokenList(KeyInventory.FilterLayerContext)", source);
@@ -2964,8 +3028,7 @@ namespace Radios.Tests
             Assert.Contains("return row != null ? InPlaceVerdict.ActsHere : InPlaceVerdict.NotFromHere;", source);
             Assert.DoesNotContain("_layerKeyFromDialog", source);
             Assert.Equal(ShippedLayerCount, Regex.Matches(source, @"DescribeUnavailableHere = LayerKeyUnavailableHere,").Count);
-            Assert.Contains("return mods == Keys.Control || mods == Keys.Shift;", source);
-            Assert.Contains("return code == Keys.OemOpenBrackets || code == Keys.OemCloseBrackets;", source);
+            Assert.Contains("return code == Keys.Space && (mods == Keys.Control || mods == Keys.Shift);", source);
             Assert.Equal(3, Regex.Matches(source, @"DescribeFineStep = LayerFineStep,").Count);
 
             foreach (string key in new[]
@@ -2976,7 +3039,6 @@ namespace Radios.Tests
                 "audio.value_layer.fine_step",
                 "audio.value_layer.ptt_not_here",
                 "audio.value_layer.lock_not_here",
-                "audio.value_layer.bracket_not_here",
                 "audio.audio_layer.entered",
                 "audio.audio_layer.entered_on_pan",
                 "audio.audio_layer.closed",
@@ -3164,7 +3226,7 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void On_the_main_window_push_to_talk_and_the_brackets_are_handled_before_any_layer_is_asked()
+        public void On_the_main_window_push_to_talk_is_handled_before_any_layer_is_asked()
         {
             // #778b, the routing fact under ruling 2. The main window is a
             // UserControl hosted in the shell's ElementHost, NOT a Window, so
@@ -3172,8 +3234,9 @@ namespace Radios.Tests
             // dialog (KeyCommands.AnyWindowPreviewKeyDown) is never on its
             // route. There the layer is first asked at step 4 of
             // MainWindow_PreviewKeyDown, the registry dispatch, and push to
-            // talk, the transmit lock, Escape while transmitting and the
-            // bracket filter keys are all handled at steps 2 and 3, before it.
+            // talk, the transmit lock and Escape while transmitting are all
+            // handled at step 3, before it. (The bracket filter keys are at step
+            // 2, which asks an open layer first since #778.)
             // So on Home those keys reach MainWindow's handlers with the layer
             // untouched. The engine's PassThrough for them (the theory above)
             // is what keeps them working everywhere else: a dialog, Logging
@@ -3516,10 +3579,12 @@ namespace Radios.Tests
         public void Only_the_dialog_window_handlers_pass_the_dialog_route_and_the_verdict_does_not_ask_it()
         {
             // #778b, Codex F1 (round two) and B2 (round three). Which route a
-            // press comes by is the fromDialog argument: exactly two call sites
-            // pass true, both reached only from the Window class handlers
+            // press comes by is the fromDialog argument. Three call sites pass
+            // true: two reached only from the Window class handlers
             // (AnyWindowPreviewKeyDown and DispatchFromDialogWindow), which never
-            // run for the main window, a UserControl in the shell's ElementHost.
+            // run for the main window, a UserControl in the shell's ElementHost;
+            // and the layer's key list, itself a window, for a key pressed in it
+            // (LayerListHost, #158).
             // The shell, the main window and the WinForms log form all call the
             // public one-argument DoCommand, which is fromDialog: false. Round
             // two decided "acts in place" from that flag, and the log form made
@@ -3527,9 +3592,10 @@ namespace Radios.Tests
             // three the verdict does not ask the route at all; this pin records
             // who is on which route so nobody is tempted to bring it back.
             string commands = ReadSource("JJFlexWpf/KeyCommands.cs");
-            Assert.Equal(2, Regex.Matches(commands, @"fromDialog: true\)").Count);
+            Assert.Equal(3, Regex.Matches(commands, @"fromDialog: true\)").Count);
+            Assert.Contains(": _owner.DoCommand(chord, fromDialog: true));", commands);
             Assert.Contains("public bool DoCommand(Keys k) => DoCommand(k, fromDialog: false);", commands);
-            Assert.Contains("if (kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true))", commands);
+            Assert.Contains("if (kc.WithKeyRepeat(e.IsRepeat, () => kc.DoCommand(WpfKeyConverter.ToWinFormsKeys(e), fromDialog: true)))", commands);
             Assert.Contains("return DoCommand(k, fromDialog: true);", commands);
 
             foreach (string file in new[] { "BridgeForm.vb", "ApplicationEvents.vb", "LogEntry.vb", "JJFlexWpf/MainWindow.xaml.cs" })

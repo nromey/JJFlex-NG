@@ -818,7 +818,7 @@ namespace JJFlexWpf
             if (lever.Key == "model") key = on ? "audio.noise_surface.tx.lever_model" : "audio.noise_surface.lever_choice_off";
             else if (lever.Descriptor is { Kind: EngineSettingKind.Choice }) key = on ? "audio.noise_surface.lever_choice" : "audio.noise_surface.lever_choice_off";
             else key = on ? "audio.noise_surface.lever" : "audio.noise_surface.lever_off";
-            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", leverName.ToLowerInvariant()), ("value", value)), SpeechSubject.TransmitNoiseLevel);
+            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", LeverAfterEngine(Lexicon.Get(e.LabelKey), leverName)), ("value", value)), SpeechSubject.TransmitNoiseLevel);
         }
 
         /// <summary>Whether an engine's Advanced levers are revealed in a direction (remembered per engine and direction).</summary>

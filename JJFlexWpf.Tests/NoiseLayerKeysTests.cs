@@ -26,11 +26,16 @@ public sealed class NoiseLayerKeysTests
         {
             var row = rows.SingleOrDefault(r => Radios.LeaderChordParser.TryParseChord(r.KeyDisplay, out var k) && k == chord);
             Assert.True(row != null, "no inventory row for " + KeyManifest.FormatKey(chord) + " (" + id + ")");
-            // The description is the engine's name and the action, nothing more.
-            Assert.Equal(Lexicon.Get(new DenoiseEngineCatalog().Find(id)!.LabelKey) + " on or off", row!.Description);
-            Assert.Contains("on or off", row.Description);
+            // The description is the engine's name and the action, nothing more
+            // (#1552's approved rows): a radio engine is a switch, a computer
+            // engine is one of a group.
+            var engine = new DenoiseEngineCatalog().Find(id)!;
+            string kind = engine.Factory == null && engine.Side == DenoiseSide.Pc ? "unavailable"
+                : engine.Side == DenoiseSide.Radio ? "switch" : "group_member";
+            Assert.Equal(Lexicon.Get($"audio.noise_help.row.{kind}", ("engine", Lexicon.Get(engine.LabelKey))), row!.Description);
         }
-        int engineRows = rows.Count(r => r.Description.EndsWith(" on or off", StringComparison.Ordinal));
+        int engineRows = rows.Count(r => new[] { ", on or off.", ", select or clear.", ", unavailable in this version." }
+            .Any(tail => r.Description.EndsWith(tail, StringComparison.Ordinal)));
         Assert.Equal(NoiseLayerKeys.EngineKeys.Count, engineRows);
     }
 

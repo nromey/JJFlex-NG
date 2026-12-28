@@ -8,7 +8,7 @@ namespace JJFlexWpf
     /// The noise layer's keys (Sprint 49 Track E, E7): which key does what,
     /// as data, and the one handler that sends each to <see cref="NoiseController"/>.
     /// The layer engine asks this through <c>HostKeys</c> and
-    /// <c>ShiftAltKeys</c>; nothing here re-implements a rule the controller
+    /// <c>AltKeys</c>; nothing here re-implements a rule the controller
     /// owns, so a key and its menu row say the same sentence by construction.
     /// </summary>
     /// <remarks>
@@ -18,15 +18,15 @@ namespace JJFlexWpf
     /// jumps to a slice (the host's, not this class's), and Shift with Alt is
     /// the rest. NO plain Alt chord is claimed: Noel ruled 2026-11-07 21:07 to
     /// 21:08 that the four Alt keys the design proposed move to Shift+Alt, so
-    /// Alt+A (AM), Alt+F (FM), Alt+R and Alt+brackets keep passing through
-    /// exactly as they do in every other layer, Alt+F4 included.
+    /// Alt+A, Alt+F, Alt+R and Alt+brackets are refused here exactly as they
+    /// are in every other layer; Alt+F4 is the window's.
     /// </para>
     /// <para>
     /// <b>T switches the layer's direction</b> (ruled 2026-11-07, question 6:
     /// "t is fine, if, when we use it (in operation) it sucks we can add a
     /// layer"; built in Sprint 49 Track H2). After T the same Ctrl letters act
     /// on the transmit chain, and so do the arrows, Tab, Space, the brackets,
-    /// 0, the favourite and defaults keys and the preset brackets, until T
+    /// 0, Backspace, the favourite and defaults keys and the preset brackets, until T
     /// again or the layer closes. In the transmit direction a radio letter and
     /// Captured noise's Ctrl+S do nothing and say so (part seven).
     /// </para>
@@ -57,6 +57,9 @@ namespace JJFlexWpf
 
         /// <summary>Return the engine last touched to its defaults (Noel, 21:08).</summary>
         public const Keys DefaultsKey = Keys.R | Keys.Shift | Keys.Alt;
+
+        /// <summary>Return the one level the arrows are on to its default (#1553, Noel 2026-12-27 11:05).</summary>
+        public const Keys DefaultLevelKey = Keys.Back;
 
         /// <summary>Step to the next preset (Noel, 21:08).</summary>
         public const Keys NextPresetKey = Keys.OemCloseBrackets | Keys.Shift | Keys.Alt;
@@ -153,7 +156,7 @@ namespace JJFlexWpf
             [Keys.G | Keys.Control] = "nvidia_afx",
         };
 
-        /// <summary>The Shift+Alt chords this layer takes. Every other Alt chord passes through.</summary>
+        /// <summary>The Shift+Alt chords this layer takes. Every other Alt chord but Alt+F4 is refused.</summary>
         public static readonly IReadOnlyList<Keys> ShiftAltChords = new[]
         {
             LegacyAutoNotchKey, FavouriteKey, DefaultsKey, NextPresetKey, PreviousPresetKey, LearnRoomKey,
@@ -170,11 +173,36 @@ namespace JJFlexWpf
             _tone = tone;
         }
 
-        /// <summary>Is this a Shift+Alt chord the layer takes? Asked by the engine before its Alt pass-through.</summary>
+        /// <summary>Is this a Shift+Alt chord the layer takes? Asked by the engine before it refuses an Alt chord.</summary>
         public bool HandleShiftAlt(Keys k)
         {
             if (Array.IndexOf((Keys[])ShiftAltChords, k) < 0) return false;
             return Handle(k);
+        }
+
+        /// <summary>
+        /// A switch's name with its state, for the key list's rows (#158): an
+        /// engine as <see cref="NoiseController.EngineRowText"/> says it, every
+        /// other switch on or off. Null when the chord is no switch, when the
+        /// radio has not said, and for a transmit stage while the layer is on
+        /// receive, where the key changes nothing.
+        /// </summary>
+        public string? StatedName(Keys k, string name)
+        {
+            var side = _noise.LayerDirection;
+            bool transmit = side == Radios.DenoiseDirection.Transmit;
+            if (EngineKeys.TryGetValue(k, out string? id)) return _noise.EngineRowText(id, side);
+            bool? on = k switch
+            {
+                EqualizerKey => _noise.EqualizerOn(side),
+                RadioEqualizerKey => _noise.RadioEqualizerOn(side),
+                DeEsserKey => transmit ? _noise.DeEsserOn : null,
+                CompressorKey => transmit ? _noise.CompressorOn : null,
+                LimiterKey => transmit ? _noise.LimiterOn : null,
+                ProcessorHandoffKey => transmit ? _noise.ProcessorHandoffSetting : null,
+                _ => null,
+            };
+            return on is bool state ? Radios.ValueSubLayer.OnOffName(name, state) : null;
         }
 
         /// <summary>One key. True when the layer acted on it.</summary>
@@ -210,6 +238,7 @@ namespace JJFlexWpf
                 case Keys.D0: if (transmit) _noise.TransmitComputerOffAndBack(Source); else _noise.ComputerOffAndBack(Source); return true;
                 case FavouriteKey: WithCurrent(id2 => _noise.ToggleFavourite(id2, Source, _noise.LayerDirection)); return true;
                 case DefaultsKey: WithCurrent(id2 => { if (transmit) _noise.TransmitReturnToDefaults(id2, Source); else _noise.ReturnToDefaults(id2, Source); }); return true;
+                case DefaultLevelKey: _noise.ReturnCurrentToDefault(Source); return true;
                 case NextPresetKey: if (transmit) _noise.StepTransmitPreset(+1, Source); else _noise.StepPreset(+1, Source); return true;
                 case PreviousPresetKey: if (transmit) _noise.StepTransmitPreset(-1, Source); else _noise.StepPreset(-1, Source); return true;
                 // Learn the room (#1252), through the one road the Home button
@@ -311,6 +340,7 @@ namespace JJFlexWpf
                     case Keys.Down: _noise.AdjustRadioEqualizerBand(side, _radioBand, -1, Source); return true;
                     case Keys.Space: _noise.SayRadioEqualizerBand(side, _radioBand); return true;
                     case AddBandKey: case RemoveBandKey: _noise.SayRadioEqualizerFixedBands(side); return true;
+                    case DefaultLevelKey: _noise.SayNoRadioDefault(NoiseController.RadioEqualizerBandName(_radioBand)); return true;
                 }
             }
             switch (k)
@@ -330,6 +360,7 @@ namespace JJFlexWpf
                     case Keys.Tab: _noise.SayInLayer(eq.SelectField(+1), side); return true;
                     case Keys.Tab | Keys.Shift: _noise.SayInLayer(eq.SelectField(-1), side); return true;
                     case Keys.Space: _noise.SayInLayer(eq.SayBand(), side); return true;
+                    case DefaultLevelKey: _noise.SayInLayer(eq.ReturnFieldToDefault(), side); return true;
                 }
             }
             if (_cursor == StageCursor.DeEsser && transmit)
@@ -340,6 +371,7 @@ namespace JJFlexWpf
                     case Keys.Up: _noise.AdjustDeEsser(levers[_deEsserLever], +1, Source); return true;
                     case Keys.Down: _noise.AdjustDeEsser(levers[_deEsserLever], -1, Source); return true;
                     case Keys.Tab: _deEsserLever = (_deEsserLever + 1) % levers.Length; _noise.SayDeEsserLever(levers[_deEsserLever]); return true;
+                    case DefaultLevelKey: _noise.ReturnDeEsserToDefault(levers[_deEsserLever], Source); return true;
                     case Keys.Tab | Keys.Shift: _deEsserLever = (_deEsserLever + levers.Length - 1) % levers.Length; _noise.SayDeEsserLever(levers[_deEsserLever]); return true;
                 }
             }
@@ -358,11 +390,7 @@ namespace JJFlexWpf
         /// </summary>
         private bool HandleDynamics(Keys k, bool compressor)
         {
-            var levers = compressor
-                ? Array.FindAll(NoiseController.CompressorLevers, l => !l.SplitBandOnly || _noise.CompressorSplitBand)
-                : NoiseController.LimiterLevers;
-            string? current = compressor ? _compressorLever : _limiterLever;
-            int i = Math.Max(0, Array.FindIndex(levers, l => l.Key == current));
+            var levers = DynamicsLevers(compressor, out int i);
             switch (k)
             {
                 case Keys.Up: _noise.AdjustDynamics(levers[i], +1, Source); break;
@@ -370,11 +398,63 @@ namespace JJFlexWpf
                 case Keys.Tab: i = (i + 1) % levers.Length; _noise.SayDynamicsLever(levers[i]); break;
                 case Keys.Tab | Keys.Shift: i = (i + levers.Length - 1) % levers.Length; _noise.SayDynamicsLever(levers[i]); break;
                 case Keys.Space: _noise.SayDynamicsLever(levers[i]); break;
+                case DefaultLevelKey: _noise.ReturnDynamicsToDefault(levers[i], Source); break;
                 default: return false;
             }
             if (compressor) _compressorLever = levers[i].Key; else _limiterLever = levers[i].Key;
             return true;
         }
+
+        /// <summary>
+        /// What a number typed in the layer sets (#778): the setting the arrows
+        /// are on, or null where it has no number (an on or off, a model, an
+        /// equaliser band's kind) or there is none.
+        /// </summary>
+        public Radios.TypedNumberTarget? TypedNumber()
+        {
+            bool transmit = _noise.LayerDirection == Radios.DenoiseDirection.Transmit;
+            var side = _noise.LayerDirection;
+            switch (_cursor)
+            {
+                case StageCursor.Engine:
+                    return _noise.CurrentLever is { } lever ? _noise.TypedNumber(lever, Source) : null;
+                case StageCursor.RadioEqualizer:
+                    int band = _radioBand;
+                    return new() { Min = Radios.FlexBase.EqLevelMin, Max = Radios.FlexBase.EqLevelMax,
+                        Set = v => _noise.SetRadioEqualizerBand(side, band, (int)Math.Round(v), Source) };
+                case StageCursor.Equalizer:
+                    var eq = Eq(transmit);
+                    return eq.TypedRange is not { } r ? null
+                        : new() { Min = r.Min, Max = r.Max, Decimals = r.Decimals, Set = v => _noise.SayInLayer(eq.Set(eq.Current, v), side) };
+                case StageCursor.DeEsser when transmit:
+                    var d = NoiseController.DeEsserLevers[_deEsserLever];
+                    return new() { Min = d.Min, Max = d.Max, Set = v => _noise.SetDeEsser(d, v, Source) };
+                case StageCursor.Compressor or StageCursor.Limiter when transmit:
+                    var levers = DynamicsLevers(_cursor == StageCursor.Compressor, out int i);
+                    var l = levers[i];
+                    return new() { Min = l.Min, Max = l.Max, Decimals = l.Decimals > 0, Set = v => _noise.SetDynamics(l, Math.Round(v, l.Decimals), Source) };
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>The compressor's or the limiter's settings here and now, and which one the arrows are on.</summary>
+        private DynamicsLever[] DynamicsLevers(bool compressor, out int on)
+        {
+            var levers = compressor
+                ? Array.FindAll(NoiseController.CompressorLevers, l => !l.SplitBandOnly || _noise.CompressorSplitBand)
+                : NoiseController.LimiterLevers;
+            string? current = compressor ? _compressorLever : _limiterLever;
+            on = Math.Max(0, Array.FindIndex(levers, l => l.Key == current));
+            return levers;
+        }
+
+        /// <summary>
+        /// True when the arrows have something to work: an engine, or one of the
+        /// stages. A refused key then says it is not one of the layer's, never
+        /// "Choose an engine first" (#1553).
+        /// </summary>
+        public bool SomethingChosen => _cursor != StageCursor.Engine || _noise.CurrentInLayer != null;
 
         private void WithCurrent(Action<string> act)
         {

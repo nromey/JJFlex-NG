@@ -137,6 +137,22 @@ public sealed class BandLayerTests : IDisposable
         Assert.True(commands.LiveValueLayer!.IsLive);
     }
 
+    /// <summary>#1542: one press moves one band; the key held down moves no more, and two real presses move two.</summary>
+    [Fact]
+    public void A_held_key_steps_one_band_and_a_second_press_steps_another()
+    {
+        var commands = Open();
+        void Held(Keys k) => Assert.True(commands.WithKeyRepeat(true, () => commands.DispatchFromDialogWindow(k)));
+        Press(commands, Keys.Down);
+        Assert.Equal(Bands.BandNames.m30, BandNow);
+        for (int i = 0; i < 5; i++) Held(Keys.Down);
+        Assert.Equal(Bands.BandNames.m30, BandNow);
+        Press(commands, Keys.Down);
+        Assert.Equal(Bands.BandNames.m40, BandNow);
+        Assert.Null(SpokenAfter(() => { Held(Keys.Home); Held(Keys.End); Held(Keys.Up); Held(Keys.F3); }));   // nothing said again either
+        Assert.Equal(Bands.BandNames.m40, BandNow);
+    }
+
     [Fact]
     public void Home_and_end_go_to_160_and_6_metres_and_say_the_end_when_already_there()
     {

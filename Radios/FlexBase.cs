@@ -12324,12 +12324,13 @@ namespace Radios
         }
 
         public const int NoiseReductionValueMin = 0;
-        public const int NoiseReductionValueMax = 100;
+        /// <summary>The most an 8600 takes, measured 2026-12-27 (#1553): it refuses 100, though its own message says 0 to 100.</summary>
+        public const int NoiseReductionValueMax = 99;
         internal const int NoiseReductionValueIncrement = 5;
         public int NoiseReductionLevel
         {
             get { return theRadio?.ActiveSlice?.NRLevel ?? 0; }
-            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRLevel = value; })); } }
+            set { value = Math.Clamp(value, NoiseReductionValueMin, NoiseReductionValueMax); if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRLevel = value; })); } }
         }
 
         // Advanced Noise Reduction algorithms (FlexLib v4.0.1)
@@ -12360,7 +12361,8 @@ namespace Radios
 
         // Spectral Subtraction Noise Reduction (NRS)
         public const int SpectralNoiseReductionValueMin = 0;
-        public const int SpectralNoiseReductionValueMax = 100;
+        /// <summary>The most an 8600 takes, measured 2026-12-27 (#1553): it refuses 51 and up.</summary>
+        public const int SpectralNoiseReductionValueMax = 50;
         internal const int SpectralNoiseReductionValueIncrement = 5;
         public OffOnValues SpectralNoiseReduction
         {
@@ -12385,7 +12387,7 @@ namespace Radios
         public int SpectralNoiseReductionLevel
         {
             get { return theRadio?.ActiveSlice?.NRSLevel ?? 0; }
-            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionSpectral)) return; if (HasActiveSlice) { NoteOperatorChangedRadioSetting("SpectralNoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRSLevel = value; }), "NRSLevel"); } }
+            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionSpectral)) return; value = Math.Clamp(value, SpectralNoiseReductionValueMin, SpectralNoiseReductionValueMax); if (HasActiveSlice) { NoteOperatorChangedRadioSetting("SpectralNoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRSLevel = value; }), "NRSLevel"); } }
         }
 
         // Noise Reduction with Filter (NRF)
@@ -14630,13 +14632,15 @@ namespace Radios
         }
 
         public const int AutoNotchLevelMin = 0;
-        public const int AutoNotchLevelMax = 100;
+        /// <summary>The most an 8600 takes, measured 2026-12-27 (#1553), as Standard NR's.</summary>
+        public const int AutoNotchLevelMax = 99;
         internal const int AutoNotchLevelIncrement = 10;
         public int AutoNotchLevel
         {
             get { return theRadio?.ActiveSlice?.ANFLevel ?? 0; }
             set
             {
+                value = Math.Clamp(value, AutoNotchLevelMin, AutoNotchLevelMax);
                 if (HasActiveSlice)
                 {
                     NoteOperatorChangedRadioSetting("AutoNotchLevel");

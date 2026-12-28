@@ -13,9 +13,9 @@ These two boxes only appear while you are in the CW operating mode. In every oth
 
 ## Switching to CW Mode
 
-Press `Alt+C` to switch to the CW mode. The text boxes appear and enter the tab order at that point.
+Press `Alt+Shift+C` to switch to the CW mode. The text boxes appear and enter the tab order at that point.
 
-If you switch to any other mode — for example, pressing `Alt+U` for Upper Side Band — the text boxes vanish automatically.
+If you switch to any other mode — for example, pressing `Alt+Shift+U` for Upper Side Band — the text boxes vanish automatically.
 
 ## Where They Sit in the Tab Order
 

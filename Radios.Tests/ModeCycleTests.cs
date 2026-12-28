@@ -307,7 +307,7 @@ namespace Radios.Tests
             Assert.Contains("ModeCycle.Next(cycle, allModes, currentMode, direction)", body);
             // The mode written and the mode spoken are the one Next returned
             // from the radio's own list, and nothing else.
-            Assert.Contains("AskRadioForMode(() => RigControl.Mode = newMode);", body);   // through Sprint 49's one mode funnel (#1117), since the trial merge
+            Assert.Contains("return TryChooseMode(newMode, sayRefusal) ? newMode : null;", body);   // through Sprint 49's one mode funnel (#1117), since the trial merge
             // Spoken through the one source of mode words (#942).
             Assert.Contains("Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(newMode), VerbosityLevel.Terse, true);", body);
             Assert.Contains("Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle)", body);
@@ -324,10 +324,11 @@ namespace Radios.Tests
         public void The_Mode_menu_asks_the_radios_list_again_before_it_writes()
         {
             string menu = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "NativeMenuBar.cs"));
-            int sub = menu.IndexOf("var modeSub = AddSubmenu(slice, \"Mode\");", StringComparison.Ordinal);
-            Assert.True(sub >= 0, "the Mode submenu moved");
-            int write = menu.IndexOf("_window.AskRadioForMode(() => rig.Mode = m);", sub, StringComparison.Ordinal);   // through Sprint 49's one mode funnel (#1117), since the trial merge
-            Assert.True(write > sub, "the Mode row no longer writes Rig.Mode");
+            Assert.Contains("() => ChooseModeFromMenu(m),", menu);
+            int sub = menu.IndexOf("internal void ChooseModeFromMenu(string m)", StringComparison.Ordinal);
+            Assert.True(sub >= 0, "the Mode row's handler moved");
+            int write = menu.IndexOf("_window.AskRadioForMode(rig, m)", sub, StringComparison.Ordinal);   // through Sprint 49's one mode funnel (#1117), since the trial merge
+            Assert.True(write > sub, "the Mode row no longer asks for the mode");
             string click = menu.Substring(sub, write - sub);
             int ask = click.IndexOf("if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(rig.RadioModeList), m))",   // the radio captured once (Sprint 49)
                 StringComparison.Ordinal);

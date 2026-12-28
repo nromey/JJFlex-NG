@@ -104,9 +104,11 @@ namespace Radios.Tests
             // 18 since #1430 (2026-12-17): the tuning-mode switch (command 116,
             // Ctrl+Shift+M) was removed with the tuning modes, so its row in
             // the slipped range no longer has a default to slip against. A
-            // deliberate default removal, counted consciously.
-            Assert.True(verdict.SlippedByOne == 18,
-                $"Expected the 18 evidence-backed slips measured against the frozen defaults "
+            // deliberate default removal, counted consciously. 17 since 4.3
+            // (#362): Logging mode has no default key, so the row that carried
+            // its Ctrl+Shift+L one number below has nothing to slip against.
+            Assert.True(verdict.SlippedByOne == 17,
+                $"Expected the 17 evidence-backed slips measured against the frozen defaults "
                 + $"(3 more of the original 22 are untracked zero-key rows), got "
                 + $"{verdict.SlippedByOne}. A deliberate default reassignment in the slipped "
                 + "range decays this count — update it consciously if so. " + verdict.Describe());
@@ -118,9 +120,11 @@ namespace Radios.Tests
             // the detector rightly cannot call it a slip any more. A file this
             // damaged keeps that one stale binding on Start Audio Check rather
             // than having it corrected silently; reported, not changed here.
-            Assert.True(verdict.Unexplained == 1,
-                "Every mismatch in this file but one is explained by the insertion; the one is "
-                + "row 115's Ctrl+Shift+M, the removed tuning-mode switch's default. A different "
+            // Nine since 4.3 (#362): the seven direct mode keys changed default,
+            // which SmartMergeDefaults moves, and row 116's Ctrl+Shift+L.
+            Assert.True(verdict.Unexplained == 9,
+                "Every mismatch in this file but nine is explained by the insertion: row 115's "
+                + "Ctrl+Shift+M, row 116's Ctrl+Shift+L and the seven mode keys moved in 4.3. A different "
                 + "count means either a default changed (update the counts) or the detector drifted. "
                 + verdict.Describe());
         }

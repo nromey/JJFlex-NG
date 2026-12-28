@@ -826,7 +826,7 @@ public partial class ScreenFieldsPanel : UserControl
         // its own value: the next poll shows where the slice really is.
         _bandControl = MakeCycle(Lexicon.Get("settings.band.field_label"), BandFieldOptions());
         _bandControl.SelectedIndex = BandFieldOptions().Length - 1;
-        _bandControl.KeyFirst = key => BandFieldKey(key, BandStep, BandToEnd);
+        _bandControl.KeyFirst = key => BandFieldKey(key, BandStep, BandToEnd, _bandControl.KeyIsRepeat);
         // The band shown is the radio's; only the band keys move it (the
         // steps 6 to 8 repair round, repair 6).
         _bandControl.ValueReadOnly = true;
@@ -1297,8 +1297,16 @@ public partial class ScreenFieldsPanel : UserControl
     /// ends. Every one is the field's, so a key never moves the shown value by
     /// itself; any other key is left to the field.
     /// </summary>
-    internal static bool BandFieldKey(Key key, Action<int>? step, Action<bool>? toEnd)
+    /// <remarks>
+    /// One press, one band (#1542, ruled by Noel 2026-12-27): a key held down
+    /// is taken and does nothing, so "Top of the band list" is said once too.
+    /// A reader that sends a held key as separate presses (JAWS's down and up
+    /// pairs, about 250 ms apart) still steps at each one: they cannot be told
+    /// from two quick real presses, which must still move two bands.
+    /// </remarks>
+    internal static bool BandFieldKey(Key key, Action<int>? step, Action<bool>? toEnd, bool held = false)
     {
+        if (held && key is (Key.Up or Key.Down or Key.Home or Key.End)) return true;
         switch (key)
         {
             case Key.Up: step?.Invoke(+1); return true;

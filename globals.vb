@@ -6899,6 +6899,7 @@ RadioConnected:
             ' this file, and the page shows what was saved. One small XML read.
             Radios.AccessibilityConfig.Load(BaseConfigDir, PersonalData.UniqueOpName(CurrentOp))
         End If
+        Radios.Speech.PressedKeyName.InUse = True ' #778; its setting is in the file above
 
         ' The keyer speed's Settings field works with no radio connected: it
         ' saves into the operator's own keyer file, the folder the radio layer

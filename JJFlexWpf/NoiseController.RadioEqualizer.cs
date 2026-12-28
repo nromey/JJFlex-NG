@@ -314,9 +314,24 @@ namespace JJFlexWpf
                     ("lever", RadioEqualizerBandName(band)), ("value", RadioBandLevelText(was))), RadioEqSubject(side));
                 return;
             }
+            PlaceRadioEqualizerBand(r!, side, before, band, next, source);
+        }
+
+        /// <summary>A band at a level typed in the noise layer (#778).</summary>
+        public void SetRadioEqualizerBand(DenoiseDirection side, int band, int level, string source)
+        {
+            using var oneUtterance = OneUtterance();
+            if (RadioEqOrSayWhy(side, out var r) is not { } before) return;
+            PlaceRadioEqualizerBand(r!, side, before, Math.Clamp(band, 0, RadioEqualizerBands - 1),
+                Math.Clamp(level, FlexBase.EqLevelMin, FlexBase.EqLevelMax), source);
+        }
+
+        private void PlaceRadioEqualizerBand(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings before, int band, int next, string source)
+        {
+            int was = FlexBase.GetEqBand(before, band);
             var want = CopyRadioEq(before);
             FlexBase.SetEqBand(want, band, next);
-            if (!WriteRadioEq(r!, side, before, want, source)) return;
+            if (!WriteRadioEq(r, side, before, want, source)) return;
             NoiseSettingsJournal.Record(NoiseJournalKind.Lever, RadioEqJournalSource(side, source), "radio-equalizer",
                 FlexBase.EqBandHz[band].ToString(CultureInfo.InvariantCulture), was.ToString(CultureInfo.InvariantCulture), next.ToString(CultureInfo.InvariantCulture));
             Say(RadioBandSentence(want, band), RadioEqSubject(side));

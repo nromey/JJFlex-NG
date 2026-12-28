@@ -95,6 +95,13 @@ public partial class ScreenFieldsPanel
             ShowNoiseSide(selectEngine: null);
         };
         JJFlexHelp.SetText(_noiseSide, Lexicon.Get("audio.noise_help.home.side"));
+        // The group the field is on first (#1552); then how the field works.
+        JJFlexHelp.SetProvider(_noiseSide, () => NoiseEngineHelp.ForGroup(CurrentSideFamily switch
+        {
+            DenoiseFamily.Spectral => "spectral",
+            DenoiseFamily.Neural => "neural",
+            _ => "radio",
+        }) + " " + Lexicon.Get("audio.noise_help.home.side"));
         DspContent.Children.Add(_noiseSide);
 
         _noiseEngine = MakeCycle(Lexicon.Get("audio.noise_home.engine"), Array.Empty<string>());
@@ -112,6 +119,11 @@ public partial class ScreenFieldsPanel
             ShowNoiseEngine(id);
         };
         JJFlexHelp.SetText(_noiseEngine, Lexicon.Get("audio.noise_help.home.engine"));
+        // The engine the field is on first, in the words the noise layer's key
+        // list uses (#1552); then how the field works.
+        JJFlexHelp.SetProvider(_noiseEngine, () => CurrentNoiseEngine is string engine
+            ? NoiseEngineHelp.For(engine) + " " + Lexicon.Get("audio.noise_help.home.engine")
+            : null);
         DspContent.Children.Add(_noiseEngine);
 
         _noiseOn = MakeToggle(Lexicon.Get("audio.noise_home.on", ("engine", "")));

@@ -116,6 +116,17 @@ public sealed class CwMessageHonestyTests : IDisposable
         Assert.Contains(Sending, said);
     }
 
+    /// <summary>#942: the last sentence that said the radio's code for a mode.</summary>
+    [Fact]
+    public void In_a_voice_mode_the_key_names_the_mode_in_words()
+    {
+        var keys = Keys();
+        typeof(FlexBase).GetField("_RXMode", Any)!.SetValue(_rig, "SAM");
+        var said = Said(() => Press(keys));
+        Assert.Empty(_sent);
+        Assert.Equal(new[] { Lexicon.Get("settings.cw.no_recording_for_voice", ("label", "CQ"), ("mode", "Synchronous AM")) }, said);
+    }
+
     [Fact]
     public void With_break_in_off_and_the_radio_not_transmitting_nothing_is_sent_and_it_says_so()
     {

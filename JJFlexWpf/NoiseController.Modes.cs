@@ -137,7 +137,7 @@ namespace JJFlexWpf
             _settling.Clear();
             _pendingChoice.Clear();
             _switchShadow.Clear();
-            _levelShadow.Clear();
+            ClearLevelAnswers();
             Current = null;
         }
 

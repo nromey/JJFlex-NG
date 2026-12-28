@@ -118,7 +118,9 @@ namespace Radios.Tests
                 }
             }
 
-            Assert.True(requests >= 10, "the scan found only " + requests + " mode requests, so it is not seeing them");
+            // 9, the real count: the Slice menu's row was the tenth until it took the
+            // mode keys' own request, inside the funnel (4.3 repair lane 1). Counted consciously.
+            Assert.True(requests >= 9, "the scan found only " + requests + " mode requests, so it is not seeing them");
             Assert.True(outside.Count == 0, "mode requests made outside MainWindow.AskRadioForMode, so they never count a mode choice:\n" + string.Join("\n", outside));
         }
 

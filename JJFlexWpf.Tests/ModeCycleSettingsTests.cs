@@ -49,10 +49,43 @@ public sealed class ModeCycleSettingsTests
             Assert.Contains("not in the cycle", Text(list, 7));
             Assert.DoesNotContain("nabled", Text(list, 7));
 
+            // In words, never the radio's codes (#942).
+            Assert.StartsWith("Digital USB, ", Text(list, 3));
+            for (int i = 0; i < list.Items.Count; i++)
+            {
+                Assert.DoesNotContain("DIGU", Text(list, i));
+                Assert.DoesNotContain("DIGL", Text(list, i));
+            }
+
             // Untouched: OK writes nothing, so the setting stays "as shipped".
             Invoke(dialog, "CommitModeCycle");
             Assert.Null(AccessibilityConfig.Current.ModeCycleModes);
         });
+    }
+
+    /// <summary>#778: on until turned off, and OK alone writes the choice.</summary>
+    [Fact]
+    public void Speak_function_when_key_is_pressed_starts_on_and_OK_keeps_it_turned_off()
+    {
+        bool before = AccessibilityConfig.Current.SpeakPressedKeys;
+        try
+        {
+            WithOperatorConfig(null, () =>
+            {
+                Assert.True(new AccessibilityConfig().SpeakPressedKeys);
+                AccessibilityConfig.Current.SpeakPressedKeys = true;
+                var (dialog, _, _, _, _) = Section();
+                var box = (CheckBox)Field(dialog, "SpeakPressedKeysCheck");
+                Assert.True(box.IsChecked);
+                Assert.Equal(Lexicon.Get("settings.pressed_keys.check"), box.Content);
+
+                box.IsChecked = false;
+                Assert.True(AccessibilityConfig.Current.SpeakPressedKeys);   // nothing until OK
+                Invoke(dialog, "CommitModeCycle");
+                Assert.False(AccessibilityConfig.Current.SpeakPressedKeys);
+            });
+        }
+        finally { AccessibilityConfig.Current.SpeakPressedKeys = before; }
     }
 
     private static readonly string[] Radio8600 =
@@ -249,6 +282,7 @@ public sealed class ModeCycleSettingsTests
         var check = new CheckBox();
         var up = new Button();
         var down = new Button();
+        Put(dialog, "SpeakPressedKeysCheck", new CheckBox());
         Put(dialog, "ModeCycleGroup", new GroupBox());
         Put(dialog, "ModeCycleIntro", new TextBlock());
         Put(dialog, "ModeCycleMenuNote", new TextBlock());

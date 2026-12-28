@@ -22,7 +22,7 @@ public sealed class NoiseMenuTests
     {
         using var f = new NoiseFixture();
         Assert.Equal(new[] { "Standard NR", "Legacy NR", "Neural NR", "Spectral NR", "NR Filter",
-                             "NR2", "NR4", "Captured noise", "RNNoise", "DeepFilterNet3", "NNR", "NVIDIA NR" },
+                             "NR2", "NR4", "Captured noise", "RNNoise", "DeepFilterNet3", "NNR", "NVIDIA noise reduction" },
             f.Noise.Engines(DenoiseGroup.NoiseReduction).Select(e => f.Noise.NameOf(e.Id)));
         Assert.Equal(new[] { "Noise Blanker", "Wideband NB", "Standard Auto-Notch", "Legacy Auto-Notch", "FFT Auto-Notch", "Audio Peak Filter" },
             f.Noise.Engines(DenoiseGroup.BlankersAndNotches).Select(e => f.Noise.NameOf(e.Id)));
@@ -77,7 +77,7 @@ public sealed class NoiseMenuTests
         f.Unavailable["deepfilternet3"] = Unavailability.ModelMissing;
         Assert.Equal("NNR, helper missing", f.Noise.MarkedName("nnr"));
         Assert.Equal("DeepFilterNet3, model missing", f.Noise.MarkedName("deepfilternet3"));
-        Assert.Equal("NVIDIA NR, not in this version", f.Noise.MarkedName("nvidia_afx"));
+        Assert.Equal("NVIDIA noise reduction, not in this version", f.Noise.MarkedName("nvidia_afx"));
         Assert.Contains(f.Noise.Engines(DenoiseGroup.NoiseReduction), e => e.Id == "nnr");
     }
 
@@ -352,6 +352,7 @@ public sealed class NoiseMenuTests
             void Put(string name, object value) => typeof(NativeMenuBar).GetField(name,
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(menu, value);
             Put("_checkItems", new System.Collections.Generic.List<(IntPtr, int, Func<bool>, string, bool)> { (popup, id, () => on, label, true) });
+            Put("_modeShortcuts", new System.Collections.Generic.List<(IntPtr, int, string, CommandValues)>());
             Put("_radioGroupItems", new System.Collections.Generic.HashSet<int>());
             Put("_noiseToggleItems", new System.Collections.Generic.HashSet<int> { id });
             Put("_itemNames", new System.Collections.Generic.Dictionary<int, string>());

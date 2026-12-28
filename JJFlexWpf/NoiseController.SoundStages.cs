@@ -178,16 +178,18 @@ namespace JJFlexWpf
 
         public string DeEsserLeverName(DeEsserLever lever) => Lexicon.Get(lever.LabelKey);
 
-        public double DeEsserNumber(DeEsserLever lever)
+        public double DeEsserNumber(DeEsserLever lever) => DeEsserNumber(lever, TxAudioConditioning.DeEsserSetup);
+
+        private static double DeEsserNumber(DeEsserLever lever, TxDeEsserSetup d) => lever.Key switch
         {
-            var d = TxAudioConditioning.DeEsserSetup;
-            return lever.Key switch
-            {
-                DeEsserLever.Frequency => Math.Round(d.FrequencyHz),
-                DeEsserLever.Amount => Math.Round(d.AmountDb),
-                _ => Math.Round(d.SensitivityDb),
-            };
-        }
+            DeEsserLever.Frequency => Math.Round(d.FrequencyHz),
+            DeEsserLever.Amount => Math.Round(d.AmountDb),
+            _ => Math.Round(d.SensitivityDb),
+        };
+
+        /// <summary>Backspace on a de-esser setting (#1553): back to what a new setup has.</summary>
+        public void ReturnDeEsserToDefault(DeEsserLever lever, string source) =>
+            SetDeEsser(lever, DeEsserNumber(lever, new TxDeEsserSetup()), source);
 
         public string DeEsserValueText(DeEsserLever lever, double value) =>
             WithUnit(Math.Round(value).ToString("0", CultureInfo.InvariantCulture), lever.UnitKey);

@@ -162,10 +162,10 @@ namespace Radios
         Handled,
 
         /// <summary>
-        /// Not consumed and the layer is STILL LIVE. Alt chords, F1 and the
-        /// keys the host names as acting in place (the verbosity cycle, push
-        /// to talk, the transmit lock, the bracket filter keys) travel on so
-        /// the app keeps working under the layer — the volume-mode precedent.
+        /// Not consumed and the layer is STILL LIVE. Alt+F4 and the keys the
+        /// host names as acting in place (the verbosity cycle, push to talk,
+        /// the transmit lock) travel on so the app keeps working under the
+        /// layer — the volume-mode precedent.
         /// </summary>
         PassThrough,
 
@@ -313,6 +313,16 @@ namespace Radios
         /// <see cref="ValueLayerSelection.ByModifier"/> layer, where Shift is
         /// the selector; those layers step explicitly, on purpose (#516).</summary>
         public int FineStep = 1;
+
+        /// <summary>
+        /// A number typed in the layer sets this target (#778): its value is an
+        /// amount, on the scale it is spoken in. False, the default, for a
+        /// choice, a switch, or a thing with more than one number.
+        /// </summary>
+        public bool TakesTypedNumber;
+
+        /// <summary>The steps the radio itself holds this value in (VOX delay's 20 milliseconds): a typed number goes to the nearest.</summary>
+        public int TypedGrain = 1;
 
         /// <summary>Which arrow pairs adjust this target.</summary>
         public ValueLayerAxes Axes = ValueLayerAxes.UpDown;
@@ -577,59 +587,66 @@ namespace Radios
         public Func<Keys, bool>? HostKeys;
 
         /// <summary>
-        /// Shift+Alt chords the HOST takes for this layer, asked before the
-        /// engine lets Alt chords pass through; true means handled. Null (every
-        /// shipped layer but the noise layer) leaves the engine exactly as it
-        /// was: every Alt chord passes through. Plain Alt chords are never
-        /// offered here, so the menu bar's Alt keys always reach the menu bar
-        /// (ruled by Noel 2026-10-21 06:29, "keep them"), and nothing with F4
-        /// is offered either, so Alt+F4 and Shift+Alt+F4 always pass.
+        /// Alt chords the HOST takes for this layer; true means handled. Every
+        /// other Alt chord is refused with the layer still open, as F1 is
+        /// (Noel, 2026-10-21 20:50: "yep, I'd drop alt and f1 as well, I don't
+        /// see a need for either"). A chord with F4 is never offered here, so
+        /// Alt+F4 always reaches the window.
         /// </summary>
         /// <remarks>
-        /// Sprint 49 Track E (#518): the noise layer's favourite, defaults,
-        /// preset and Legacy Auto-Notch keys are Shift+Alt chords (Noel,
-        /// 2026-11-07 21:07 to 21:08), so they need a way in that does not
-        /// touch the Alt pass-through for any other chord or any other layer.
+        /// The noise layer's Shift+Alt keys (Noel, 2026-11-07 21:07 to 21:08),
+        /// the filter layer's Alt brackets, and the mode layer's Alt+D.
         /// </remarks>
-        public Func<Keys, bool>? ShiftAltKeys;
+        public Func<Keys, bool>? AltKeys;
+
+        /// <summary>
+        /// Escape asks this first: true means the host let go of something it
+        /// was holding inside the layer, and the layer stays open.
+        /// </summary>
+        public Func<bool>? LetGoFirst;
+
+        /// <summary>
+        /// For a layer whose switches are the host's (<see cref="HostKeys"/>):
+        /// the row's name with the switch's state after it, or null for a chord
+        /// that is no switch. Null hook: the engine answers from the layer's
+        /// own toggle targets.
+        /// </summary>
+        public Func<Keys, string, string?>? StatedNameNow;
 
         /// <summary>
         /// The keys that ACT IN PLACE: the host's list of keys that do their
         /// normal job while the layer stays live. Returning true lets the key
         /// travel on unconsumed (<see cref="ValueLayerKeyResult.PassThrough"/>)
-        /// with the layer still open. Alt chords and F1 pass through without
-        /// being asked.
+        /// with the layer still open. Asked about Alt chords and F1 too, so a
+        /// command the operator moved onto one keeps working in here.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Since #778b this is the ONLY way a key other than Enter, Escape,
-        /// the JJ key, Alt and F1 gets past a live layer: everything the layer
+        /// the JJ key and Alt+F4 gets past a live layer: everything the layer
         /// does not bind and the host does not name here is refused and the
         /// layer stays (Noel, 2026-10-19 14:35). The shipped hosts name the
         /// verbosity cycle (looked up from the live registry so a remap is
-        /// honoured), push to talk, the transmit lock and the bracket filter
-        /// keys — the keys the main window handles in branches of its own,
+        /// honoured), push to talk and the transmit lock — keys the main
+        /// window handles in branches of its own,
         /// which the registry never lists and which #778's first round
         /// swallowed (Codex, 2026-10-19, B1). A host that forgot one would
         /// refuse it, out loud; the routing tests in JJFlexWpf.Tests pin the
         /// shipped list through the real dispatcher. Since #778b round three
         /// the shipped hosts answer true only for a key their OWN table has a
-        /// row for (the verbosity cycle, Ctrl+Shift+bracket in the main
-        /// table), because only then does the host's dispatcher act on it. Push
-        /// to talk, the lock and the plain brackets are handled by the main
-        /// window on Home, and the two Space chords by every WPF dialog's
+        /// row for (the verbosity cycle), because only then does the host's
+        /// dispatcher act on it. Push to talk and the lock are handled by the
+        /// main window on Home, and by every WPF dialog's
         /// Window class handler (#778c), BEFORE any layer is asked, so when a
         /// layer is asked about one nothing would act on it, and the host
         /// answers <see cref="DescribeUnavailableHere"/> instead.
         /// </para>
         /// <para>
         /// Asked AFTER every key the layer binds itself, so a layer's own use
-        /// of a key always wins: a layer that binds the brackets gets them,
-        /// even though the host names them here. Noel ruled on 2026-10-21
-        /// 06:37 that inside a layer every bracket chord belongs to the layer
-        /// and only the filter layer moves filters with them; that is the
-        /// next junkbox wave's own track, and this code is as it was before
-        /// the ruling.
+        /// of a key always wins. The brackets are not named here: inside a
+        /// layer they are the layer's, and only the filter layer moves a filter
+        /// with them (Noel, 2026-10-21 06:37: "a random layer shouldn't do
+        /// filters").
         /// </para>
         /// </remarks>
         public Func<Keys, bool>? PassThroughKeys;
@@ -726,9 +743,8 @@ namespace Radios
         /// <see cref="ValueLayerRefusal.TypedEntry"/> lets the host say
         /// something useful about a digit — that a typed number does nothing
         /// here and the arrows move the value — rather than the generic line.
-        /// When typed values arrive in value layers (#778's second half, not
-        /// ruled) this is the branch that goes away; the engine's set of
-        /// typed-entry keys is the set that will then mean "type a value".
+        /// Asked only where what is picked takes no typed number
+        /// (<see cref="ValueTarget.TakesTypedNumber"/>).
         /// </para>
         /// <para>
         /// Null, and a null answer, fall back to the refusal tone alone —
@@ -738,6 +754,13 @@ namespace Radios
         /// </para>
         /// </remarks>
         public Func<Keys, ValueLayerRefusal, string?>? DescribeUnknownKey;
+
+        /// <summary>
+        /// For a layer whose host keeps its own cursor (the noise layer): what a
+        /// typed number would set now, or null for nothing (#778). Null leaves
+        /// it to the picked target's <see cref="ValueTarget.TakesTypedNumber"/>.
+        /// </summary>
+        public Func<TypedNumberTarget?>? TypedNumber;
 
         /// <summary>
         /// The sentence that tells an operator who typed a number that Shift
@@ -832,18 +855,17 @@ namespace Radios
     /// picked gets the layer's list of letters, unless it is a command
     /// outside the layer (then the layer's own line); a digit says the arrows
     /// change the value; anything else gets the layer's own recovery line.
-    /// Two kinds of key work with the layer still live: Alt chords and F1,
-    /// kept by Noel's ruling of 2026-10-21 06:29, and the keys the host names
+    /// Two kinds of key work with the layer still live: Alt+F4, which is the
+    /// window's, and the keys the host names
     /// as ACTING IN PLACE (<see cref="ValueSubLayerDefinition.PassThroughKeys"/>)
     /// — the verbosity cycle, so the operator can flip words-versus-numbers
-    /// mid-hunt, and, on Home, push to talk, the transmit lock and the
-    /// bracket filter keys, which the main window handles in branches the key
-    /// registry never lists. In a WPF dialog the two Space chords are taken
+    /// mid-hunt, and, on Home, push to talk and the transmit lock, which the
+    /// main window handles in branches the key registry never lists. Every
+    /// other Alt chord, F1 and every bracket the layer does not bind are
+    /// refused (Noel, 2026-10-21 06:37 and 20:50). In a WPF dialog the two Space chords are taken
     /// by the window ahead of this engine and key the radio (#778c), apart
     /// from Shift+Space over an editable text box, which the window leaves to
-    /// the text box and this engine then refuses; the bare, Shift and Ctrl
-    /// brackets in a dialog are refused, Ctrl+Shift+bracket runs where the
-    /// host's table has its row, and the Alt forms pass as Alt chords. A
+    /// the text box and this engine then refuses. A
     /// layer's own use of a key always beats that list.
     /// Confirm never writes; only cancel writes. (Volume mode predated this
     /// pattern and differed — its Escape kept the adjustments and its unknown
@@ -937,6 +959,12 @@ namespace Radios
         private readonly Action? _restore;
         private Slot? _current;
         private string? _group;
+        private bool _digitRefused;
+        private TypedLayerNumber? _typed;
+        private Slot? _addressed;
+
+        /// <summary>A number is being typed: Enter, Escape and Backspace are the layer's, whatever has the focus.</summary>
+        public bool IsTypingANumber => _live && _typed != null;
         // Volatile: a write's completion reads it on the command loop (round
         // eight, Codex F3: a completion after Drop must say nothing).
         private volatile bool _live;
@@ -974,6 +1002,7 @@ namespace Radios
         internal Action<string> EmitSay;             // interrupting one-shot on the layer's status subject
         internal Action<string> EmitRefusal;         // a refusal's words, which pass the verbosity gate (#778b)
         internal Func<VerbosityLevel> VerbosityNow;
+        internal Action<string> EmitEcho;            // a key of a number being typed
 
         private ValueSubLayer(ValueSubLayerDefinition def)
         {
@@ -1042,6 +1071,10 @@ namespace Radios
                 VerbosityLevel.Critical,
                 subject: Speech.SpeechSubject.ValueLayerStatus(_def.Id));
             VerbosityNow = () => ScreenReaderOutput.CurrentVerbosity;
+            // As a value field echoes the keys of a number typed in it: queued,
+            // and past the verbosity gate, because the operator pressed them.
+            EmitEcho = text => ScreenReaderOutput.Speak(text, Speech.SpeechIntent.Queue,
+                VerbosityLevel.Critical, subject: EntrySubject, additive: true);
 
             _restore = def.Snapshot?.Invoke();
         }
@@ -1082,6 +1115,7 @@ namespace Radios
             // something a seam can show; ValueLayerRefusalDeliveryTests drives
             // the real route for that.
             layer.EmitRefusal = emitSay;
+            layer.EmitEcho = emitSay;
             layer.VerbosityNow = verbosityNow;
             layer.AnnounceEntry();
             return layer;
@@ -1175,19 +1209,15 @@ namespace Radios
         public ValueLayerKeyResult HandleKey(Keys k) => HandleKey(k, firstRefusalOnly: false);
 
         /// <summary>
-        /// First refusal, for a host that acts on a key itself BEFORE it asks
-        /// the layer: on Home, <c>MainWindow_PreviewKeyDown</c>'s step 2 moves
-        /// the filter on the bracket keys ahead of the registry dispatch where
-        /// the layer is otherwise first asked. The key is run exactly as
+        /// First refusal, for a host with a use of its own for a key the layer
+        /// does not bind: the layer's key list, which works the layer's keys
+        /// and keeps its own for moving about (#158). The key is run exactly as
         /// <see cref="HandleKey(Keys)"/> runs it, up to the point where every
         /// key this layer binds itself has been tried; a key it does not bind
         /// comes back <see cref="ValueLayerKeyResult.PassThrough"/> with
         /// nothing said, nothing refused and the layer as it was, so the host
-        /// acts on it exactly as before. "A layer's own key always wins"
-        /// (Noel, 2026-10-21 14:36) then holds on Home too: the noise layer's
-        /// brackets step favourites there instead of moving the filter (Sprint
-        /// 49 Track E repair round 1, B2), and a layer that binds no bracket
-        /// leaves the filter keys exactly as they were.
+        /// acts on it itself. "A layer's own key always wins" (Noel,
+        /// 2026-10-21 14:36) then holds there too.
         /// </summary>
         public ValueLayerKeyResult OfferFirst(Keys k) => HandleKey(k, firstRefusalOnly: true);
 
@@ -1203,15 +1233,36 @@ namespace Radios
             if (code == Keys.None || code == Keys.Menu || code == Keys.ControlKey || code == Keys.ShiftKey)
                 return ValueLayerKeyResult.PassThrough;
 
-            // System chords travel on with the layer live: Alt combos
-            // (Alt+F4, menu accelerators) and F1 help — the volume-mode rule.
-            // Ruled by Noel 2026-10-21 06:29 ("keep them"): the menu bar and
-            // help keep working inside a layer. Not a question any more.
-            if ((k & Keys.Alt) != 0 && mods == (Keys.Alt | Keys.Shift) && code != Keys.F4
-                && _def.ShiftAltKeys != null && _def.ShiftAltKeys(k))
+            // A number being typed takes its own keys first; any other key
+            // drops it and then does its own job (#778).
+            if (_typed != null && TypeOn(k)) return ValueLayerKeyResult.Handled;
+
+            // A 0 straight after a refused digit is part of the same number, so
+            // it is refused like the digit and does not jump to zero (#778).
+            if (_digitRefused && k == Keys.D0)
+            {
+                // Before HostKeys too: the noise layer's 0 switches engines.
+                RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
                 return ValueLayerKeyResult.Handled;
-            if ((k & Keys.Alt) != 0 || code == Keys.F1)
-                return ValueLayerKeyResult.PassThrough;
+            }
+            if (!firstRefusalOnly) _digitRefused = false;
+
+            // Alt chords and F1: the layer's own, then a command the operator
+            // moved onto one that acts in place, then refused, so neither the
+            // menu bar nor help opens over a live layer (Noel, 2026-10-21
+            // 20:50, "I'd drop alt and f1 as well", newer than the "keep them"
+            // of 06:29 that day). Alt+F4 goes on to the window: a layer never
+            // holds anybody in.
+            bool alt = (k & Keys.Alt) != 0;
+            if (alt || code == Keys.F1)
+            {
+                if (alt && code == Keys.F4) return ValueLayerKeyResult.PassThrough;
+                if (alt && _def.AltKeys != null && _def.AltKeys(k)) return ValueLayerKeyResult.Handled;
+                if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
+                if (_def.PassThroughKeys != null && _def.PassThroughKeys(k)) return ValueLayerKeyResult.PassThrough;
+                RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
+                return ValueLayerKeyResult.Handled;
+            }
 
             // Ctrl+J hands off to a fresh leader chord: confirm silently, the
             // host arms and announces the leader.
@@ -1225,6 +1276,9 @@ namespace Radios
             // "put it back" into "keep it". The one guaranteed exit.
             if (code == Keys.Escape)
             {
+                // Something the host is holding of its own (the filter layer's
+                // held edge) is let go first; the next Escape cancels.
+                if (_def.LetGoFirst?.Invoke() == true) return ValueLayerKeyResult.Handled;
                 Cancel(speak: true);
                 return ValueLayerKeyResult.Closed;
             }
@@ -1361,9 +1415,8 @@ namespace Radios
             // WAYS OUT (#778, ruled by Noel 2026-10-19 14:35 — "keep it so
             // that only [the way out] is enter, esc, and the jj key"). Every
             // key the layer has not taken by now is refused and the layer
-            // stays, with two kinds of exception, both of which also keep the
-            // layer: Alt chords and F1 above, untouched pending Noel's answer,
-            // and the host's keys that ACT IN PLACE just below.
+            // stays, except the host's keys that ACT IN PLACE just below, which
+            // also keep the layer, and Alt+F4 above.
             //
             // Why not "travel on to mean what it always means", which is what
             // this tail did until #778b: a key that closes the layer and acts
@@ -1382,9 +1435,10 @@ namespace Radios
             // rest" is safe now only because the keys that work while a layer
             // is open are NAMED by the host, as acting in place, and are asked
             // about here — after every key the layer itself binds, so a
-            // layer's own use of a key always wins (Noel 14:36: the planned
-            // mode layer will take the brackets for next and previous mode),
-            // and before either refusal.
+            // layer's own use of a key always wins (Noel 14:36), and before
+            // either refusal.
+            if (StartTyping(k)) return ValueLayerKeyResult.Handled;
+
             // First refusal ends here: every key the layer binds has been
             // tried, and what is left is the host's to act on (OfferFirst).
             if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
@@ -1408,7 +1462,7 @@ namespace Radios
             // push to talk pressed in the WinForms log form, where no transmit
             // handler is on the route, or on the main window when its handler
             // has already passed on it (focus outside the Home fields, radio
-            // off); a bracket anywhere step 2 does not run. Letting it go
+            // off). Letting it go
             // would hand a transmit chord to whatever control has focus, with
             // the layer still open, while the help promised it keys the radio.
             // So it is refused and the layer stays, and the sentence says the
@@ -1433,20 +1487,150 @@ namespace Radios
                 return ValueLayerKeyResult.Handled;
             }
 
-            // A bare digit gets its own sentence, because the operator who
-            // typed one was trying to enter a value (#778's capture: VOX gain
-            // picked, then 4, 0). Forwarded, it would START TYPED ENTRY on the
+            // A bare digit where nothing takes a number gets its own sentence,
+            // because the operator who typed one was trying to enter a value
+            // (#778's capture: VOX gain picked, then 4, 0). Forwarded, it would START TYPED ENTRY on the
             // main window — "4, 0, 0, Enter" meant as a 400 millisecond VOX
             // delay is 400 kilohertz — so it is refused like everything else,
             // and says what does work instead.
             if (IsTypedEntryKey(k))
             {
+                _digitRefused = true;
                 RefuseAndStay(k, ValueLayerRefusal.TypedEntry);
                 return ValueLayerKeyResult.Handled;
             }
 
             RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
             return ValueLayerKeyResult.Handled;
+        }
+
+        // ── A typed number (#778, ruled by Noel 2026-12-27 13:03: "yes put it in") ──
+
+        private string EntrySubject => Speech.SpeechSubject.ValueEntry("layer " + _def.Id);
+
+        /// <summary>
+        /// Begin a number, where what is picked takes one. A lone 0 on the main
+        /// row never gets here: it is the jump to the centre. A digit the
+        /// operator has moved a command onto stays that command.
+        /// </summary>
+        private bool StartTyping(Keys k)
+        {
+            if (TypedLayerNumber.CharOf(k) is not char c) return false;
+            if (_def.PassThroughKeys?.Invoke(k) == true) return false;
+            if (TypedTargetNow() is not { } target) return false;
+            var number = new TypedLayerNumber(target);
+            if (!number.Take(c)) return false;
+            _typed = number;
+            Echo(c);
+            return true;
+        }
+
+        /// <summary>One key while a number is being typed. False, with the number dropped, for a key that is no part of it.</summary>
+        private bool TypeOn(Keys k)
+        {
+            var number = _typed!;
+            Keys code = k & Keys.KeyCode;
+            if (code == Keys.Escape)
+            {
+                StopTyping("dropped by Escape");
+                EmitSay(Lexicon.Get("audio.field.cancelled"));
+                return true;
+            }
+            if (code == Keys.Return)
+            {
+                StopTyping("entered");
+                Enter(number);
+                return true;
+            }
+            if (k == Keys.Back)
+            {
+                number.TakeBack();
+                if (number.Empty) StopTyping("taken back");
+                EmitEcho(Lexicon.Get("audio.field.delete"));
+                return true;
+            }
+            if (TypedLayerNumber.CharOf(k) is char c)
+            {
+                // A character that cannot stand here is refused and the number
+                // kept: dropping it would leave the rest of a "2.5" as a 5.
+                if (number.Take(c)) Echo(c);
+                else RefuseAndStay(k, ValueLayerRefusal.NowhereToGo);
+                return true;
+            }
+            StopTyping("dropped by " + k);
+            return false;
+        }
+
+        private void Echo(char c)
+        {
+            // The echo names the key itself, so it is not named twice (#778).
+            Speech.PressedKeyName.NotAPress();
+            EmitEcho(c switch
+            {
+                '.' => Lexicon.Get("audio.field.point"),
+                '-' => Lexicon.Get("audio.field.minus"),
+                _ => c.ToString(),
+            });
+        }
+
+        private void StopTyping(string how)
+        {
+            _typed = null;
+            ScreenReaderOutput.Supersede(EntrySubject, "the typed number was " + how);
+        }
+
+        /// <summary>A key list moved while a number was being typed: the arrow it moved on drops the number, as it does in the layer.</summary>
+        public void DropTypedNumber()
+        {
+            if (_typed != null) StopTyping("dropped by the key list");
+        }
+
+        /// <summary>Set the typed number, or say the range it is outside. Never clamped: the operator typed what they meant.</summary>
+        private void Enter(TypedLayerNumber number)
+        {
+            var target = number.Target;
+            if (number.Value is not double v || v < target.Min || v > target.Max)
+            {
+                Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): typed number refused, " + target.Min + " to " + target.Max, TraceLevel.Info);
+                _def.Cues.Invalid?.Invoke();
+                // At every verbosity: the range is the answer, not a hint.
+                EmitRefusal(Lexicon.Get("audio.value_layer.number_range",
+                    ("low", TypedLayerNumber.Text(target.Min)), ("high", TypedLayerNumber.Text(target.Max))));
+                return;
+            }
+            Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): typed " + v, TraceLevel.Info);
+            target.Set(v);
+        }
+
+        /// <summary>
+        /// What a typed number would set: the host's own cursor, or the picked
+        /// target. In a layer that picks by modifier nothing stays picked, so
+        /// it is the edge or width last moved or asked about.
+        /// </summary>
+        private TypedNumberTarget? TypedTargetNow()
+        {
+            if (_def.TypedNumber != null) return _def.TypedNumber();
+            var s = _def.Selection == ValueLayerSelection.ByModifier ? _addressed : _current;
+            if (s == null || !s.Def.TakesTypedNumber || !InGroup(s)) return null;
+            int Reach(int end) => s.Def.Constrain?.Invoke(end) ?? end;
+            int grain = s.Def.TypedGrain;
+            return new TypedNumberTarget
+            {
+                Min = Reach(s.Def.Min),
+                Max = Reach(s.Def.Max),
+                Set = v => PlaceSlot(s, (int)Math.Round(v / grain) * grain, "typed", EmitAnswer),
+            };
+        }
+
+        /// <summary>
+        /// Alt pressed and let go on its own, which Windows turns into a request
+        /// for the menu bar without the layer ever being asked about a key. The
+        /// host's window calls this instead of opening the bar: refused as any
+        /// Alt chord is, layer still open.
+        /// </summary>
+        public void RefuseMenuBar()
+        {
+            if (_live) RefuseAndStay(Keys.Alt | Keys.Menu, ValueLayerRefusal.NowhereToGo);
         }
 
         /// <summary>
@@ -1471,10 +1655,8 @@ namespace Radios
         /// is no numpad binding in a value layer, because both NVDA and JAWS own
         /// the pad in their desktop layouts. Only keypad DIGIT key events are
         /// meant: with NumLock off the pad reports arrows, Home and End, which
-        /// do their layer jobs, and keypad Enter confirms. When typed values
-        /// arrive in value layers (#778's second half, not ruled) this is the
-        /// set that will mean "type a value", which is why it is one list and
-        /// not two.
+        /// do their layer jobs, and keypad Enter confirms. Where what is picked
+        /// takes a typed number, <see cref="StartTyping"/> has these first.
         /// </para>
         /// <para>
         /// The host's in-place list (<see cref="ValueSubLayerDefinition.PassThroughKeys"/>)
@@ -1763,6 +1945,7 @@ namespace Radios
         {
             if (!_live) return;
             _group = group;
+            _addressed = null;
             Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): group " + group, TraceLevel.Info);
             if (_current != null && !InGroup(_current)) _current = null;
             if (_def.DescribeGroup != null) EmitSay(_def.DescribeGroup(group));
@@ -2041,6 +2224,7 @@ namespace Radios
 
         private void NudgeSlot(Slot s, int direction, bool fine)
         {
+            _addressed = s;
             EnsureSeeded(s);
             if (s.Def.Linked) s.Shadow = s.Def.Read!();
 
@@ -2085,17 +2269,19 @@ namespace Radios
         /// reports a refusal. Nothing sounds the rail cue for the same
         /// reason.
         /// </remarks>
-        private void JumpSlot(Slot s, ValueLayerJump where)
+        private void JumpSlot(Slot s, ValueLayerJump where) => PlaceSlot(s, where switch
         {
+            ValueLayerJump.Minimum => s.Def.Min,
+            ValueLayerJump.Maximum => s.Def.Max,
+            _ => s.Def.Anchor ?? 0,
+        }, "jumped " + where, EmitMove);
+
+        private void PlaceSlot(Slot s, int wanted, string how, Action<string, string> emit)
+        {
+            _addressed = s;
             EnsureSeeded(s);
             if (s.Def.Linked) s.Shadow = s.Def.Read!();
 
-            int wanted = where switch
-            {
-                ValueLayerJump.Minimum => s.Def.Min,
-                ValueLayerJump.Maximum => s.Def.Max,
-                _ => s.Def.Anchor ?? 0,
-            };
             int before = s.Shadow;
             int next = Math.Clamp(wanted, s.Def.Min, s.Def.Max);
             if (s.Def.Constrain != null) next = s.Def.Constrain(next);
@@ -2106,9 +2292,9 @@ namespace Radios
                 // The host says where the jump landed once the write has
                 // happened (#747 round six).
                 Touch(s);
-                Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): jumped " + where + " to " + next, TraceLevel.Info);
+                Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): " + how + " to " + next, TraceLevel.Info);
                 string subject = SubjectOf(s);
-                s.Def.ApplyThenSay(next, said => { if (_live) EmitMove(said, subject); });
+                s.Def.ApplyThenSay(next, said => { if (_live) emit(said, subject); });
                 return;
             }
             if (next != before || !s.Def.Linked)
@@ -2116,8 +2302,8 @@ namespace Radios
                 s.Def.Apply!(next);
                 Touch(s);
             }
-            Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): jumped " + where + " to " + next, TraceLevel.Info);
-            EmitMove(FormOf(s, next), SubjectOf(s));
+            Tracing.TraceLine("ValueSubLayer(" + Tag(s) + "): " + how + " to " + next, TraceLevel.Info);
+            emit(FormOf(s, next), SubjectOf(s));
         }
 
         /// <summary>
@@ -2125,6 +2311,24 @@ namespace Radios
         /// maximum; the new state is spoken as an answer rather than a
         /// sweep, so two presses are two states and both are heard.
         /// </summary>
+        /// <summary>
+        /// A switch's name with its state after it ("Slice mute, on"), or null
+        /// when the chord is no switch in here. For the key list's rows (#158);
+        /// asks and changes nothing, the seed included.
+        /// </summary>
+        public string? StatedName(Keys k, string name)
+        {
+            if (!_live) return null;
+            if (_def.StatedNameNow != null) return _def.StatedNameNow(k, name);
+            var s = _slots.FirstOrDefault(x => InGroup(x) && x.Def.IsToggle && x.Def.ToggleKey == k);
+            if (s == null) return null;
+            return OnOffName(name, (s.Seeded && !s.Def.Linked ? s.Shadow : s.Def.Read!()) != s.Def.Min);
+        }
+
+        /// <summary>"RNNoise, on": a switch's name and its state, as a key list's row says them.</summary>
+        public static string OnOffName(string name, bool on) => Lexicon.Get("leader.help.list.name_state",
+            ("name", name), ("state", Lexicon.Get(on ? "audio.state.on" : "audio.state.off")));
+
         private void ToggleSlot(Slot s)
         {
             EnsureSeeded(s);
@@ -2162,6 +2366,7 @@ namespace Radios
                 Refuse(_def.NoVerbHint?.Invoke());
                 return;
             }
+            _addressed = slot;
             EnsureSeeded(slot);
             if (slot.Def.Linked) slot.Shadow = slot.Def.Read!();
             EmitAnswer(DescribeSelection(slot), SubjectOf(slot));
