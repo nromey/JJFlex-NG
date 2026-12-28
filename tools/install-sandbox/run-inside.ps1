@@ -290,6 +290,11 @@ function Test-CleanCase {
   # A copy without its own .NET puts up a box that names it, from the same process.
   Test-Fact 'the app shows a window, and none asks for .NET' ($windows.Count -gt 0 -and @($windows -match '\.NET').Count -eq 0) ($windows -join ' ; ')
   $trace = Join-Path $settings 'JJFlexRadioTrace.txt'
+  # With no sound and no screen reader here, the app says in a box that it cannot
+  # speak and waits. The log is opened after that, so the box is answered first.
+  for ($i = 0; $i -lt 30 -and -not (Test-Path -LiteralPath $trace); $i++) { $null = [Boxes]::Of($p.Id, $true); Start-Sleep -Seconds 1 }
+  Start-Sleep -Seconds 10
+  Write-Line "NOTE  [$($script:current)]  windows once that box was answered: $(@([Boxes]::Of($p.Id, $false)) -join ' ; ')"
   Test-Fact 'the app wrote its trace, so its own code ran' (Test-Path -LiteralPath $trace) $trace
   if (-not $p.HasExited) { $p.Kill(); $p.WaitForExit(10000) | Out-Null }
   Start-Sleep -Seconds 2
