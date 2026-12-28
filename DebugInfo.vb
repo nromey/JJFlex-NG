@@ -338,7 +338,7 @@ Friend Class DebugInfo
             summary = Radios.Lexicon.Get("logging.install_check.failed")
             Try
                 WriteTextEntry(archive, "install-verification.txt",
-                    "JJ Flexible Radio Access — install verification" & vbCrLf &
+                    "JJ Flexible — install verification" & vbCrLf &
                     "The install check itself failed, so the installation was not verified." & vbCrLf &
                     "What went wrong: " & ex.Message & vbCrLf &
                     "The rest of this bundle was still collected normally.")

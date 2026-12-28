@@ -277,15 +277,22 @@ namespace Radios.Tests
                 Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(5)), "positive control: the old release reached its put-back line and is held there");
                 Assert.False(owner.Holding);
 
-                var second = owner.Hold("second cq");   // the new send, in the gap
-                Assert.True(owner.Holding);
+                // The new send, in the gap. It takes the monitor over, then writes its own trace
+                // line, and .NET lets one thread write a line at a time: it waits there for the
+                // held one. So it has a thread, and the old release goes on once it has taken over.
+                IDisposable? second = null;
+                var next = new Thread(() => second = owner.Hold("second cq")) { IsBackground = true, Name = "new send" };
+                next.Start();
+                Assert.True(SpinWait.SpinUntil(() => owner.Holding, TimeSpan.FromSeconds(5)), "the new send never took hold");
                 Assert.True(owner.OnForASend, "the new send holds the monitor the last send turned on");
+                Assert.True(old.IsAlive, "the old release went on before the new send held");
 
                 listener.Release();
                 Assert.True(old.Join(TimeSpan.FromSeconds(5)));
+                Assert.True(next.Join(TimeSpan.FromSeconds(5)));
                 Assert.Equal(new[] { "on" }, port.Writes);   // not turned off under the new send
 
-                second.Dispose();
+                second!.Dispose();
                 Assert.Equal(new[] { "on", "off" }, port.Writes);   // the new send puts it back
                 Assert.Equal(0, port.Watching);
             }

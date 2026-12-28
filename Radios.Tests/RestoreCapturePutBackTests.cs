@@ -581,7 +581,7 @@ namespace Radios.Tests
             var outcomes = s.Capture();
 
             string said = ProfileReporter.RestoreFinishedSentence(ExportFrom(outcomes), Path);
-            Assert.Contains("global profile JJ Flexible Radio Access recorded as loaded was SO2RDefault", said);
+            Assert.Contains("global profile JJ Flexible recorded as loaded was SO2RDefault", said);
             Assert.Contains("cannot be cleared", said);
             AssertNoClaimOfWhereTheRadioIs(said);
             // TX and mic were put back, so they are not named as not put back.
@@ -637,7 +637,7 @@ namespace Radios.Tests
 
             string said = ProfileReporter.ComparisonFinishedSentence(ReportFrom(outcomes), Path);
             Assert.StartsWith("Profile report saved to " + Path, said);
-            Assert.Contains("global profile JJ Flexible Radio Access recorded as loaded was SO2RDefault", said);
+            Assert.Contains("global profile JJ Flexible recorded as loaded was SO2RDefault", said);
             Assert.Contains("cannot be cleared", said);
             AssertNoClaimOfWhereTheRadioIs(said);
         }

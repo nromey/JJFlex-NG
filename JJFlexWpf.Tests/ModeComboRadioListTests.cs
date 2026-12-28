@@ -74,6 +74,7 @@ public sealed class ModeComboRadioListTests
         Assert.DoesNotContain("RigCaps.ModeTable", body);
         Assert.Contains("ModeControl.TheList = ModeComboItems(RigControl.RadioModeList);", body);
         Assert.Contains("RefreshModeComboList();", body);
+        Assert.Contains("return RigControl.ReceiveSliceMode;", body);   // the slice a choice here changes (#1568)
         // The guard is set after the write it wraps.
         Assert.True(body.IndexOf("GuardModeComboWrites();", System.StringComparison.Ordinal)
                     > body.IndexOf("ModeControl.UpdateRigFunction =", System.StringComparison.Ordinal),

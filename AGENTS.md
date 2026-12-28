@@ -200,10 +200,12 @@ because it reads like protection.
   memory and held files open. The `-m:4` worker cap was lifted 2026-11-10, when
   the machine went to 96 GB; do not add it.
   `CLAUDE.md`, "Agents, Codex and benches build WITHOUT build servers".
-- Run the window-constructing project only filtered, exactly as `CLAUDE.md`
-  shows under its integration pass, and say which classes you ran. A class
-  that builds a window runs only through `tools/deskrun`, one class per run,
-  as `CLAUDE.md` describes; never by setting the desk-free declaration.
+- The full window-free suite, both projects: `python tools/run-tests/run-tests.py`.
+  It builds first. Name groups to run only those, and say which you ran. One run
+  at a time on a computer. The classes that may build a window are a separate
+  step, through `tools/deskrun`, one class per run, as `CLAUDE.md` describes;
+  never by setting the desk-free declaration.
+- A new test class needs one line in its project's `test-groups.txt`.
 - A build or test is not verified until you have checked it produced fresh
   output. `CLAUDE.md` explains why and how.
 - If a restore needs the network and your sandbox has none, report it. Do not

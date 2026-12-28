@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
@@ -83,6 +84,18 @@ namespace Radios.Tests
         {
             Assert.True(SetupRemoteMethod != null, "FlexBase.setupRemote is not where this test reaches it.");
             return (bool)SetupRemoteMethod!.Invoke(rig, new object?[] { false, account })!;
+        }
+
+        /// <summary>
+        /// For servers that send nothing: each wait for a radio list is over at
+        /// once, its time run out, and its length noted. The waits themselves
+        /// run in real time in the tests where a list comes late.
+        /// </summary>
+        private static List<int> ListWaitsRunOutAtOnce(FlexBase rig)
+        {
+            var waits = new List<int>();
+            rig.RadioListWaitForTest = (answered, ms) => { waits.Add(ms); return answered(); };
+            return waits;
         }
 
         /// <summary>
@@ -205,16 +218,17 @@ namespace Radios.Tests
         /// still not live: <see cref="RemotePassOutcome.ListNotArrived"/>, so
         /// Enter on a radio looks again. It used to land Live.
         /// </summary>
-        /// <remarks>Takes the short wait plus the full wait, about twelve seconds.</remarks>
         [Fact]
         public void A_fresh_session_that_stays_quiet_too_is_not_live_while_its_transport_is_up()
         {
             var (_, heldWan) = HeldRegisteredQuiet(Operator);
             var (rig, account) = PassRig(Operator);
+            var waits = ListWaitsRunOutAtOnce(rig);
 
             bool listed = RunPass(rig, account);
 
             Assert.False(listed);
+            Assert.Equal(new[] { FlexBase.ReusedSessionListWaitMs, FlexBase.FreshSessionListWaitMs }, waits);
             Assert.False(ReferenceEquals(heldWan, NewestWan(Operator)), "the quiet reused session was never cycled");
             Assert.True(rig.IsSmartLinkSessionLive,
                 "Control: the fresh session's transport is up, which is exactly why the transport cannot be what says the list is live.");

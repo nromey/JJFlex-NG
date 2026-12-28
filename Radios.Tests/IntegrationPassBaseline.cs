@@ -150,8 +150,9 @@ namespace Radios.Tests
                       "QrzLookup/QrzCallbookLookup.cs and QrzLogbookClient.cs"),
             new Known(Rules.DuplicateProse, "does the same thing. This is here for when that is not t", "#256",
                       "JJFlexWpf/Dialogs/AudioWorkshopDialog.Diagnostics.cs and AudioWorkshopDialog.MeterInventory.cs"),
-            new Known(Rules.DuplicateProse, "JJ Flexible Radio Access — install verification", "#256",
-                      "DebugInfo.vb and InstallManifest.vb"),
+            // "JJ Flexible — install verification" was here. It is still written in both
+            // DebugInfo.vb and InstallManifest.vb (#256); #851 made it shorter than the
+            // forty characters this rule looks at, so the rule no longer finds it.
             new Known(Rules.DuplicateProse, "Text files (*.txt)|*.txt|All files (*.*)|*.*", "#256",
                       "JJFlexWpf/Dialogs/AboutDialog.xaml.cs and ProblemsDialog.xaml.cs"),
             new Known(Rules.DuplicateProse, "ADIF file (*.ADI)|*.ADI|Text file (*.TXT)|*.TXT", "#256",

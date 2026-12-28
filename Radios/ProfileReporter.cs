@@ -872,8 +872,9 @@ namespace Radios
                 .ToList();
 
         /// <summary>The kind as the spoken "not put back" sentences name it
-        /// (#1292): "transmit", not the files' "TX". DRAFT, for Codex.</summary>
-        private static string SpokenKind(ProfileTypes kind) => kind switch
+        /// (#1292), and the question before a profile is deleted (#1557):
+        /// "transmit", not the files' "TX". DRAFT, for Codex.</summary>
+        public static string SpokenKind(ProfileTypes kind) => kind switch
         {
             ProfileTypes.global => Lexicon.Get("settings.restore_export.not_put_back.kind_global"),
             ProfileTypes.tx => Lexicon.Get("settings.restore_export.not_put_back.kind_tx"),
@@ -1585,7 +1586,7 @@ namespace Radios
             Action<string> progressCallback, ComparisonReport result)
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"JJFlexRadio Profile Report");
+            sb.AppendLine("JJ Flexible Profile Report");
             sb.AppendLine($"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             sb.AppendLine($"Radio: {rig.RadioNickname} ({rig.RadioModel})");
             sb.AppendLine(new string('=', 60));
@@ -2054,7 +2055,7 @@ namespace Radios
             var sb = new StringBuilder();
             var radio = rig.theRadio;
 
-            sb.AppendLine("JJ Flexible Radio Settings Export");
+            sb.AppendLine("JJ Flexible Settings Export");
             sb.AppendLine("=================================");
             sb.AppendLine();
             sb.AppendLine("What this file is: a plain-text record of everything JJ Flexible");

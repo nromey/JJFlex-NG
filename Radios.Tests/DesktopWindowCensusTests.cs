@@ -152,7 +152,7 @@ namespace Radios.Tests
             string row = DesktopWindowCensusSpeech.Row(selector, 1);
 
             Assert.StartsWith("1. Select Radio.", row);
-            Assert.Contains("JJ Flexible Radio Access, this program", row);
+            Assert.Contains("JJ Flexible, this program", row);
             Assert.Contains("Has the keyboard", row);
             Assert.Contains("blocking JJ Flexible Radio Access", row);
             Assert.EndsWith(".", row);

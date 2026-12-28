@@ -285,7 +285,7 @@ namespace JJTrace
             "PanFrameGaps",
             "lines that begin 'PanFrameGaps:' count the display frames the radio's spectrum stream skipped,"
             + " summarised at most once a second: n is how many, over how long, and the last skipped frame's"
-            + " own message is quoted at the end. They come from the radio library, not from JJ Flexible Access's own code.");
+            + " own message is quoted at the end. They come from the radio library, not from JJ Flexible's own code.");
 
         /// <summary>Caller holds <c>_sync</c>. Latch the first failure only.</summary>
         private void Fault(Exception ex)

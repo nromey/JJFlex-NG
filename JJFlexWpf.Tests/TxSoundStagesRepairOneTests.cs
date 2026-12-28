@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows.Forms;
 using JJPortaudio;
 using Radios;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -304,31 +305,36 @@ public sealed class TxSoundStagesRepairOneTests
     [Fact]
     public void Choosing_what_was_removed_allocates_nothing_on_the_audio_thread()
     {
-        var c = new TxAudioConditioner();
-        c.SetGateInForce(new TxAudioConditioner.StagedGate { Enabled = true });
-        var buf = new float[960];
-        for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000); // warm, monitor off
-        c.MonitorSink = (b, n, r) => { };
-        c.MonitorMode = TxAudioConditioner.MonitorModes.Residual;
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        c.Process(buf, buf.Length, 48000);
-        c.MonitorMode = TxAudioConditioner.MonitorModes.Split;
-        c.Process(buf, buf.Length, 48000);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        AllocationCount.Retried(() =>
+        {
+            var c = new TxAudioConditioner();
+            c.SetGateInForce(new TxAudioConditioner.StagedGate { Enabled = true });
+            var buf = new float[960];
+            for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000); // warm, monitor off
+            c.MonitorSink = (b, n, r) => { };
+            c.MonitorMode = TxAudioConditioner.MonitorModes.Residual;
+            Assert.Equal(0, AllocationCount.Once(() =>
+            {
+                c.Process(buf, buf.Length, 48000);
+                c.MonitorMode = TxAudioConditioner.MonitorModes.Split;
+                c.Process(buf, buf.Length, 48000);
+            }));
+        });
     }
 
     [Fact]
     public void A_transmit_equaliser_change_reaches_the_audio_thread_without_allocating_there()
     {
-        var c = new TxAudioConditioner();
-        var buf = new float[960];
-        for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000);
-        var design = new ParametricEqDesign(new[] { new ParametricEqBand(BiquadKind.Peaking, 1000, 6, 1) });
-        c.ChangeGate(g => g.Eq = design); // made off the audio thread, as a lever does
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-        Assert.True(c.Eq.IsActive);
+        AllocationCount.Retried(() =>
+        {
+            var c = new TxAudioConditioner();
+            var buf = new float[960];
+            for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000);
+            var design = new ParametricEqDesign(new[] { new ParametricEqBand(BiquadKind.Peaking, 1000, 6, 1) });
+            c.ChangeGate(g => g.Eq = design); // made off the audio thread, as a lever does
+            Assert.Equal(0, AllocationCount.Once(() => { for (int i = 0; i < 5; i++) c.Process(buf, buf.Length, 48000); }));
+            Assert.True(c.Eq.IsActive);
+        });
     }
 
     // ── N6: a learn held to the unkey ──

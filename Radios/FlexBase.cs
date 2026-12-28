@@ -2036,7 +2036,7 @@ namespace Radios
             }
             Tracing.TraceLine(
                 "ChangeNothing: " + (active
-                    ? "armed — JJ Flexible Radio Access will not change anything this radio keeps"
+                    ? "armed — JJ Flexible will not change anything this radio keeps"
                     : "lifted — this radio may be changed normally"),
                 TraceLevel.Warning);
         }
@@ -10893,6 +10893,15 @@ namespace Radios
                 if (s != null) q.Enqueue((FunctionDel)(() => { s.DemodMode = value; }), "RXDemodMode");
             }
         }
+
+        /// <summary>
+        /// The mode of the receive slice you are on, read from the slice itself:
+        /// null when there is no such slice, otherwise a mode. FlexLib starts every
+        /// slice at USB, so this cannot tell a slice the radio has not reported on.
+        /// <see cref="RXMode"/> is the last one heard, and keeps it after its slice
+        /// is gone (#1568).
+        /// </summary>
+        public string ReceiveSliceMode => (RXSliceIdentity as Slice)?.DemodMode;
 
         /// <summary>
         /// The slice an RX mode write lands on: our RX VFO's slice, else the

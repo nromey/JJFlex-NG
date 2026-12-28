@@ -18,7 +18,7 @@ namespace Radios.Tests
     /// <remarks>
     /// <para><b>The defect.</b> On the 8600 over the local network, step 2
     /// read "Ready to register to the account. Checking with SmartLink whether
-    /// it already is... Not started. JJ Flexible Radio Access cannot tell from
+    /// it already is... Not started. JJ Flexible cannot tell from
     /// here whether this radio is already registered", at once and again nine
     /// seconds later, while the trace said twice that the radio was in a list
     /// already held for that account, registered, no round trip needed. A

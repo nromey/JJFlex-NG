@@ -1192,7 +1192,7 @@ Module CrashReporter
 
     Private Function BuildReport(context As String, ex As Exception, isTerminating As Boolean) As String
         Dim sb As New StringBuilder()
-        sb.AppendLine("JJ Flexible Radio Access Crash Report")
+        sb.AppendLine("JJ Flexible Crash Report")
         ' Local time with a real offset. This used to be DateTime.Now formatted
         ' with "u", which appends a literal "Z" — stamping every report with a
         ' UTC marker on a local timestamp (a 5-hour lie during CDT). Triage

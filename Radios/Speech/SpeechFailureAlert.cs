@@ -65,14 +65,14 @@ namespace Radios.Speech
         // ------------------------------------------------------------------
 
         /// <summary>Title bar of the no-speech dialog.</summary>
-        public static string AlertTitle => "JJ Flexible Radio cannot speak";
+        public static string AlertTitle => "JJ Flexible cannot speak";
 
         /// <summary>
         /// Body of the no-speech dialog. Short paragraphs and no lists: this is
         /// read aloud, start to finish, by whatever reader is running.
         /// </summary>
         public static string AlertMessage =>
-            "JJ Flexible Radio started, but it could not load the library it uses to speak, "
+            "JJ Flexible started, but it could not load the library it uses to speak, "
             + "so it will not announce anything by itself this session."
             + "\r\n\r\n"
             + "Your screen reader is fine. It is still running, and it will read this window "

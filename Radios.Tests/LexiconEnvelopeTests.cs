@@ -1056,7 +1056,7 @@ namespace Radios.Tests
                 "settings.profile.mode_automatic",
                 // The Profiles window's delete question and receipt (#1557).
                 "settings.profile.delete_title",
-                "settings.profile.delete_body",
+                "settings.profile.delete_body_with_kind",
                 "settings.profile.deleted",
                 // SmartLink connection tiers, Track C (2026-11-19): the network diagnostic's
                 // three parts, its export and its refusals. Codex's words, approved by Noel
@@ -3478,6 +3478,24 @@ namespace Radios.Tests
                 // older closing sentences, reworded with their siblings, so classified.
                 "audio.noise_layer.restored",
                 "audio.noise_layer.restored_nothing",
+                // One name (#851, 2026-12-27): said the full or the retired name, reworded, so classified.
+                "connect.client.info_unavailable",
+                "connect.disconnect.announcement",
+                "connect.multiflex.some_unconfirmed",
+                "connect.session.greeting",
+                "connect.session.greeting_with_version",
+                "connect.smartlink.not_in_list_body",
+                "connect.smartlink.reach_from_away_body",
+                "connect.startup.first_run_license",
+                "connect.status.clipboard_title",
+                "leader.systemwide.layer_needs_window",
+                "leader.windows.program.ours",
+                "logging.crash.manifest_title",
+                "logging.crash.prompt_intro",
+                "logging.crash.prompt_title",
+                "logging.crash.saved_speech",
+                "settings.ptt.reflected_cut_help",
+                "settings.ptt.reflected_cut_off_spoken",
                 // Reworded by the JJ Flex naming sweep (#851), so classified.
                 "audio.micprofile.create_reason",
                 "audio.micprofile.load_reason",
@@ -4694,6 +4712,7 @@ namespace Radios.Tests
                 "audio.clarity_suggest.failed",
                 "audio.clarity_suggest.refused.no_take",
                 "audio.clarity_suggest.refused.not_playable",
+                "audio.clarity_suggest.refused.no_clarity_settings",
                 "audio.clarity_suggest.refused.no_speech_render",
                 "audio.clarity_suggest.refused.too_little_speech",
                 "audio.clarity_suggest.refused.passband_holds_no_band",
@@ -5203,7 +5222,9 @@ namespace Radios.Tests
             // sentences that carry the frequency and are classified from the start.
             // One fewer (2949 to 2948): #890 retired settings.zerobeat.done, said
             // whether or not anything was found.
-            Assert.Equal(2948, unclassified);
+            // Seventeen fewer (2948 to 2931): #851 made the program's name JJ Flexible
+            // in seventeen legacy entries, so they are classified.
+            Assert.Equal(2931, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

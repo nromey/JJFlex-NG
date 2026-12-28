@@ -182,7 +182,7 @@ Copy puts an email-ready version of the report on the clipboard, which you can s
 
 ## If you are able to transmit in your radio manufacturer's… — paragraph 3
 
-If you are able to transmit in your radio manufacturer's own software — for a Flex, that is SmartSDR — run the same test there before you send this, and see whether the problem follows you. If it does, say so in your message. A fault that shows up in the manufacturer's own software as well as in JJ Flexible Radio Access points at the radio or the station rather than at either program, and saying that up front will save you an exchange of emails.
+If you are able to transmit in your radio manufacturer's own software — for a Flex, that is SmartSDR — run the same test there before you send this, and see whether the problem follows you. If it does, say so in your message. A fault that shows up in the manufacturer's own software as well as in JJ Flexible points at the radio or the station rather than at either program, and saying that up front will save you an exchange of emails.
 
 ## Copy the report as plain text — button 1
 
@@ -190,9 +190,17 @@ Copy the report as plain text
 
 # The checks themselves
 
-## at 25 watts — text 1
+## Change the frequency — text 1
 
-at 25 watts
+Change the frequency
+
+## Change the mode — text 1
+
+Change the mode
+
+## at SETTING — text 1
+
+at SETTING
 
 ## into ANT1 — text 2
 
@@ -232,7 +240,7 @@ What is your audio doing right now, and is sound reaching you from the radio?
 
 ## Stage 0 Audio setup and receive — what this check does
 
-Two halves, and they answer different questions. The first reads the open audio stream directly: host API, input and output device, sample rate, channel count. Not your saved settings — the stream itself. Those two disagree more often than anyone expects, and when they do, the disagreement is usually the fault. You would never spot it on a settings page. The second walks the receive chain — the slice you are listening to, the radio's outputs and their levels, how the audio reaches you, and how much has actually been arriving over the network. Proving receive first is what makes the transmit tests after it readable, and the receive evidence belongs in the report whether or not you came here about receive. Nothing here keys the radio.
+This stage runs two separate tests, and they answer different questions. The first test reads the open audio stream directly and reports its host API, its input and output device, its sample rate and its channel count. Those readings come from the stream itself rather than from your saved settings, and the two disagree more often than anyone expects. When they disagree, the disagreement is usually the fault, and it is one you would never spot on a settings page. The second test walks the receive chain. It reports the slice you are listening to, the radio's outputs and their levels, how the audio reaches you, and how much of it has actually been arriving over the network. Proving receive first is what makes the transmit tests after it readable, and the receive evidence belongs in the report whether or not you came here about receive. Nothing here keys the radio.
 
 ## Stage 0 Audio setup and receive — what pressing Run will do
 
@@ -278,6 +286,10 @@ This listens to your microphone with the radio out of the picture entirely, and 
 
 Running this measures your room's noise in a quiet moment, then counts you in with three tones and listens while you talk. Nothing transmits.
 
+## Stage 1 Microphone test — what pressing Run will do, when counts
+
+counts you in with three tones and listens
+
 ## Stage 2 Transmitter test — its name
 
 Transmitter test
@@ -294,6 +306,14 @@ The radio keys a tune carrier — a steady unmodulated signal it generates itsel
 
 Running this counts down with three tones, then keys the radio's own tune carrier at 25 watts into ANT1 for about two seconds.
 
+## Stage 2 Transmitter test — what pressing Run will do, when counts
+
+Running this counts down with three tones, then keys
+
+## Stage 2 Transmitter test — what pressing Run will do, otherwise
+
+Running this keys
+
 ## Stage 2 Transmitter test · Change the tune power — the label
 
 Change the tune power
@@ -308,11 +328,19 @@ Does audio reach the radio when your microphone is bypassed?
 
 ## Stage 3 Injected transmit — what this check does
 
-Tones and a generated voice are sent to the radio with your microphone taken out of the path, and the radio's own SC_MIC meter is watched to see what arrives. This test and stage 4 differ in exactly one thing, which is whether your microphone is involved. If this one works and stage 4 does not, your microphone is the problem. If neither works, your microphone is not the problem, and the fault lies between this computer and the radio.
+Tones and a generated voice are sent to the radio with your microphone taken out of the path, and the radio's own SC_MIC meter is watched to see what arrives. This test and stage 4 differ in exactly one thing, which is whether your microphone is involved. If this one works and stage 4 does not, your microphone is the problem. If neither works, your microphone is not the problem, and the fault lies between this computer and the radio. While the radio is keyed, your whole transmit path is also walked from end to end — thirteen steps, from the microphone this computer is set to use through to power leaving the radio — and the first dead one is named. Three of those steps exist only during a transmission, so this is the one moment they can be read at all, and the reading is taken with audio of a known loudness rather than whatever you happened to say.
 
 ## Stage 3 Injected transmit — what pressing Run will do
 
 Running this counts down with three tones, then keys the transmitter at 25 watts into ANT1 for several seconds and sends tones and a recorded voice through it. Your microphone stays out of the path.
+
+## Stage 3 Injected transmit — what pressing Run will do, when counts
+
+Running this counts down with three tones, then keys
+
+## Stage 3 Injected transmit — what pressing Run will do, otherwise
+
+Running this keys
 
 ## Stage 3 Injected transmit · Change the transmit power — the label
 
@@ -328,11 +356,19 @@ Does your voice reach the radio through your microphone?
 
 ## Stage 4 Spoken transmit — what this check does
 
-You speak, and the radio's SC_MIC meter is watched to see what arrives. This is the same measurement stage 3 made, with your microphone put back into the path — that one difference is what makes the pair worth running. The result is read against your stage 1 microphone reading rather than judged on its own, so a quiet result here on a microphone that measured well earlier points somewhere quite specific.
+You speak, and the radio's SC_MIC meter is watched to see what arrives. This is the same measurement stage 3 made, with your microphone put back into the path — that one difference is what makes the pair worth running. The result is read against your stage 1 microphone reading rather than judged on its own, so a quiet result here on a microphone that measured well earlier points somewhere quite specific. Your whole transmit path is walked here too, while you are speaking, so the two walks differ in the same one thing the two stages do: a step that dies here and lives in stage 3 points at your microphone.
 
 ## Stage 4 Spoken transmit — what pressing Run will do
 
 Running this counts you in with three tones, then keys the transmitter at 25 watts into ANT1 for about two seconds while you speak into your microphone.
+
+## Stage 4 Spoken transmit — what pressing Run will do, when counts
+
+Running this counts you in with three tones, then keys
+
+## Stage 4 Spoken transmit — what pressing Run will do, otherwise
+
+Running this keys
 
 ## Stage 4 Spoken transmit · Change the transmit power — the label
 
@@ -340,7 +376,7 @@ Change the transmit power
 
 ## Transmit — the introduction
 
-Work forward from stage 0. What each stage finds feeds the ones after it — stage 1 measures your microphone, and stage 4 is judged against that measurement rather than on its own. Stage 0 also walks your receive chain, so the report carries receive evidence whether or not receive is what brought you here. Jump around if you want; the report records what was skipped. Stages 0 and 1 do not key the radio.
+Work forward from stage 0. What each stage finds feeds the ones after it — stage 1 measures your microphone, and stage 4 is judged against that measurement rather than on its own. Stage 0 also walks your receive chain, so the report carries receive evidence whether or not receive is what brought you here, and stages 3 and 4 walk your transmit path while the radio is keyed, which is the only moment several of its steps can be read at all. Jump around if you want; the report records what was skipped. Stages 0 and 1 do not key the radio.
 
 ## Transmit · What is the antenna socket connected to right now? — the question it asks
 
@@ -402,7 +438,7 @@ Nothing transmits until you answer this question. You are not at that station, s
 
 ## Mme in use — what is wrong (us)
 
-You currently have the MME audio subsystem selected. It records perfectly well, but it will not tell you the truth about your hardware: Windows resamples behind it and reports its own converted format back, so the 44.1 kHz shown above may be 48 kHz at the device itself. Every level measured in this run would belong to that converter rather than to your microphone.
+You currently have SUBSYSTEM selected. It records perfectly well, but it will not tell you the truth about your hardware: Windows resamples behind it and reports its own converted format back, so the 44.1 kHz shown above may be 48 kHz at the device itself. Every level measured in this run would belong to that converter rather than to your microphone.
 
 ## Mme in use — what to do about it (us)
 
@@ -410,7 +446,7 @@ Switch to WASAPI
 
 ## Mme in use — what is wrong (nobody here)
 
-You currently have the MME audio subsystem selected, and this computer offers no WASAPI to move to. Recording works normally; the format MME reports simply does not have to match what the hardware is really doing.
+You currently have SUBSYSTEM selected, and this computer offers no WASAPI to move to. Recording works normally; the format it reports simply does not have to match what the hardware is really doing.
 
 ## Mme in use — what to do about it (nobody here)
 
@@ -496,9 +532,9 @@ Reopen on the configured device
 
 you chose Microphone (USB Audio CODEC), but Microphone (USB Audio CODEC) is what is open
 
-## you chose  through WASAPI, but the stream is actually… — text 2
+## you chose the WASAPI audio subsystem, but the stream is… — text 2
 
-you chose  through WASAPI, but the stream is actually running on WASAPI
+you chose the WASAPI audio subsystem, but the stream is actually running on WASAPI
 
 ## Your settings and the open stream disagree — the open… — text 3
 
@@ -528,9 +564,9 @@ You are recording from
 
 an unnamed device
 
-## using  through WASAPI — text 4
+## using the WASAPI audio subsystem — text 4
 
-using  through WASAPI
+using the WASAPI audio subsystem
 
 ## , at VALUE kHz — text 5
 
@@ -544,9 +580,9 @@ in mono
 
 in stereo
 
-## across one channels — text 8
+## across 4 channels — text 8
 
-across one channels
+across 4 channels
 
 ## Playback is going to Speakers (Realtek High Definition… — text 9
 
@@ -580,21 +616,21 @@ Open input device: not read
 
 Open output device: not read
 
-## Open sample rate: 48,000 — text 5
+## Open sample rate: 48000 Hz — text 5
 
-Open sample rate: 48,000
+Open sample rate: 48000 Hz
 
-## 48,000 Hz — text 6, when open sample rate hz is over 0
+## 48000 Hz — text 6, when open sample rate hz is over 0
 
-48,000 Hz
+48000 Hz
 
 ## not reported — text 7, otherwise
 
 not reported
 
-## Open channels: one — text 8
+## Open channels: 4 — text 8
 
-Open channels: one
+Open channels: 4
 
 ## not reported — text 9, otherwise
 
@@ -624,9 +660,9 @@ PC audio: on (remote radio)
 
 (local radio)
 
-## Microphone profile: has settings — text 16
+## Mic profile on the radio: has settings — text 16
 
-Microphone profile: has settings
+Mic profile on the radio: has settings
 
 ## has settings — text 17, otherwise
 
@@ -672,19 +708,19 @@ not asked, or not answered
 
 ## The microphone was not measured — the measurement did not… — text 1
 
-The microphone was not measured — the measurement did not produce a result, so whether sound is arriving cannot be said either way.
+The microphone was not measured — the measurement did not produce a result, so whether sound is arriving cannot be said either way.REASON
 
 ## Yes — sound is arriving in this computer from Microphone… — text 2
 
-Yes — sound is arriving in this computer from Microphone (USB Audio CODEC) through WASAPI. No radio was involved in this test, so this stands on its own whatever happens later.
+Yes — sound is arriving in this computer from Microphone (USB Audio CODEC), through the WASAPI audio subsystem. No radio was involved in this test, so this stands on its own whatever happens later.
 
 ## your microphone — text 3
 
 your microphone
 
-## , through  through WASAPI — text 4, when length is over 0
+## , through the WASAPI audio subsystem — text 4, when length is over 0
 
-, through  through WASAPI
+, through the WASAPI audio subsystem
 
 ## No — the measurement ran and heard nothing above the… — text 5
 
@@ -766,6 +802,14 @@ The transmitter works, but a large share of its power came straight back instead
 
 Check what is connected to the antenna port before transmitting again.
 
+## Tx stopped — what is wrong (operator)
+
+The test was stopped before it measured anything.
+
+## Tx stopped — what to do about it (operator)
+
+Run this test again when you are ready.
+
 ## Injected transmit, microphone bypassed — text 1
 
 Injected transmit, microphone bypassed
@@ -778,9 +822,17 @@ Conditioning chain: VALUE
 
 could not be read
 
+## Tx too few probes — what is wrong (operator)
+
+The radio keyed, but too few probes finished to say whether audio reaches it.
+
+## Tx too few probes — what to do about it (operator)
+
+Run this test again.
+
 ## The spoken test did not produce a measurement, so whether… — text 1
 
-The spoken test did not produce a measurement, so whether your voice reaches the radio cannot be said either way.
+The spoken test did not produce a measurement, so whether your voice reaches the radio cannot be said either way.VALUE
 
 ## Yes — your voice, through Microphone (USB Audio CODEC),… — text 2
 
@@ -862,6 +914,18 @@ measured, and nothing arrived
 
 attempted, but nothing was measured
 
+## Tx spoken not measured — what is wrong (operator)
+
+The radio keyed, but nothing was measured, so this test cannot say whether your voice reaches it.
+
+## Tx spoken not measured — what to do about it (operator)
+
+Run this test again.
+
+## NEWLINENEWLINEWalking your whole transmit path while the… — text 1
+
+NEWLINENEWLINEWalking your whole transmit path while the radio was keyed, it stops at Microphone check. What to do about it is below.
+
 ## Antenna socket, as stated by the operator: a dummy… — text 1, otherwise
 
 Antenna socket, as stated by the operator: a dummy loadNEWLINE
@@ -938,7 +1002,7 @@ Nothing was transmitted. You declared a dummy load, and the radio's power for th
 
 ## Nothing was transmitted. The radio's power for this stage… — text 14
 
-Nothing was transmitted. The radio's power for this stage is 25 watts, and you declared a dummy load. Into a dummy load these tests transmit at 25 watts or less — turn the power down, or declare a dummy load, and this stage will run.
+Nothing was transmitted. The radio's power for this stage is SETTING, and you declared a dummy load. Into a dummy load these tests transmit at 25 watts or less — turn the power down, or declare a dummy load, and this stage will run.
 
 ## Nothing was transmitted. The dummy load was declared over… — text 15
 
@@ -946,7 +1010,7 @@ Nothing was transmitted. The dummy load was declared over a remote session, and 
 
 ## Nothing was transmitted. The radio's power for this stage… — text 16
 
-Nothing was transmitted. The radio's power for this stage is 25 watts, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at 25 watts or less; turn the power down and this stage will run.
+Nothing was transmitted. The radio's power for this stage is SETTING, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at 25 watts or less; turn the power down and this stage will run.
 
 ## That stage has already transmitted once. Choose Run this… — text 17
 
@@ -1108,6 +1172,10 @@ Microphone (USB Audio CODEC), could not run
 
 # What the window says while you work
 
+## Something is already running. Wait for it to finish, or… — text 1
+
+Something is already running. Wait for it to finish, or press Stop everything.
+
 ## Transmit tests — JJ Flexible — text 1
 
 Transmit tests — JJ Flexible
@@ -1115,18 +1183,6 @@ Transmit tests — JJ Flexible
 ## Transmit tests — text 2
 
 Transmit tests
-
-## The transmit noise gate is currently off, so no threshold… — text 1
-
-The transmit noise gate is currently off, so no threshold applies.
-
-## The transmit noise gate is holding its deliberately low… — text 2
-
-The transmit noise gate is holding its deliberately low default threshold of minus 45 dBFS dB, because no transmitted speech has taught it your room's noise floor yet.
-
-## Your transmit noise gate's threshold is currently minus… — text 3
-
-Your transmit noise gate's threshold is currently minus 45 dBFS dB, derived from the noise floor measured in your own transmitted audio (NOISEFLOORLUFS LUFS, plus a 6 dB margin). Stated here so you can see where it came from; whether it is right for your room is not judged by this test.
 
 ## no reference recording is installed on this computer — text 1
 
@@ -1184,11 +1240,7 @@ That test has already run, and its measurement is kept. To measure again, choose
 
 That fix did not succeed: the input is now WASAPI
 
-## Something is already running. Wait for it to finish, or… — text 1
-
-Something is already running. Wait for it to finish, or press Stop everything.
-
-## Something went wrong running that test. Nothing was… — text 2
+## Something went wrong running that test. Nothing was… — text 1
 
 Something went wrong running that test. Nothing was transmitted.
 
@@ -1247,6 +1299,34 @@ No radio is connected, so there is no power to change.
 ## The power window could not be opened. — text 2
 
 The power window could not be opened.
+
+## No radio is connected, so there is no frequency to change. — text 1
+
+No radio is connected, so there is no frequency to change.
+
+## Change the transmit frequency — JJ Flexible — text 2
+
+Change the transmit frequency — JJ Flexible
+
+## That is not a frequency this radio can be set to. Type… — text 3
+
+That is not a frequency this radio can be set to. Type megahertz with a decimal point, like 14.250, or kilohertz on their own, like 14250.
+
+## That frequency could not be used, so nothing was changed. — text 4
+
+That frequency could not be used, so nothing was changed.
+
+## The frequency could not be changed. — text 5
+
+The frequency could not be changed.
+
+## No radio is connected, so there is no mode to change. — text 1
+
+No radio is connected, so there is no mode to change.
+
+## The mode could not be changed. — text 2
+
+The mode could not be changed.
 
 ## The audio device list could not be opened. — text 1
 

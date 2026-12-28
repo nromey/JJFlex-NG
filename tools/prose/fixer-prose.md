@@ -328,7 +328,7 @@ Copy puts an email-ready version of the report on the clipboard, which you can s
 
 ## If you are able to transmit in your radio manufacturer's… — paragraph 3
 
-If you are able to transmit in your radio manufacturer's own software — for a Flex, that is SmartSDR — run the same test there before you send this, and see whether the problem follows you. If it does, say so in your message. A fault that shows up in the manufacturer's own software as well as in JJ Flexible Radio Access points at the radio or the station rather than at either program, and saying that up front will save you an exchange of emails.
+If you are able to transmit in your radio manufacturer's own software — for a Flex, that is SmartSDR — run the same test there before you send this, and see whether the problem follows you. If it does, say so in your message. A fault that shows up in the manufacturer's own software as well as in JJ Flexible points at the radio or the station rather than at either program, and saying that up front will save you an exchange of emails.
 
 > fixer.page.report-section.paragraph-3
 
@@ -342,12 +342,24 @@ Copy the report as plain text
 
 Each check's name, the question it asks, what it does, what pressing Run will do, and the two questions asked before anything transmits.
 
-## at 25 watts — text 1
+## Change the frequency — text 1
 
-at {watts}{watts2}
+Change the frequency
 
-> Reads as: at 25 watts
-> Keep {watts} and {watts2}, in that order.
+> fixer.stage.change-frequency-label.text-1
+
+## Change the mode — text 1
+
+Change the mode
+
+> fixer.stage.change-mode-label.text-1
+
+## at SETTING — text 1
+
+at {Setting}
+
+> Reads as: at SETTING
+> Keep {Setting}.
 > This runs on from the words before it, so it is spoken as part of a longer sentence.
 > fixer.stage.build.text-1
 
@@ -410,7 +422,7 @@ What is your audio doing right now, and is sound reaching you from the radio?
 
 ## Stage 0 Audio setup and receive — what this check does
 
-Two halves, and they answer different questions. The first reads the open audio stream directly: host API, input and output device, sample rate, channel count. Not your saved settings — the stream itself. Those two disagree more often than anyone expects, and when they do, the disagreement is usually the fault. You would never spot it on a settings page. The second walks the receive chain — the slice you are listening to, the radio's outputs and their levels, how the audio reaches you, and how much has actually been arriving over the network. Proving receive first is what makes the transmit tests after it readable, and the receive evidence belongs in the report whether or not you came here about receive. Nothing here keys the radio.
+This stage runs two separate tests, and they answer different questions. The first test reads the open audio stream directly and reports its host API, its input and output device, its sample rate and its channel count. Those readings come from the stream itself rather than from your saved settings, and the two disagree more often than anyone expects. When they disagree, the disagreement is usually the fault, and it is one you would never spot on a settings page. The second test walks the receive chain. It reports the slice you are listening to, the radio's outputs and their levels, how the audio reaches you, and how much of it has actually been arriving over the network. Proving receive first is what makes the transmit tests after it readable, and the receive evidence belongs in the report whether or not you came here about receive. Nothing here keys the radio.
 
 > fixer.stage.audio-setup.explanation
 
@@ -476,9 +488,17 @@ This listens to your microphone with the radio out of the picture entirely, and 
 
 ## Stage 1 Microphone test — what pressing Run will do
 
-Running this measures your room's noise in a quiet moment, then counts you in with three tones and listens while you talk. Nothing transmits.
+Running this measures your room's noise in a quiet moment, then {listens} while you talk. Nothing transmits.
 
+> Reads as: Running this measures your room's noise in a quiet moment, then counts you in with three tones and listens while you talk. Nothing transmits.
+> Keep {listens}.
 > fixer.stage.microphone-check.describe-run-action
+
+## Stage 1 Microphone test — what pressing Run will do, when counts
+
+counts you in with three tones and listens
+
+> fixer.stage.when-counts.microphone-check.describe-run-action
 
 ## Stage 2 Transmitter test — its name
 
@@ -500,11 +520,25 @@ The radio keys a tune carrier — a steady unmodulated signal it generates itsel
 
 ## Stage 2 Transmitter test — what pressing Run will do
 
-Running this counts down with three tones, then keys the radio's own tune carrier{AtInto} for about {SecondsPhrase}.
+{keys}the radio's own tune carrier{AtInto} for about {SecondsPhrase}.
 
 > Reads as: Running this counts down with three tones, then keys the radio's own tune carrier at 25 watts into ANT1 for about two seconds.
-> Keep {AtInto} and {SecondsPhrase}, in that order.
+> Keep {keys}, {AtInto} and {SecondsPhrase}, in that order.
 > fixer.stage.transmitter-check.describe-run-action
+
+## Stage 2 Transmitter test — what pressing Run will do, when counts
+
+Running this counts down with three tones, then keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.when-counts.transmitter-check.describe-run-action
+
+## Stage 2 Transmitter test — what pressing Run will do, otherwise
+
+Running this keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.otherwise.transmitter-check.describe-run-action
 
 ## Stage 2 Transmitter test · Change the tune power — the label
 
@@ -526,17 +560,31 @@ Does audio reach the radio when your microphone is bypassed?
 
 ## Stage 3 Injected transmit — what this check does
 
-Tones and a generated voice are sent to the radio with your microphone taken out of the path, and the radio's own SC_MIC meter is watched to see what arrives. This test and stage 4 differ in exactly one thing, which is whether your microphone is involved. If this one works and stage 4 does not, your microphone is the problem. If neither works, your microphone is not the problem, and the fault lies between this computer and the radio.
+Tones and a generated voice are sent to the radio with your microphone taken out of the path, and the radio's own SC_MIC meter is watched to see what arrives. This test and stage 4 differ in exactly one thing, which is whether your microphone is involved. If this one works and stage 4 does not, your microphone is the problem. If neither works, your microphone is not the problem, and the fault lies between this computer and the radio. While the radio is keyed, your whole transmit path is also walked from end to end — thirteen steps, from the microphone this computer is set to use through to power leaving the radio — and the first dead one is named. Three of those steps exist only during a transmission, so this is the one moment they can be read at all, and the reading is taken with audio of a known loudness rather than whatever you happened to say.
 
 > fixer.stage.injected-transmit.explanation
 
 ## Stage 3 Injected transmit — what pressing Run will do
 
-Running this counts down with three tones, then keys the transmitter{AtInto} for several seconds and sends tones and a recorded voice through it. Your microphone stays out of the path.
+{keys}the transmitter{AtInto} for several seconds and sends tones and a recorded voice through it. Your microphone stays out of the path.
 
 > Reads as: Running this counts down with three tones, then keys the transmitter at 25 watts into ANT1 for several seconds and sends tones and a recorded voice through it. Your microphone stays out of the path.
-> Keep {AtInto}.
+> Keep {keys} and {AtInto}, in that order.
 > fixer.stage.injected-transmit.describe-run-action
+
+## Stage 3 Injected transmit — what pressing Run will do, when counts
+
+Running this counts down with three tones, then keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.when-counts.injected-transmit.describe-run-action
+
+## Stage 3 Injected transmit — what pressing Run will do, otherwise
+
+Running this keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.otherwise.injected-transmit.describe-run-action
 
 ## Stage 3 Injected transmit · Change the transmit power — the label
 
@@ -558,17 +606,31 @@ Does your voice reach the radio through your microphone?
 
 ## Stage 4 Spoken transmit — what this check does
 
-You speak, and the radio's SC_MIC meter is watched to see what arrives. This is the same measurement stage 3 made, with your microphone put back into the path — that one difference is what makes the pair worth running. The result is read against your stage 1 microphone reading rather than judged on its own, so a quiet result here on a microphone that measured well earlier points somewhere quite specific.
+You speak, and the radio's SC_MIC meter is watched to see what arrives. This is the same measurement stage 3 made, with your microphone put back into the path — that one difference is what makes the pair worth running. The result is read against your stage 1 microphone reading rather than judged on its own, so a quiet result here on a microphone that measured well earlier points somewhere quite specific. Your whole transmit path is walked here too, while you are speaking, so the two walks differ in the same one thing the two stages do: a step that dies here and lives in stage 3 points at your microphone.
 
 > fixer.stage.spoken-transmit.explanation
 
 ## Stage 4 Spoken transmit — what pressing Run will do
 
-Running this counts you in with three tones, then keys the transmitter{AtInto} for about {SecondsPhrase} while you speak into your microphone.
+{keys}the transmitter{AtInto} for about {SecondsPhrase} while you speak into your microphone.
 
 > Reads as: Running this counts you in with three tones, then keys the transmitter at 25 watts into ANT1 for about two seconds while you speak into your microphone.
-> Keep {AtInto} and {SecondsPhrase}, in that order.
+> Keep {keys}, {AtInto} and {SecondsPhrase}, in that order.
 > fixer.stage.spoken-transmit.describe-run-action
+
+## Stage 4 Spoken transmit — what pressing Run will do, when counts
+
+Running this counts you in with three tones, then keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.when-counts.spoken-transmit.describe-run-action
+
+## Stage 4 Spoken transmit — what pressing Run will do, otherwise
+
+Running this keys
+
+> The words after this run straight on from it, so it is spoken as part of a longer sentence.
+> fixer.stage.otherwise.spoken-transmit.describe-run-action
 
 ## Stage 4 Spoken transmit · Change the transmit power — the label
 
@@ -578,7 +640,7 @@ Change the transmit power
 
 ## Transmit — the introduction
 
-Work forward from stage 0. What each stage finds feeds the ones after it — stage 1 measures your microphone, and stage 4 is judged against that measurement rather than on its own. Stage 0 also walks your receive chain, so the report carries receive evidence whether or not receive is what brought you here. Jump around if you want; the report records what was skipped. Stages 0 and 1 do not key the radio.
+Work forward from stage 0. What each stage finds feeds the ones after it — stage 1 measures your microphone, and stage 4 is judged against that measurement rather than on its own. Stage 0 also walks your receive chain, so the report carries receive evidence whether or not receive is what brought you here, and stages 3 and 4 walk your transmit path while the radio is keyed, which is the only moment several of its steps can be read at all. Jump around if you want; the report records what was skipped. Stages 0 and 1 do not key the radio.
 
 > fixer.set.transmit.intro
 
@@ -680,8 +742,10 @@ Stage 0's answer, and everything it can find wrong, with what to do about each o
 
 ## Mme in use — what is wrong (us)
 
-You currently have the MME audio subsystem selected. It records perfectly well, but it will not tell you the truth about your hardware: Windows resamples behind it and reports its own converted format back, so the 44.1 kHz shown above may be 48 kHz at the device itself. Every level measured in this run would belong to that converter rather than to your microphone.
+You currently have {subsystem} selected. It records perfectly well, but it will not tell you the truth about your hardware: Windows resamples behind it and reports its own converted format back, so the 44.1 kHz shown above may be 48 kHz at the device itself. Every level measured in this run would belong to that converter rather than to your microphone.
 
+> Reads as: You currently have SUBSYSTEM selected. It records perfectly well, but it will not tell you the truth about your hardware: Windows resamples behind it and reports its own converted format back, so the 44.1 kHz shown above may be 48 kHz at the device itself. Every level measured in this run would belong to that converter rather than to your microphone.
+> Keep {subsystem}.
 > fixer.finding.mme-in-use.us.what-is-wrong
 
 ## Mme in use — what to do about it (us)
@@ -692,8 +756,10 @@ Switch to WASAPI
 
 ## Mme in use — what is wrong (nobody here)
 
-You currently have the MME audio subsystem selected, and this computer offers no WASAPI to move to. Recording works normally; the format MME reports simply does not have to match what the hardware is really doing.
+You currently have {subsystem} selected, and this computer offers no WASAPI to move to. Recording works normally; the format it reports simply does not have to match what the hardware is really doing.
 
+> Reads as: You currently have SUBSYSTEM selected, and this computer offers no WASAPI to move to. Recording works normally; the format it reports simply does not have to match what the hardware is really doing.
+> Keep {subsystem}.
 > fixer.finding.mme-in-use.nobody-here.what-is-wrong
 
 ## Mme in use — what to do about it (nobody here)
@@ -826,11 +892,11 @@ you chose {ConfiguredInputDevice}, but {OpenInputDevice} is what is open
 > Keep {ConfiguredInputDevice} and {OpenInputDevice}, in that order.
 > fixer.finding.describe-mismatch.text-1
 
-## you chose  through WASAPI, but the stream is actually… — text 2
+## you chose the WASAPI audio subsystem, but the stream is… — text 2
 
 you chose {HostApiPhrase}, but the stream is actually running on {OpenHostApi}
 
-> Reads as: you chose  through WASAPI, but the stream is actually running on WASAPI
+> Reads as: you chose the WASAPI audio subsystem, but the stream is actually running on WASAPI
 > Keep {HostApiPhrase} and {OpenHostApi}, in that order.
 > fixer.finding.describe-mismatch.text-2
 
@@ -882,11 +948,11 @@ an unnamed device
 
 > fixer.finding.answer.text-3
 
-## using  through WASAPI — text 4
+## using the WASAPI audio subsystem — text 4
 
 using {HostApiPhrase}
 
-> Reads as: using  through WASAPI
+> Reads as: using the WASAPI audio subsystem
 > Keep {HostApiPhrase}.
 > This runs on from the words before it, so it is spoken as part of a longer sentence.
 > fixer.finding.answer.text-4
@@ -913,11 +979,11 @@ in stereo
 > This runs on from the words before it, so it is spoken as part of a longer sentence.
 > fixer.finding.answer.text-7
 
-## across one channels — text 8
+## across 4 channels — text 8
 
 across {OpenChannels} channels
 
-> Reads as: across one channels
+> Reads as: across 4 channels
 > Keep {OpenChannels}.
 > This runs on from the words before it, so it is spoken as part of a longer sentence.
 > fixer.finding.answer.text-8
@@ -982,19 +1048,19 @@ Open output device: {ValueOrNot}
 > Keep {ValueOrNot}.
 > fixer.finding.evidence.text-4
 
-## Open sample rate: 48,000 — text 5
+## Open sample rate: 48000 Hz — text 5
 
 Open sample rate: {OpenSampleRateHz}
 
-> Reads as: Open sample rate: 48,000
+> Reads as: Open sample rate: 48000 Hz
 > Keep {OpenSampleRateHz}.
 > fixer.finding.evidence.text-5
 
-## 48,000 Hz — text 6, when open sample rate hz is over 0
+## 48000 Hz — text 6, when open sample rate hz is over 0
 
 {OpenSampleRateHz} Hz
 
-> Reads as: 48,000 Hz
+> Reads as: 48000 Hz
 > Keep {OpenSampleRateHz}.
 > fixer.finding.evidence.text-6
 
@@ -1004,11 +1070,11 @@ not reported
 
 > fixer.finding.evidence.text-7
 
-## Open channels: one — text 8
+## Open channels: 4 — text 8
 
 Open channels: {OpenChannels}
 
-> Reads as: Open channels: one
+> Reads as: Open channels: 4
 > Keep {OpenChannels}.
 > fixer.finding.evidence.text-8
 
@@ -1064,11 +1130,11 @@ PC audio: {onOrOff}{radio}
 > This runs on from the words before it, so it is spoken as part of a longer sentence.
 > fixer.finding.evidence.text-15
 
-## Microphone profile: has settings — text 16
+## Mic profile on the radio: has settings — text 16
 
-Microphone profile: {emptyOrSettings}
+Mic profile on the radio: {emptyOrSettings}
 
-> Reads as: Microphone profile: has settings
+> Reads as: Mic profile on the radio: has settings
 > Keep {emptyOrSettings}.
 > fixer.finding.evidence.text-16
 
@@ -1146,15 +1212,17 @@ Stages 1 to 4: the answer each one gives, and everything they can find wrong.
 
 ## The microphone was not measured — the measurement did not… — text 1
 
-The microphone was not measured — the measurement did not produce a result, so whether sound is arriving cannot be said either way.
+The microphone was not measured — the measurement did not produce a result, so whether sound is arriving cannot be said either way.{Reason}
 
+> Reads as: The microphone was not measured — the measurement did not produce a result, so whether sound is arriving cannot be said either way.REASON
+> Keep {Reason}.
 > fixer.finding.microphone.text-1
 
 ## Yes — sound is arriving in this computer from Microphone… — text 2
 
 Yes — sound is arriving in this computer from {NameOr}{HostApiPhrase}. No radio was involved in this test, so this stands on its own whatever happens later.
 
-> Reads as: Yes — sound is arriving in this computer from Microphone (USB Audio CODEC) through WASAPI. No radio was involved in this test, so this stands on its own whatever happens later.
+> Reads as: Yes — sound is arriving in this computer from Microphone (USB Audio CODEC), through the WASAPI audio subsystem. No radio was involved in this test, so this stands on its own whatever happens later.
 > Keep {NameOr} and {HostApiPhrase}, in that order.
 > fixer.finding.microphone.text-2
 
@@ -1164,11 +1232,11 @@ your microphone
 
 > fixer.finding.microphone.text-3
 
-## , through  through WASAPI — text 4, when length is over 0
+## , through the WASAPI audio subsystem — text 4, when length is over 0
 
 , through {HostApiPhrase}
 
-> Reads as: , through  through WASAPI
+> Reads as: , through the WASAPI audio subsystem
 > Keep {HostApiPhrase}.
 > fixer.finding.microphone.text-4
 
@@ -1304,6 +1372,18 @@ Check what is connected to the antenna port before transmitting again.
 
 > fixer.finding.tx-load-suspect.operator.what-to-do
 
+## Tx stopped — what is wrong (operator)
+
+The test was stopped before it measured anything.
+
+> fixer.finding.tx-stopped.operator.what-is-wrong
+
+## Tx stopped — what to do about it (operator)
+
+Run this test again when you are ready.
+
+> fixer.finding.tx-stopped.operator.what-to-do
+
 ## Injected transmit, microphone bypassed — text 1
 
 Injected transmit, microphone bypassed
@@ -1324,10 +1404,24 @@ could not be read
 
 > fixer.finding.injected.text-3
 
+## Tx too few probes — what is wrong (operator)
+
+The radio keyed, but too few probes finished to say whether audio reaches it.
+
+> fixer.finding.tx-too-few-probes.operator.what-is-wrong
+
+## Tx too few probes — what to do about it (operator)
+
+Run this test again.
+
+> fixer.finding.tx-too-few-probes.operator.what-to-do
+
 ## The spoken test did not produce a measurement, so whether… — text 1
 
-The spoken test did not produce a measurement, so whether your voice reaches the radio cannot be said either way.
+The spoken test did not produce a measurement, so whether your voice reaches the radio cannot be said either way.{value}
 
+> Reads as: The spoken test did not produce a measurement, so whether your voice reaches the radio cannot be said either way.VALUE
+> Keep {value}.
 > fixer.finding.spoken.text-1
 
 ## Yes — your voice, through Microphone (USB Audio CODEC),… — text 2
@@ -1466,6 +1560,26 @@ attempted, but nothing was measured
 
 > fixer.finding.spoken.text-21
 
+## Tx spoken not measured — what is wrong (operator)
+
+The radio keyed, but nothing was measured, so this test cannot say whether your voice reaches it.
+
+> fixer.finding.tx-spoken-not-measured.operator.what-is-wrong
+
+## Tx spoken not measured — what to do about it (operator)
+
+Run this test again.
+
+> fixer.finding.tx-spoken-not-measured.operator.what-to-do
+
+## NEWLINENEWLINEWalking your whole transmit path while the… — text 1
+
+{NewLine}{NewLine}Walking your whole transmit path while the radio was keyed, it stops at {Title}. What to do about it is below.
+
+> Reads as: NEWLINENEWLINEWalking your whole transmit path while the radio was keyed, it stops at Microphone check. What to do about it is below.
+> Keep {NewLine} and {Title}, in that order.
+> fixer.finding.walk-answer.text-1
+
 ## Antenna socket, as stated by the operator: a dummy… — text 1, otherwise
 
 Antenna socket, as stated by the operator: {loadDeclaration}{NewLine}
@@ -1588,10 +1702,10 @@ Nothing was transmitted. You declared {into}, and the radio's power for this sta
 
 ## Nothing was transmitted. The radio's power for this stage… — text 14
 
-Nothing was transmitted. The radio's power for this stage is {transmitPowerWatts} watts, and you declared {into}. Into {into} these tests transmit at {LowPowerCeilingWatts} watts or less — turn the power down, or declare a dummy load, and this stage will run.
+Nothing was transmitted. The radio's power for this stage is {Setting}, and you declared {into}. Into {into} these tests transmit at {LowPowerCeilingWatts} watts or less — turn the power down, or declare a dummy load, and this stage will run.
 
-> Reads as: Nothing was transmitted. The radio's power for this stage is 25 watts, and you declared a dummy load. Into a dummy load these tests transmit at 25 watts or less — turn the power down, or declare a dummy load, and this stage will run.
-> Keep {transmitPowerWatts}, {into} and {LowPowerCeilingWatts}, in that order.
+> Reads as: Nothing was transmitted. The radio's power for this stage is SETTING, and you declared a dummy load. Into a dummy load these tests transmit at 25 watts or less — turn the power down, or declare a dummy load, and this stage will run.
+> Keep {Setting}, {into} and {LowPowerCeilingWatts}, in that order.
 > fixer.refusal.request.text-14
 
 ## Nothing was transmitted. The dummy load was declared over… — text 15
@@ -1604,10 +1718,10 @@ Nothing was transmitted. The dummy load was declared over a remote session, and 
 
 ## Nothing was transmitted. The radio's power for this stage… — text 16
 
-Nothing was transmitted. The radio's power for this stage is {transmitPowerWatts} watts, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at {LowPowerCeilingWatts} watts or less; turn the power down and this stage will run.
+Nothing was transmitted. The radio's power for this stage is {Setting}, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at {LowPowerCeilingWatts} watts or less; turn the power down and this stage will run.
 
-> Reads as: Nothing was transmitted. The radio's power for this stage is 25 watts, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at 25 watts or less; turn the power down and this stage will run.
-> Keep {transmitPowerWatts} and {LowPowerCeilingWatts}, in that order.
+> Reads as: Nothing was transmitted. The radio's power for this stage is SETTING, and the dummy load was declared over a remote session — on the word of someone at the station, not your own eyes. On a remote declaration these tests transmit at 25 watts or less; turn the power down and this stage will run.
+> Keep {Setting} and {LowPowerCeilingWatts}, in that order.
 > fixer.refusal.request.text-16
 
 ## That stage has already transmitted once. Choose Run this… — text 17
@@ -1906,6 +2020,12 @@ stage {Number} ({Title})
 
 Announcements, notices and the words for things that happen outside the page itself.
 
+## Something is already running. Wait for it to finish, or… — text 1
+
+Something is already running. Wait for it to finish, or press Stop everything.
+
+> fixer.window.already-running-notice.text-1
+
 ## Transmit tests — JJ Flexible — text 1
 
 {Name} tests — JJ Flexible
@@ -1921,28 +2041,6 @@ Announcements, notices and the words for things that happen outside the page its
 > Reads as: Transmit tests
 > Keep {Name}.
 > fixer.window.fixer-dialog.text-2
-
-## The transmit noise gate is currently off, so no threshold… — text 1
-
-The transmit noise gate is currently off, so no threshold applies.
-
-> fixer.window.describe-gate-derivation.text-1
-
-## The transmit noise gate is holding its deliberately low… — text 2
-
-The transmit noise gate is holding its deliberately low default threshold of {threshold} dB, because no transmitted speech has taught it your room's noise floor yet.
-
-> Reads as: The transmit noise gate is holding its deliberately low default threshold of minus 45 dBFS dB, because no transmitted speech has taught it your room's noise floor yet.
-> Keep {threshold}.
-> fixer.window.describe-gate-derivation.text-2
-
-## Your transmit noise gate's threshold is currently minus… — text 3
-
-Your transmit noise gate's threshold is currently {threshold} dB, derived from the noise floor measured in your own transmitted audio ({NoiseFloorLufs} LUFS, plus a {ThresholdMarginDb} dB margin). Stated here so you can see where it came from; whether it is right for your room is not judged by this test.
-
-> Reads as: Your transmit noise gate's threshold is currently minus 45 dBFS dB, derived from the noise floor measured in your own transmitted audio (NOISEFLOORLUFS LUFS, plus a 6 dB margin). Stated here so you can see where it came from; whether it is right for your room is not judged by this test.
-> Keep {threshold}, {NoiseFloorLufs} and {ThresholdMarginDb}, in that order.
-> fixer.window.describe-gate-derivation.text-3
 
 ## no reference recording is installed on this computer — text 1
 
@@ -2042,17 +2140,11 @@ That fix did not succeed: {WhatItBecame}
 > Keep {WhatItBecame}.
 > fixer.window.handle.text-4
 
-## Something is already running. Wait for it to finish, or… — text 1
-
-Something is already running. Wait for it to finish, or press Stop everything.
-
-> fixer.window.run-stage.text-1
-
-## Something went wrong running that test. Nothing was… — text 2
+## Something went wrong running that test. Nothing was… — text 1
 
 Something went wrong running that test. Nothing was transmitted.
 
-> fixer.window.run-stage.text-2
+> fixer.window.run-stage.text-1
 
 ## Do you want to stop the test? — text 1, otherwise
 
@@ -2145,6 +2237,48 @@ No radio is connected, so there is no power to change.
 The power window could not be opened.
 
 > fixer.window.open-power-dialog.text-2
+
+## No radio is connected, so there is no frequency to change. — text 1
+
+No radio is connected, so there is no frequency to change.
+
+> fixer.window.open-frequency-dialog.text-1
+
+## Change the transmit frequency — JJ Flexible — text 2
+
+Change the transmit frequency — JJ Flexible
+
+> fixer.window.open-frequency-dialog.text-2
+
+## That is not a frequency this radio can be set to. Type… — text 3
+
+That is not a frequency this radio can be set to. Type megahertz with a decimal point, like 14.250, or kilohertz on their own, like 14250.
+
+> fixer.window.open-frequency-dialog.text-3
+
+## That frequency could not be used, so nothing was changed. — text 4
+
+That frequency could not be used, so nothing was changed.
+
+> fixer.window.open-frequency-dialog.text-4
+
+## The frequency could not be changed. — text 5
+
+The frequency could not be changed.
+
+> fixer.window.open-frequency-dialog.text-5
+
+## No radio is connected, so there is no mode to change. — text 1
+
+No radio is connected, so there is no mode to change.
+
+> fixer.window.open-mode-dialog.text-1
+
+## The mode could not be changed. — text 2
+
+The mode could not be changed.
+
+> fixer.window.open-mode-dialog.text-2
 
 ## The audio device list could not be opened. — text 1
 
@@ -2419,245 +2553,261 @@ Run {RunId} could not be deleted.
 
 Nothing to read here. This is how the tool finds each sentence again.
 
-> Made 2026-08-29 10:14 · 345 sentences · 9 files
+> Made 2026-12-27 23:03 · 365 sentences · 9 files
 > fixer.page.render.title-1 · Radios/Fixer/FixerPage.cs 135 · 1c21bf
-> fixer.page.header.heading-1 · Radios/Fixer/FixerPage.cs 234 · f01686
-> fixer.page.header.paragraph-1 · Radios/Fixer/FixerPage.cs 241 · e816a0
-> fixer.page.header.button-1 · Radios/Fixer/FixerPage.cs 257 · 3685fc
-> fixer.page.summary.text-1 · Radios/Fixer/FixerPage.cs 292 · e5e572
-> fixer.page.summary.text-2 · Radios/Fixer/FixerPage.cs 293 · 8d2dad
-> fixer.page.summary.text-3 · Radios/Fixer/FixerPage.cs 294 · 2fd58b
-> fixer.page.summary.text-4 · Radios/Fixer/FixerPage.cs 295 · f690ce
-> fixer.page.summary.text-5 · Radios/Fixer/FixerPage.cs 296 · 188704
-> fixer.page.summary.text-6 · Radios/Fixer/FixerPage.cs 298 · 4bd0ba
-> fixer.page.summary.text-7 · Radios/Fixer/FixerPage.cs 302 · 4c820d
-> fixer.page.summary.text-8 · Radios/Fixer/FixerPage.cs 304 · f92c89
-> fixer.page.summary.text-9 · Radios/Fixer/FixerPage.cs 305 · 9c09f7
-> fixer.page.how-to-section.heading-1 · Radios/Fixer/FixerPage.cs 372 · d68ae9
-> fixer.page.how-to-section.disclosure-summary-1 · Radios/Fixer/FixerPage.cs 375 · dd0214
-> fixer.page.how-to-section.bullet-1 · Radios/Fixer/FixerPage.cs 378 · b2e3d7
-> fixer.page.how-to-section.bullet-2 · Radios/Fixer/FixerPage.cs 381 · 606ac1
-> fixer.page.how-to-section.text-1 · Radios/Fixer/FixerPage.cs 388 · 4788d6
-> fixer.page.how-to-section.text-2 · Radios/Fixer/FixerPage.cs 392 · 77bd47
-> fixer.page.how-to-section.bullet-3 · Radios/Fixer/FixerPage.cs 394 · 0dad41
-> fixer.page.declaration.text-1 · Radios/Fixer/FixerPage.cs 440 · cb5f46
-> fixer.page.declaration.button-1 · Radios/Fixer/FixerPage.cs 458 · c89348
-> fixer.page.stage-label.text-1 · Radios/Fixer/FixerPage.cs 515 · ac0988
-> fixer.page.status-phrase.text-1 · Radios/Fixer/FixerPage.cs 537 · 284d1e
-> fixer.page.status-phrase.text-2 · Radios/Fixer/FixerPage.cs 538 · b37361
-> fixer.page.status-phrase.text-3 · Radios/Fixer/FixerPage.cs 539 · 389595
-> fixer.page.status-phrase.text-4 · Radios/Fixer/FixerPage.cs 540 · 6d9973
-> fixer.page.status-phrase.text-5 · Radios/Fixer/FixerPage.cs 541 · 2a3c14
-> fixer.page.stage-card.paragraph-1 · Radios/Fixer/FixerPage.cs 595 · d25b2d
-> fixer.page.stage-card.paragraph-2 · Radios/Fixer/FixerPage.cs 639 · 345ccd
-> fixer.page.stage-card.disclosure-summary-1 · Radios/Fixer/FixerPage.cs 675 · f49af9
-> fixer.page.stage-card.link-1 · Radios/Fixer/FixerPage.cs 681 · 08e8d8
-> fixer.page.run-button.text-1 · Radios/Fixer/FixerPage.cs 708 · abaca0
-> fixer.page.run-button.text-2 · Radios/Fixer/FixerPage.cs 708 · 82eba3
-> fixer.page.skip-controls.paragraph-1 · Radios/Fixer/FixerPage.cs 736 · 9d80a7
-> fixer.page.skip-controls.question-above-the-choices-1 · Radios/Fixer/FixerPage.cs 739 · 329191
-> fixer.page.skip-controls.button-1 · Radios/Fixer/FixerPage.cs 750 · 163d38
-> fixer.page.result-block.paragraph-1 · Radios/Fixer/FixerPage.cs 781 · 67f735
-> fixer.page.result-block.text-1 · Radios/Fixer/FixerPage.cs 784 · 334812
-> fixer.page.result-block.text-2 · Radios/Fixer/FixerPage.cs 822 · 8c0fe2
-> fixer.page.next-control.text-1 · Radios/Fixer/FixerPage.cs 870 · 9d0f86
-> fixer.page.next-control.text-2 · Radios/Fixer/FixerPage.cs 875 · 74bf6c
-> fixer.page.report-section.paragraph-1 · Radios/Fixer/FixerPage.cs 903 · 82044a
-> fixer.page.report-section.paragraph-2 · Radios/Fixer/FixerPage.cs 918 · 5e7a71
-> fixer.page.report-section.paragraph-3 · Radios/Fixer/FixerPage.cs 944 · 26ce1b
-> fixer.page.report-section.button-1 · Radios/Fixer/FixerPage.cs 953 · 0d1635
-> fixer.stage.build.text-1 · Radios/Fixer/TransmitStageSet.cs 221 · 754bcd
-> fixer.stage.build.text-2 · Radios/Fixer/TransmitStageSet.cs 223 · 3fd905
-> fixer.skip.operator-skip.operator-choice.label · Radios/Fixer/TransmitStageSet.cs 229 · 081eab
-> fixer.skip.operator-skip.operator-choice.effect-text · Radios/Fixer/TransmitStageSet.cs 231 · 3e9f5a
-> fixer.skip.remote-no-direct-speech.narrows-fault-domain.label · Radios/Fixer/TransmitStageSet.cs 240 · d6052a
-> fixer.skip.remote-no-direct-speech.narrows-fault-domain.effect-text · Radios/Fixer/TransmitStageSet.cs 242 · 97e376
-> fixer.skip.no-microphone.leaves-question-open.label · Radios/Fixer/TransmitStageSet.cs 248 · a4fdfd
-> fixer.skip.no-microphone.leaves-question-open.effect-text · Radios/Fixer/TransmitStageSet.cs 250 · 714cad
-> fixer.stage.audio-setup.title · Radios/Fixer/TransmitStageSet.cs 265 · 17ffec
-> fixer.stage.audio-setup.question · Radios/Fixer/TransmitStageSet.cs 266 · 42ed37
-> fixer.stage.audio-setup.explanation · Radios/Fixer/TransmitStageSet.cs 269 · 0f0dc6
-> fixer.stage.audio-setup.describe-run-action · Radios/Fixer/TransmitStageSet.cs 285 · a0f4c7
-> fixer.declaration.radio-hearing.question · Radios/Fixer/TransmitStageSet.cs 306 · cf8f0b
-> fixer.declaration.radio-hearing.why-it-matters · Radios/Fixer/TransmitStageSet.cs 307 · 022a0e
-> fixer.answer.hears.label · Radios/Fixer/TransmitStageSet.cs 316 · b4e10b
-> fixer.answer.hears-nothing.label · Radios/Fixer/TransmitStageSet.cs 318 · 6e1b79
-> fixer.answer.no-radio.label · Radios/Fixer/TransmitStageSet.cs 320 · 65b9f8
-> fixer.action.open-device-picker.label · Radios/Fixer/TransmitStageSet.cs 332 · c7c382
-> fixer.stage.microphone-check.title · Radios/Fixer/TransmitStageSet.cs 342 · e1d1a8
-> fixer.stage.microphone-check.question · Radios/Fixer/TransmitStageSet.cs 343 · 0c653e
-> fixer.stage.microphone-check.explanation · Radios/Fixer/TransmitStageSet.cs 345 · bbaef8
-> fixer.stage.microphone-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 359 · 247e4c
-> fixer.stage.transmitter-check.title · Radios/Fixer/TransmitStageSet.cs 376 · c92679
-> fixer.stage.transmitter-check.question · Radios/Fixer/TransmitStageSet.cs 377 · 4aab13
-> fixer.stage.transmitter-check.explanation · Radios/Fixer/TransmitStageSet.cs 379 · e01542
-> fixer.stage.transmitter-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 400 · 6f4938
-> fixer.action.transmitter-check.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 415 · a5f7ce
-> fixer.stage.injected-transmit.title · Radios/Fixer/TransmitStageSet.cs 427 · f7e268
-> fixer.stage.injected-transmit.question · Radios/Fixer/TransmitStageSet.cs 428 · ba59a8
-> fixer.stage.injected-transmit.explanation · Radios/Fixer/TransmitStageSet.cs 430 · d4176e
-> fixer.stage.injected-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 443 · da1160
-> fixer.action.injected-transmit.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 455 · 77c969
-> fixer.stage.spoken-transmit.title · Radios/Fixer/TransmitStageSet.cs 470 · a3977d
-> fixer.stage.spoken-transmit.question · Radios/Fixer/TransmitStageSet.cs 471 · cb6b4c
-> fixer.stage.spoken-transmit.explanation · Radios/Fixer/TransmitStageSet.cs 473 · ef950c
-> fixer.stage.spoken-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 488 · 8b64c7
-> fixer.action.spoken-transmit.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 498 · 77c969
-> fixer.set.transmit.intro · Radios/Fixer/TransmitStageSet.cs 521 · fda9db
-> fixer.declaration.antenna-load.question · Radios/Fixer/TransmitStageSet.cs 534 · 052b3c
-> fixer.declaration.antenna-load.why-it-matters · Radios/Fixer/TransmitStageSet.cs 535 · 7e61cd
-> fixer.answer.antenna-load.choices.dummy-load.label · Radios/Fixer/TransmitStageSet.cs 545 · a661b8
-> fixer.answer.antenna-load.choices.antenna.label · Radios/Fixer/TransmitStageSet.cs 547 · abe454
-> fixer.answer.antenna-load.choices.amplifier.label · Radios/Fixer/TransmitStageSet.cs 554 · 325399
-> fixer.answer.nothing-unsure.label · Radios/Fixer/TransmitStageSet.cs 557 · f4c7ec
-> fixer.declaration.transmit.run-declarations.when-length-is-over-0.antenna-load.question-now · Radios/Fixer/TransmitStageSet.cs 575 · d88a18
-> fixer.declaration.otherwise.antenna-load.question-now · Radios/Fixer/TransmitStageSet.cs 578 · d29299
-> fixer.declaration.transmit.run-declarations.when-length-is-over-0.antenna-load.question-now.2 · Radios/Fixer/TransmitStageSet.cs 582 · 8f5b22
-> fixer.answer.antenna-load.choices-now.dummy-load.label · Radios/Fixer/TransmitStageSet.cs 613 · 2a35fd
-> fixer.answer.antenna-load.choices-now.antenna.label · Radios/Fixer/TransmitStageSet.cs 616 · ae7918
-> fixer.answer.antenna-load.choices-now.amplifier.label · Radios/Fixer/TransmitStageSet.cs 619 · 6a1be4
-> fixer.answer.remote-not-confirmed.label · Radios/Fixer/TransmitStageSet.cs 622 · 4dda59
-> fixer.declaration.antenna-load.why-it-matters-now · Radios/Fixer/TransmitStageSet.cs 636 · 1352da
-> fixer.finding.mme-in-use.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 191 · fa9510
-> fixer.finding.mme-in-use.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 198 · 36b5fd
-> fixer.finding.mme-in-use.nobody-here.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 204 · 6ea3d7
-> fixer.finding.mme-in-use.nobody-here.what-to-do · Radios/Fixer/AudioSetupCheck.cs 208 · 883e51
-> fixer.finding.no-input-selected.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 220 · b3acb2
-> fixer.finding.no-input-selected.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 222 · 6fb43a
-> fixer.finding.no-input-anywhere.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 228 · f38234
-> fixer.finding.no-input-anywhere.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 230 · c72de5
-> fixer.finding.pc-audio-off.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 240 · a26923
-> fixer.finding.pc-audio-off.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 243 · bcb9df
-> fixer.finding.mic-profile-empty.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 250 · 5d663f
-> fixer.finding.mic-profile-empty.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 253 · b3478c
-> fixer.finding.windows-muted.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 262 · ce739c
-> fixer.finding.windows-muted.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 265 · 245039
-> fixer.finding.privacy-blocked.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 269 · d0539f
-> fixer.finding.privacy-blocked.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 271 · 4fcb89
-> fixer.finding.unplugged.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 276 · e6dbb2
-> fixer.finding.unplugged.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 277 · 4b6c41
-> fixer.finding.when-remote-radio.hears-nothing.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 293 · 32866c
-> fixer.finding.when-remote-radio.hears-nothing.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 295 · 47662b
-> fixer.finding.otherwise.hears-nothing.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 300 · 7eabc4
-> fixer.finding.otherwise.hears-nothing.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 301 · cbbae9
-> fixer.finding.config-open-mismatch.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 313 · 0dddd1
-> fixer.finding.describe-mismatch.text-1 · Radios/Fixer/AudioSetupCheck.cs 435 · fa5a90
-> fixer.finding.describe-mismatch.text-2 · Radios/Fixer/AudioSetupCheck.cs 440 · 67a042
-> fixer.finding.describe-mismatch.text-3 · Radios/Fixer/AudioSetupCheck.cs 443 · 9e310d
-> fixer.finding.describe-mismatch.text-4 · Radios/Fixer/AudioSetupCheck.cs 444 · fa8fc1
-> fixer.finding.host-api-phrase.text-1 · Radios/Fixer/AudioSetupCheck.cs 489 · 44ea9d
-> fixer.finding.host-api-phrase.text-2 · Radios/Fixer/AudioSetupCheck.cs 490 · c4c08b
-> fixer.finding.answer.text-1 · Radios/Fixer/AudioSetupCheck.cs 496 · 962516
-> fixer.finding.answer.text-2 · Radios/Fixer/AudioSetupCheck.cs 519 · ff1aeb
-> fixer.finding.answer.text-3 · Radios/Fixer/AudioSetupCheck.cs 522 · 063571
-> fixer.finding.answer.text-4 · Radios/Fixer/AudioSetupCheck.cs 523 · ef2176
-> fixer.finding.answer.text-5 · Radios/Fixer/AudioSetupCheck.cs 525 · e11e14
-> fixer.finding.answer.text-6 · Radios/Fixer/AudioSetupCheck.cs 528 · 4d34a9
-> fixer.finding.answer.text-7 · Radios/Fixer/AudioSetupCheck.cs 529 · 3a3c51
-> fixer.finding.answer.text-8 · Radios/Fixer/AudioSetupCheck.cs 531 · a0dfa8
-> fixer.finding.answer.text-9 · Radios/Fixer/AudioSetupCheck.cs 534 · 10d4d7
-> fixer.finding.hearing.text-1 · Radios/Fixer/AudioSetupCheck.cs 551 · a62ec8
-> fixer.finding.hearing.text-2 · Radios/Fixer/AudioSetupCheck.cs 557 · f2f6e4
-> fixer.finding.hearing.text-3 · Radios/Fixer/AudioSetupCheck.cs 562 · 916121
-> fixer.finding.evidence.text-1 · Radios/Fixer/AudioSetupCheck.cs 572 · e789fc
-> fixer.finding.evidence.text-2 · Radios/Fixer/AudioSetupCheck.cs 574 · 5fe07e
-> fixer.finding.evidence.text-3 · Radios/Fixer/AudioSetupCheck.cs 575 · 5f0d15
-> fixer.finding.evidence.text-4 · Radios/Fixer/AudioSetupCheck.cs 576 · 8dcb10
-> fixer.finding.evidence.text-5 · Radios/Fixer/AudioSetupCheck.cs 577 · ea964e
-> fixer.finding.evidence.text-6 · Radios/Fixer/AudioSetupCheck.cs 578 · 4df271
-> fixer.finding.evidence.text-7 · Radios/Fixer/AudioSetupCheck.cs 579 · 2087cb
-> fixer.finding.evidence.text-8 · Radios/Fixer/AudioSetupCheck.cs 580 · a23402
-> fixer.finding.evidence.text-9 · Radios/Fixer/AudioSetupCheck.cs 581 · 2087cb
-> fixer.finding.evidence.text-10 · Radios/Fixer/AudioSetupCheck.cs 582 · 0c46b5
-> fixer.finding.evidence.text-11 · Radios/Fixer/AudioSetupCheck.cs 583 · b847c0
-> fixer.finding.evidence.text-12 · Radios/Fixer/AudioSetupCheck.cs 584 · 0a07a7
-> fixer.finding.evidence.text-13 · Radios/Fixer/AudioSetupCheck.cs 585 · d5e2a8
-> fixer.finding.evidence.text-14 · Radios/Fixer/AudioSetupCheck.cs 586 · 856b44
-> fixer.finding.evidence.text-15 · Radios/Fixer/AudioSetupCheck.cs 586 · 59cbb9
-> fixer.finding.evidence.text-16 · Radios/Fixer/AudioSetupCheck.cs 587 · 004593
-> fixer.finding.evidence.text-17 · Radios/Fixer/AudioSetupCheck.cs 587 · 2e0e68
-> fixer.finding.evidence.text-18 · Radios/Fixer/AudioSetupCheck.cs 588 · 9872a2
-> fixer.finding.evidence.text-19 · Radios/Fixer/AudioSetupCheck.cs 589 · e19b29
-> fixer.finding.evidence.text-20 · Radios/Fixer/AudioSetupCheck.cs 590 · 61a81c
-> fixer.finding.evidence.text-21 · Radios/Fixer/AudioSetupCheck.cs 591 · 6ff542
-> fixer.finding.tristate.text-1 · Radios/Fixer/AudioSetupCheck.cs 599 · 37b79a
-> fixer.finding.hearing-evidence.text-1 · Radios/Fixer/AudioSetupCheck.cs 605 · cfbb17
-> fixer.finding.hearing-evidence.text-2 · Radios/Fixer/AudioSetupCheck.cs 606 · 2ce652
-> fixer.finding.hearing-evidence.text-3 · Radios/Fixer/AudioSetupCheck.cs 607 · 881b31
-> fixer.finding.hearing-evidence.text-4 · Radios/Fixer/AudioSetupCheck.cs 608 · ce1533
-> fixer.finding.microphone.text-1 · Radios/Fixer/TransmitStages.cs 94 · d9dd98
-> fixer.finding.microphone.text-2 · Radios/Fixer/TransmitStages.cs 114 · f847ad
-> fixer.finding.microphone.text-3 · Radios/Fixer/TransmitStages.cs 115 · 1b619c
-> fixer.finding.microphone.text-4 · Radios/Fixer/TransmitStages.cs 117 · 85c714
-> fixer.finding.microphone.text-5 · Radios/Fixer/TransmitStages.cs 124 · 50a22c
-> fixer.finding.microphone.text-6 · Radios/Fixer/TransmitStages.cs 125 · 1b619c
-> fixer.finding.mic-silent.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 127 · 89add3
-> fixer.finding.silent-mic-advice.text-1 · Radios/Fixer/TransmitStages.cs 154 · 373d26
-> fixer.finding.silent-mic-advice.text-2 · Radios/Fixer/TransmitStages.cs 159 · a25856
-> fixer.finding.silent-mic-advice.text-3 · Radios/Fixer/TransmitStages.cs 163 · 77c830
-> fixer.finding.silent-mic-advice.text-4 · Radios/Fixer/TransmitStages.cs 171 · 9766eb
-> fixer.finding.silent-mic-advice.text-5 · Radios/Fixer/TransmitStages.cs 178 · f3c150
-> fixer.finding.mic-evidence.text-1 · Radios/Fixer/TransmitStages.cs 185 · 1b491e
-> fixer.finding.mic-evidence.text-2 · Radios/Fixer/TransmitStages.cs 187 · 704e4c
-> fixer.finding.mic-evidence.text-3 · Radios/Fixer/TransmitStages.cs 188 · 258861
-> fixer.finding.mic-evidence.text-4 · Radios/Fixer/TransmitStages.cs 188 · 2087cb
-> fixer.finding.mic-evidence.text-5 · Radios/Fixer/TransmitStages.cs 189 · ac4632
-> fixer.finding.mic-evidence.text-6 · Radios/Fixer/TransmitStages.cs 189 · 2087cb
-> fixer.finding.mic-evidence.text-7 · Radios/Fixer/TransmitStages.cs 190 · 6303e0
-> fixer.finding.mic-evidence.text-8 · Radios/Fixer/TransmitStages.cs 191 · de6528
-> fixer.finding.tx-no-power.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 230 · 0496ec
-> fixer.finding.tx-no-power.operator.what-to-do · Radios/Fixer/TransmitStages.cs 234 · a751ae
-> fixer.finding.tx-load-suspect.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 244 · 92859d
-> fixer.finding.tx-load-suspect.operator.what-to-do · Radios/Fixer/TransmitStages.cs 246 · 7d9739
-> fixer.finding.injected.text-1 · Radios/Fixer/TransmitStages.cs 277 · 439a88
-> fixer.finding.injected.text-2 · Radios/Fixer/TransmitStages.cs 285 · 5aba0f
-> fixer.finding.injected.text-3 · Radios/Fixer/TransmitStages.cs 286 · 37b79a
-> fixer.finding.spoken.text-1 · Radios/Fixer/TransmitStages.cs 321 · 7591cb
-> fixer.finding.spoken.text-2 · Radios/Fixer/TransmitStages.cs 326 · 2f148b
-> fixer.finding.spoken.text-3 · Radios/Fixer/TransmitStages.cs 326 · 1b619c
-> fixer.finding.spoken.text-4 · Radios/Fixer/TransmitStages.cs 331 · dbfe31
-> fixer.finding.spoken.text-5 · Radios/Fixer/TransmitStages.cs 332 · b3b67e
-> fixer.finding.spoken.text-6 · Radios/Fixer/TransmitStages.cs 340 · e3fb3d
-> fixer.finding.spoken.text-7 · Radios/Fixer/TransmitStages.cs 346 · 1dc89d
-> fixer.finding.spoken.text-8 · Radios/Fixer/TransmitStages.cs 353 · e0191e
-> fixer.finding.spoken.text-9 · Radios/Fixer/TransmitStages.cs 355 · 529240
-> fixer.finding.spoken.text-10 · Radios/Fixer/TransmitStages.cs 356 · 2b5da6
-> fixer.finding.spoken.text-11 · Radios/Fixer/TransmitStages.cs 357 · 059dcc
-> fixer.finding.spoken.text-12 · Radios/Fixer/TransmitStages.cs 358 · 258861
-> fixer.finding.spoken.text-13 · Radios/Fixer/TransmitStages.cs 358 · 2087cb
-> fixer.finding.spoken.text-14 · Radios/Fixer/TransmitStages.cs 359 · ac4632
-> fixer.finding.spoken.text-15 · Radios/Fixer/TransmitStages.cs 359 · 2087cb
-> fixer.finding.spoken.text-16 · Radios/Fixer/TransmitStages.cs 360 · 147bce
-> fixer.finding.spoken.text-17 · Radios/Fixer/TransmitStages.cs 361 · 8acaee
-> fixer.finding.spoken.text-18 · Radios/Fixer/TransmitStages.cs 364 · 8bd75a
-> fixer.finding.spoken.text-19 · Radios/Fixer/TransmitStages.cs 364 · 6bf7ed
-> fixer.finding.spoken.text-20 · Radios/Fixer/TransmitStages.cs 365 · a7652f
-> fixer.finding.spoken.text-21 · Radios/Fixer/TransmitStages.cs 366 · 664de2
-> fixer.finding.load-line.text-1 · Radios/Fixer/TransmitStages.cs 391 · f17b64
-> fixer.finding.db.text-1 · Radios/Fixer/TransmitStages.cs 398 · 059dcc
-> fixer.finding.db.text-2 · Radios/Fixer/TransmitStages.cs 399 · 339ae3
-> fixer.refusal.load-declaration-for-report.text-1 · Radios/Fixer/FixerTransmitGate.cs 233 · 5441d7
-> fixer.refusal.load-declaration-for-report.text-2 · Radios/Fixer/FixerTransmitGate.cs 238 · 8814e7
-> fixer.refusal.request.text-1 · Radios/Fixer/FixerTransmitGate.cs 367 · 3ecc69
-> fixer.refusal.request.text-2 · Radios/Fixer/FixerTransmitGate.cs 371 · 8fe8e2
-> fixer.refusal.request.text-3 · Radios/Fixer/FixerTransmitGate.cs 376 · 0bb8e1
-> fixer.refusal.request.text-4 · Radios/Fixer/FixerTransmitGate.cs 380 · 13b84d
-> fixer.refusal.request.text-5 · Radios/Fixer/FixerTransmitGate.cs 385 · 1fe537
-> fixer.refusal.request.text-6 · Radios/Fixer/FixerTransmitGate.cs 389 · 3b2613
-> fixer.refusal.request.text-7 · Radios/Fixer/FixerTransmitGate.cs 394 · 86ce98
-> fixer.refusal.request.text-8 · Radios/Fixer/FixerTransmitGate.cs 398 · 3d3bf5
-> fixer.refusal.request.text-9 · Radios/Fixer/FixerTransmitGate.cs 411 · e4f9a5
-> fixer.refusal.request.text-10 · Radios/Fixer/FixerTransmitGate.cs 418 · 042f91
-> fixer.refusal.request.text-11 · Radios/Fixer/FixerTransmitGate.cs 432 · 29add2
-> fixer.refusal.request.text-12 · Radios/Fixer/FixerTransmitGate.cs 432 · 10ab58
-> fixer.refusal.request.text-13 · Radios/Fixer/FixerTransmitGate.cs 436 · f33699
-> fixer.refusal.request.text-14 · Radios/Fixer/FixerTransmitGate.cs 446 · 08d782
-> fixer.refusal.request.text-15 · Radios/Fixer/FixerTransmitGate.cs 467 · e58b60
-> fixer.refusal.request.text-16 · Radios/Fixer/FixerTransmitGate.cs 477 · e5eaa2
-> fixer.refusal.request.text-17 · Radios/Fixer/FixerTransmitGate.cs 491 · 5910a9
-> fixer.refusal.request.text-18 · Radios/Fixer/FixerTransmitGate.cs 498 · beada0
-> fixer.refusal.request.text-19 · Radios/Fixer/FixerTransmitGate.cs 504 · ee0b1f
-> fixer.refusal.request.text-20 · Radios/Fixer/FixerTransmitGate.cs 511 · bfadd6
+> fixer.page.header.heading-1 · Radios/Fixer/FixerPage.cs 242 · f01686
+> fixer.page.header.paragraph-1 · Radios/Fixer/FixerPage.cs 249 · e816a0
+> fixer.page.header.button-1 · Radios/Fixer/FixerPage.cs 265 · 3685fc
+> fixer.page.summary.text-1 · Radios/Fixer/FixerPage.cs 300 · e5e572
+> fixer.page.summary.text-2 · Radios/Fixer/FixerPage.cs 301 · 8d2dad
+> fixer.page.summary.text-3 · Radios/Fixer/FixerPage.cs 302 · 2fd58b
+> fixer.page.summary.text-4 · Radios/Fixer/FixerPage.cs 303 · f690ce
+> fixer.page.summary.text-5 · Radios/Fixer/FixerPage.cs 304 · 188704
+> fixer.page.summary.text-6 · Radios/Fixer/FixerPage.cs 306 · 4bd0ba
+> fixer.page.summary.text-7 · Radios/Fixer/FixerPage.cs 310 · 4c820d
+> fixer.page.summary.text-8 · Radios/Fixer/FixerPage.cs 312 · f92c89
+> fixer.page.summary.text-9 · Radios/Fixer/FixerPage.cs 313 · 9c09f7
+> fixer.page.how-to-section.heading-1 · Radios/Fixer/FixerPage.cs 380 · d68ae9
+> fixer.page.how-to-section.disclosure-summary-1 · Radios/Fixer/FixerPage.cs 383 · dd0214
+> fixer.page.how-to-section.bullet-1 · Radios/Fixer/FixerPage.cs 386 · b2e3d7
+> fixer.page.how-to-section.bullet-2 · Radios/Fixer/FixerPage.cs 389 · 606ac1
+> fixer.page.how-to-section.text-1 · Radios/Fixer/FixerPage.cs 396 · 4788d6
+> fixer.page.how-to-section.text-2 · Radios/Fixer/FixerPage.cs 400 · 77bd47
+> fixer.page.how-to-section.bullet-3 · Radios/Fixer/FixerPage.cs 402 · 0dad41
+> fixer.page.declaration.text-1 · Radios/Fixer/FixerPage.cs 448 · cb5f46
+> fixer.page.declaration.button-1 · Radios/Fixer/FixerPage.cs 466 · c89348
+> fixer.page.stage-label.text-1 · Radios/Fixer/FixerPage.cs 523 · ac0988
+> fixer.page.status-phrase.text-1 · Radios/Fixer/FixerPage.cs 545 · 284d1e
+> fixer.page.status-phrase.text-2 · Radios/Fixer/FixerPage.cs 546 · b37361
+> fixer.page.status-phrase.text-3 · Radios/Fixer/FixerPage.cs 547 · 389595
+> fixer.page.status-phrase.text-4 · Radios/Fixer/FixerPage.cs 548 · 6d9973
+> fixer.page.status-phrase.text-5 · Radios/Fixer/FixerPage.cs 549 · 2a3c14
+> fixer.page.stage-card.paragraph-1 · Radios/Fixer/FixerPage.cs 603 · d25b2d
+> fixer.page.stage-card.paragraph-2 · Radios/Fixer/FixerPage.cs 647 · 345ccd
+> fixer.page.stage-card.disclosure-summary-1 · Radios/Fixer/FixerPage.cs 686 · f49af9
+> fixer.page.stage-card.link-1 · Radios/Fixer/FixerPage.cs 692 · 08e8d8
+> fixer.page.run-button.text-1 · Radios/Fixer/FixerPage.cs 719 · abaca0
+> fixer.page.run-button.text-2 · Radios/Fixer/FixerPage.cs 719 · 82eba3
+> fixer.page.skip-controls.paragraph-1 · Radios/Fixer/FixerPage.cs 747 · 9d80a7
+> fixer.page.skip-controls.question-above-the-choices-1 · Radios/Fixer/FixerPage.cs 750 · 329191
+> fixer.page.skip-controls.button-1 · Radios/Fixer/FixerPage.cs 761 · 163d38
+> fixer.page.result-block.paragraph-1 · Radios/Fixer/FixerPage.cs 792 · 67f735
+> fixer.page.result-block.text-1 · Radios/Fixer/FixerPage.cs 795 · 334812
+> fixer.page.result-block.text-2 · Radios/Fixer/FixerPage.cs 833 · 8c0fe2
+> fixer.page.next-control.text-1 · Radios/Fixer/FixerPage.cs 881 · 9d0f86
+> fixer.page.next-control.text-2 · Radios/Fixer/FixerPage.cs 886 · 74bf6c
+> fixer.page.report-section.paragraph-1 · Radios/Fixer/FixerPage.cs 914 · 82044a
+> fixer.page.report-section.paragraph-2 · Radios/Fixer/FixerPage.cs 929 · 5e7a71
+> fixer.page.report-section.paragraph-3 · Radios/Fixer/FixerPage.cs 955 · 6a06d6
+> fixer.page.report-section.button-1 · Radios/Fixer/FixerPage.cs 964 · 0d1635
+> fixer.stage.change-frequency-label.text-1 · Radios/Fixer/TransmitStageSet.cs 52 · cd3e1e
+> fixer.stage.change-mode-label.text-1 · Radios/Fixer/TransmitStageSet.cs 63 · e6798a
+> fixer.stage.build.text-1 · Radios/Fixer/TransmitStageSet.cs 332 · b3a8e0
+> fixer.stage.build.text-2 · Radios/Fixer/TransmitStageSet.cs 333 · 3fd905
+> fixer.skip.operator-skip.operator-choice.label · Radios/Fixer/TransmitStageSet.cs 347 · 081eab
+> fixer.skip.operator-skip.operator-choice.effect-text · Radios/Fixer/TransmitStageSet.cs 349 · 3e9f5a
+> fixer.skip.remote-no-direct-speech.narrows-fault-domain.label · Radios/Fixer/TransmitStageSet.cs 358 · d6052a
+> fixer.skip.remote-no-direct-speech.narrows-fault-domain.effect-text · Radios/Fixer/TransmitStageSet.cs 360 · 97e376
+> fixer.skip.no-microphone.leaves-question-open.label · Radios/Fixer/TransmitStageSet.cs 366 · a4fdfd
+> fixer.skip.no-microphone.leaves-question-open.effect-text · Radios/Fixer/TransmitStageSet.cs 368 · 714cad
+> fixer.stage.audio-setup.title · Radios/Fixer/TransmitStageSet.cs 383 · 17ffec
+> fixer.stage.audio-setup.question · Radios/Fixer/TransmitStageSet.cs 384 · 42ed37
+> fixer.stage.audio-setup.explanation · Radios/Fixer/TransmitStageSet.cs 387 · a32e33
+> fixer.stage.audio-setup.describe-run-action · Radios/Fixer/TransmitStageSet.cs 406 · a0f4c7
+> fixer.declaration.radio-hearing.question · Radios/Fixer/TransmitStageSet.cs 427 · cf8f0b
+> fixer.declaration.radio-hearing.why-it-matters · Radios/Fixer/TransmitStageSet.cs 428 · 022a0e
+> fixer.answer.hears.label · Radios/Fixer/TransmitStageSet.cs 437 · b4e10b
+> fixer.answer.hears-nothing.label · Radios/Fixer/TransmitStageSet.cs 439 · 6e1b79
+> fixer.answer.no-radio.label · Radios/Fixer/TransmitStageSet.cs 441 · 65b9f8
+> fixer.action.open-device-picker.label · Radios/Fixer/TransmitStageSet.cs 453 · c7c382
+> fixer.stage.microphone-check.title · Radios/Fixer/TransmitStageSet.cs 463 · e1d1a8
+> fixer.stage.microphone-check.question · Radios/Fixer/TransmitStageSet.cs 464 · 0c653e
+> fixer.stage.microphone-check.explanation · Radios/Fixer/TransmitStageSet.cs 466 · bbaef8
+> fixer.stage.microphone-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 480 · 8e41c7
+> fixer.stage.when-counts.microphone-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 481 · 08ebc2
+> fixer.stage.transmitter-check.title · Radios/Fixer/TransmitStageSet.cs 497 · c92679
+> fixer.stage.transmitter-check.question · Radios/Fixer/TransmitStageSet.cs 498 · 4aab13
+> fixer.stage.transmitter-check.explanation · Radios/Fixer/TransmitStageSet.cs 500 · e01542
+> fixer.stage.transmitter-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 521 · 2d2e0f
+> fixer.stage.when-counts.transmitter-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 521 · 8412b1
+> fixer.stage.otherwise.transmitter-check.describe-run-action · Radios/Fixer/TransmitStageSet.cs 522 · 3c135c
+> fixer.action.transmitter-check.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 537 · a5f7ce
+> fixer.stage.injected-transmit.title · Radios/Fixer/TransmitStageSet.cs 560 · f7e268
+> fixer.stage.injected-transmit.question · Radios/Fixer/TransmitStageSet.cs 561 · ba59a8
+> fixer.stage.injected-transmit.explanation · Radios/Fixer/TransmitStageSet.cs 563 · 2fe101
+> fixer.stage.injected-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 583 · 871133
+> fixer.stage.when-counts.injected-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 583 · 8412b1
+> fixer.stage.otherwise.injected-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 584 · 3c135c
+> fixer.action.injected-transmit.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 596 · 77c969
+> fixer.stage.spoken-transmit.title · Radios/Fixer/TransmitStageSet.cs 623 · a3977d
+> fixer.stage.spoken-transmit.question · Radios/Fixer/TransmitStageSet.cs 624 · cb6b4c
+> fixer.stage.spoken-transmit.explanation · Radios/Fixer/TransmitStageSet.cs 626 · d322be
+> fixer.stage.spoken-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 645 · b6a1b3
+> fixer.stage.when-counts.spoken-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 645 · 394378
+> fixer.stage.otherwise.spoken-transmit.describe-run-action · Radios/Fixer/TransmitStageSet.cs 646 · 3c135c
+> fixer.action.spoken-transmit.open-power-dialog.label · Radios/Fixer/TransmitStageSet.cs 656 · 77c969
+> fixer.set.transmit.intro · Radios/Fixer/TransmitStageSet.cs 688 · 44a3cd
+> fixer.declaration.antenna-load.question · Radios/Fixer/TransmitStageSet.cs 703 · 052b3c
+> fixer.declaration.antenna-load.why-it-matters · Radios/Fixer/TransmitStageSet.cs 704 · 7e61cd
+> fixer.answer.antenna-load.choices.dummy-load.label · Radios/Fixer/TransmitStageSet.cs 714 · a661b8
+> fixer.answer.antenna-load.choices.antenna.label · Radios/Fixer/TransmitStageSet.cs 716 · abe454
+> fixer.answer.antenna-load.choices.amplifier.label · Radios/Fixer/TransmitStageSet.cs 723 · 325399
+> fixer.answer.nothing-unsure.label · Radios/Fixer/TransmitStageSet.cs 726 · f4c7ec
+> fixer.declaration.transmit.run-declarations.when-length-is-over-0.antenna-load.question-now · Radios/Fixer/TransmitStageSet.cs 744 · d88a18
+> fixer.declaration.otherwise.antenna-load.question-now · Radios/Fixer/TransmitStageSet.cs 747 · d29299
+> fixer.declaration.transmit.run-declarations.when-length-is-over-0.antenna-load.question-now.2 · Radios/Fixer/TransmitStageSet.cs 751 · 8f5b22
+> fixer.answer.antenna-load.choices-now.dummy-load.label · Radios/Fixer/TransmitStageSet.cs 782 · 2a35fd
+> fixer.answer.antenna-load.choices-now.antenna.label · Radios/Fixer/TransmitStageSet.cs 785 · ae7918
+> fixer.answer.antenna-load.choices-now.amplifier.label · Radios/Fixer/TransmitStageSet.cs 788 · 6a1be4
+> fixer.answer.remote-not-confirmed.label · Radios/Fixer/TransmitStageSet.cs 791 · 4dda59
+> fixer.declaration.antenna-load.why-it-matters-now · Radios/Fixer/TransmitStageSet.cs 805 · 1352da
+> fixer.finding.mme-in-use.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 207 · 6920ef
+> fixer.finding.mme-in-use.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 214 · 36b5fd
+> fixer.finding.mme-in-use.nobody-here.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 220 · 0e9094
+> fixer.finding.mme-in-use.nobody-here.what-to-do · Radios/Fixer/AudioSetupCheck.cs 224 · 883e51
+> fixer.finding.no-input-selected.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 236 · b3acb2
+> fixer.finding.no-input-selected.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 238 · 6fb43a
+> fixer.finding.no-input-anywhere.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 244 · f38234
+> fixer.finding.no-input-anywhere.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 246 · c72de5
+> fixer.finding.pc-audio-off.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 256 · a26923
+> fixer.finding.pc-audio-off.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 259 · bcb9df
+> fixer.finding.mic-profile-empty.us.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 266 · 5d663f
+> fixer.finding.mic-profile-empty.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 269 · b3478c
+> fixer.finding.windows-muted.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 278 · ce739c
+> fixer.finding.windows-muted.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 281 · 245039
+> fixer.finding.privacy-blocked.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 285 · d0539f
+> fixer.finding.privacy-blocked.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 287 · 4fcb89
+> fixer.finding.unplugged.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 292 · e6dbb2
+> fixer.finding.unplugged.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 293 · 4b6c41
+> fixer.finding.when-remote-radio.hears-nothing.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 309 · 32866c
+> fixer.finding.when-remote-radio.hears-nothing.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 311 · 47662b
+> fixer.finding.otherwise.hears-nothing.operator.what-is-wrong · Radios/Fixer/AudioSetupCheck.cs 316 · 7eabc4
+> fixer.finding.otherwise.hears-nothing.operator.what-to-do · Radios/Fixer/AudioSetupCheck.cs 317 · cbbae9
+> fixer.finding.config-open-mismatch.us.what-to-do · Radios/Fixer/AudioSetupCheck.cs 329 · 0dddd1
+> fixer.finding.describe-mismatch.text-1 · Radios/Fixer/AudioSetupCheck.cs 464 · fa5a90
+> fixer.finding.describe-mismatch.text-2 · Radios/Fixer/AudioSetupCheck.cs 469 · 67a042
+> fixer.finding.describe-mismatch.text-3 · Radios/Fixer/AudioSetupCheck.cs 472 · 9e310d
+> fixer.finding.describe-mismatch.text-4 · Radios/Fixer/AudioSetupCheck.cs 473 · fa8fc1
+> fixer.finding.host-api-phrase.text-1 · Radios/Fixer/AudioSetupCheck.cs 518 · 44ea9d
+> fixer.finding.host-api-phrase.text-2 · Radios/Fixer/AudioSetupCheck.cs 519 · c4c08b
+> fixer.finding.answer.text-1 · Radios/Fixer/AudioSetupCheck.cs 525 · 962516
+> fixer.finding.answer.text-2 · Radios/Fixer/AudioSetupCheck.cs 548 · ff1aeb
+> fixer.finding.answer.text-3 · Radios/Fixer/AudioSetupCheck.cs 551 · 063571
+> fixer.finding.answer.text-4 · Radios/Fixer/AudioSetupCheck.cs 552 · ef2176
+> fixer.finding.answer.text-5 · Radios/Fixer/AudioSetupCheck.cs 554 · e11e14
+> fixer.finding.answer.text-6 · Radios/Fixer/AudioSetupCheck.cs 557 · 4d34a9
+> fixer.finding.answer.text-7 · Radios/Fixer/AudioSetupCheck.cs 558 · 3a3c51
+> fixer.finding.answer.text-8 · Radios/Fixer/AudioSetupCheck.cs 560 · a0dfa8
+> fixer.finding.answer.text-9 · Radios/Fixer/AudioSetupCheck.cs 563 · 10d4d7
+> fixer.finding.hearing.text-1 · Radios/Fixer/AudioSetupCheck.cs 580 · a62ec8
+> fixer.finding.hearing.text-2 · Radios/Fixer/AudioSetupCheck.cs 586 · f2f6e4
+> fixer.finding.hearing.text-3 · Radios/Fixer/AudioSetupCheck.cs 591 · 916121
+> fixer.finding.evidence.text-1 · Radios/Fixer/AudioSetupCheck.cs 601 · e789fc
+> fixer.finding.evidence.text-2 · Radios/Fixer/AudioSetupCheck.cs 603 · 5fe07e
+> fixer.finding.evidence.text-3 · Radios/Fixer/AudioSetupCheck.cs 604 · 5f0d15
+> fixer.finding.evidence.text-4 · Radios/Fixer/AudioSetupCheck.cs 605 · 8dcb10
+> fixer.finding.evidence.text-5 · Radios/Fixer/AudioSetupCheck.cs 606 · ea964e
+> fixer.finding.evidence.text-6 · Radios/Fixer/AudioSetupCheck.cs 607 · 4df271
+> fixer.finding.evidence.text-7 · Radios/Fixer/AudioSetupCheck.cs 608 · 2087cb
+> fixer.finding.evidence.text-8 · Radios/Fixer/AudioSetupCheck.cs 609 · a23402
+> fixer.finding.evidence.text-9 · Radios/Fixer/AudioSetupCheck.cs 610 · 2087cb
+> fixer.finding.evidence.text-10 · Radios/Fixer/AudioSetupCheck.cs 611 · 0c46b5
+> fixer.finding.evidence.text-11 · Radios/Fixer/AudioSetupCheck.cs 612 · b847c0
+> fixer.finding.evidence.text-12 · Radios/Fixer/AudioSetupCheck.cs 613 · 0a07a7
+> fixer.finding.evidence.text-13 · Radios/Fixer/AudioSetupCheck.cs 614 · d5e2a8
+> fixer.finding.evidence.text-14 · Radios/Fixer/AudioSetupCheck.cs 615 · 856b44
+> fixer.finding.evidence.text-15 · Radios/Fixer/AudioSetupCheck.cs 615 · 59cbb9
+> fixer.finding.evidence.text-16 · Radios/Fixer/AudioSetupCheck.cs 617 · b40b44
+> fixer.finding.evidence.text-17 · Radios/Fixer/AudioSetupCheck.cs 617 · 2e0e68
+> fixer.finding.evidence.text-18 · Radios/Fixer/AudioSetupCheck.cs 618 · 9872a2
+> fixer.finding.evidence.text-19 · Radios/Fixer/AudioSetupCheck.cs 619 · e19b29
+> fixer.finding.evidence.text-20 · Radios/Fixer/AudioSetupCheck.cs 620 · 61a81c
+> fixer.finding.evidence.text-21 · Radios/Fixer/AudioSetupCheck.cs 621 · 6ff542
+> fixer.finding.tristate.text-1 · Radios/Fixer/AudioSetupCheck.cs 629 · 37b79a
+> fixer.finding.hearing-evidence.text-1 · Radios/Fixer/AudioSetupCheck.cs 635 · cfbb17
+> fixer.finding.hearing-evidence.text-2 · Radios/Fixer/AudioSetupCheck.cs 636 · 2ce652
+> fixer.finding.hearing-evidence.text-3 · Radios/Fixer/AudioSetupCheck.cs 637 · 881b31
+> fixer.finding.hearing-evidence.text-4 · Radios/Fixer/AudioSetupCheck.cs 638 · ce1533
+> fixer.finding.microphone.text-1 · Radios/Fixer/TransmitStages.cs 151 · 50f86f
+> fixer.finding.microphone.text-2 · Radios/Fixer/TransmitStages.cs 172 · f847ad
+> fixer.finding.microphone.text-3 · Radios/Fixer/TransmitStages.cs 173 · 1b619c
+> fixer.finding.microphone.text-4 · Radios/Fixer/TransmitStages.cs 175 · 85c714
+> fixer.finding.microphone.text-5 · Radios/Fixer/TransmitStages.cs 182 · 50a22c
+> fixer.finding.microphone.text-6 · Radios/Fixer/TransmitStages.cs 183 · 1b619c
+> fixer.finding.mic-silent.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 185 · 89add3
+> fixer.finding.silent-mic-advice.text-1 · Radios/Fixer/TransmitStages.cs 213 · 373d26
+> fixer.finding.silent-mic-advice.text-2 · Radios/Fixer/TransmitStages.cs 218 · a25856
+> fixer.finding.silent-mic-advice.text-3 · Radios/Fixer/TransmitStages.cs 222 · 77c830
+> fixer.finding.silent-mic-advice.text-4 · Radios/Fixer/TransmitStages.cs 230 · 9766eb
+> fixer.finding.silent-mic-advice.text-5 · Radios/Fixer/TransmitStages.cs 237 · f3c150
+> fixer.finding.mic-evidence.text-1 · Radios/Fixer/TransmitStages.cs 244 · 1b491e
+> fixer.finding.mic-evidence.text-2 · Radios/Fixer/TransmitStages.cs 246 · 704e4c
+> fixer.finding.mic-evidence.text-3 · Radios/Fixer/TransmitStages.cs 247 · 258861
+> fixer.finding.mic-evidence.text-4 · Radios/Fixer/TransmitStages.cs 247 · 2087cb
+> fixer.finding.mic-evidence.text-5 · Radios/Fixer/TransmitStages.cs 248 · ac4632
+> fixer.finding.mic-evidence.text-6 · Radios/Fixer/TransmitStages.cs 248 · 2087cb
+> fixer.finding.mic-evidence.text-7 · Radios/Fixer/TransmitStages.cs 249 · 6303e0
+> fixer.finding.mic-evidence.text-8 · Radios/Fixer/TransmitStages.cs 250 · de6528
+> fixer.finding.tx-no-power.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 289 · 0496ec
+> fixer.finding.tx-no-power.operator.what-to-do · Radios/Fixer/TransmitStages.cs 293 · a751ae
+> fixer.finding.tx-load-suspect.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 314 · 92859d
+> fixer.finding.tx-load-suspect.operator.what-to-do · Radios/Fixer/TransmitStages.cs 316 · 7d9739
+> fixer.finding.tx-stopped.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 327 · 91b52a
+> fixer.finding.tx-stopped.operator.what-to-do · Radios/Fixer/TransmitStages.cs 328 · de4bff
+> fixer.finding.injected.text-1 · Radios/Fixer/TransmitStages.cs 362 · 439a88
+> fixer.finding.injected.text-2 · Radios/Fixer/TransmitStages.cs 370 · 5aba0f
+> fixer.finding.injected.text-3 · Radios/Fixer/TransmitStages.cs 371 · 37b79a
+> fixer.finding.tx-too-few-probes.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 389 · 5e124e
+> fixer.finding.tx-too-few-probes.operator.what-to-do · Radios/Fixer/TransmitStages.cs 391 · 0b92ce
+> fixer.finding.spoken.text-1 · Radios/Fixer/TransmitStages.cs 431 · 58e1a4
+> fixer.finding.spoken.text-2 · Radios/Fixer/TransmitStages.cs 437 · 2f148b
+> fixer.finding.spoken.text-3 · Radios/Fixer/TransmitStages.cs 437 · 1b619c
+> fixer.finding.spoken.text-4 · Radios/Fixer/TransmitStages.cs 442 · dbfe31
+> fixer.finding.spoken.text-5 · Radios/Fixer/TransmitStages.cs 443 · b3b67e
+> fixer.finding.spoken.text-6 · Radios/Fixer/TransmitStages.cs 451 · e3fb3d
+> fixer.finding.spoken.text-7 · Radios/Fixer/TransmitStages.cs 457 · 1dc89d
+> fixer.finding.spoken.text-8 · Radios/Fixer/TransmitStages.cs 464 · e0191e
+> fixer.finding.spoken.text-9 · Radios/Fixer/TransmitStages.cs 466 · 529240
+> fixer.finding.spoken.text-10 · Radios/Fixer/TransmitStages.cs 467 · 2b5da6
+> fixer.finding.spoken.text-11 · Radios/Fixer/TransmitStages.cs 468 · 059dcc
+> fixer.finding.spoken.text-12 · Radios/Fixer/TransmitStages.cs 469 · 258861
+> fixer.finding.spoken.text-13 · Radios/Fixer/TransmitStages.cs 469 · 2087cb
+> fixer.finding.spoken.text-14 · Radios/Fixer/TransmitStages.cs 470 · ac4632
+> fixer.finding.spoken.text-15 · Radios/Fixer/TransmitStages.cs 470 · 2087cb
+> fixer.finding.spoken.text-16 · Radios/Fixer/TransmitStages.cs 471 · 147bce
+> fixer.finding.spoken.text-17 · Radios/Fixer/TransmitStages.cs 472 · 8acaee
+> fixer.finding.spoken.text-18 · Radios/Fixer/TransmitStages.cs 475 · 8bd75a
+> fixer.finding.spoken.text-19 · Radios/Fixer/TransmitStages.cs 475 · 6bf7ed
+> fixer.finding.spoken.text-20 · Radios/Fixer/TransmitStages.cs 476 · a7652f
+> fixer.finding.spoken.text-21 · Radios/Fixer/TransmitStages.cs 477 · 664de2
+> fixer.finding.tx-spoken-not-measured.operator.what-is-wrong · Radios/Fixer/TransmitStages.cs 488 · 8561fc
+> fixer.finding.tx-spoken-not-measured.operator.what-to-do · Radios/Fixer/TransmitStages.cs 490 · 0b92ce
+> fixer.finding.walk-answer.text-1 · Radios/Fixer/TransmitStages.cs 555 · 13c1d2
+> fixer.finding.load-line.text-1 · Radios/Fixer/TransmitStages.cs 643 · f17b64
+> fixer.finding.db.text-1 · Radios/Fixer/TransmitStages.cs 664 · 059dcc
+> fixer.finding.db.text-2 · Radios/Fixer/TransmitStages.cs 665 · 339ae3
+> fixer.refusal.load-declaration-for-report.text-1 · Radios/Fixer/FixerTransmitGate.cs 234 · 5441d7
+> fixer.refusal.load-declaration-for-report.text-2 · Radios/Fixer/FixerTransmitGate.cs 239 · 8814e7
+> fixer.refusal.request.text-1 · Radios/Fixer/FixerTransmitGate.cs 396 · 3ecc69
+> fixer.refusal.request.text-2 · Radios/Fixer/FixerTransmitGate.cs 400 · 8fe8e2
+> fixer.refusal.request.text-3 · Radios/Fixer/FixerTransmitGate.cs 405 · 0bb8e1
+> fixer.refusal.request.text-4 · Radios/Fixer/FixerTransmitGate.cs 409 · 13b84d
+> fixer.refusal.request.text-5 · Radios/Fixer/FixerTransmitGate.cs 414 · 1fe537
+> fixer.refusal.request.text-6 · Radios/Fixer/FixerTransmitGate.cs 418 · 3b2613
+> fixer.refusal.request.text-7 · Radios/Fixer/FixerTransmitGate.cs 423 · 86ce98
+> fixer.refusal.request.text-8 · Radios/Fixer/FixerTransmitGate.cs 427 · 3d3bf5
+> fixer.refusal.request.text-9 · Radios/Fixer/FixerTransmitGate.cs 440 · e4f9a5
+> fixer.refusal.request.text-10 · Radios/Fixer/FixerTransmitGate.cs 447 · 042f91
+> fixer.refusal.request.text-11 · Radios/Fixer/FixerTransmitGate.cs 461 · 29add2
+> fixer.refusal.request.text-12 · Radios/Fixer/FixerTransmitGate.cs 461 · 10ab58
+> fixer.refusal.request.text-13 · Radios/Fixer/FixerTransmitGate.cs 465 · f33699
+> fixer.refusal.request.text-14 · Radios/Fixer/FixerTransmitGate.cs 475 · 2bd350
+> fixer.refusal.request.text-15 · Radios/Fixer/FixerTransmitGate.cs 496 · e58b60
+> fixer.refusal.request.text-16 · Radios/Fixer/FixerTransmitGate.cs 506 · cc39bb
+> fixer.refusal.request.text-17 · Radios/Fixer/FixerTransmitGate.cs 520 · 5910a9
+> fixer.refusal.request.text-18 · Radios/Fixer/FixerTransmitGate.cs 527 · beada0
+> fixer.refusal.request.text-19 · Radios/Fixer/FixerTransmitGate.cs 533 · ee0b1f
+> fixer.refusal.request.text-20 · Radios/Fixer/FixerTransmitGate.cs 540 · bfadd6
 > fixer.report.build.text-1 · Radios/Fixer/FixerReport.cs 73 · 1b732a
 > fixer.report.build.text-2 · Radios/Fixer/FixerReport.cs 74 · 04b444
 > fixer.report.build.text-3 · Radios/Fixer/FixerReport.cs 79 · 99a6d8
@@ -2667,68 +2817,72 @@ Nothing to read here. This is how the tool finds each sentence again.
 > fixer.report.found-section.text-2 · Radios/Fixer/FixerReport.cs 117 · f2f17c
 > fixer.report.found-section.text-3 · Radios/Fixer/FixerReport.cs 126 · 4e50ef
 > fixer.report.found-section.text-4 · Radios/Fixer/FixerReport.cs 136 · d1f402
-> fixer.report.found-section.text-5 · Radios/Fixer/FixerReport.cs 145 · 725b37
-> fixer.report.found-section.text-6 · Radios/Fixer/FixerReport.cs 147 · 8c0fe2
-> fixer.report.coverage-section.title · Radios/Fixer/FixerReport.cs 157 · 918978
-> fixer.report.coverage-section.text-1 · Radios/Fixer/FixerReport.cs 162 · ae9ab0
-> fixer.report.coverage-section.text-2 · Radios/Fixer/FixerReport.cs 163 · aae687
-> fixer.report.coverage-section.text-3 · Radios/Fixer/FixerReport.cs 169 · 0f464a
-> fixer.report.coverage-section.text-4 · Radios/Fixer/FixerReport.cs 171 · a4b7d4
-> fixer.report.coverage-section.text-5 · Radios/Fixer/FixerReport.cs 180 · bb7184
-> fixer.report.coverage-section.text-6 · Radios/Fixer/FixerReport.cs 195 · 206978
-> fixer.report.coverage-section.text-7 · Radios/Fixer/FixerReport.cs 206 · e0aa9d
-> fixer.report.fixes-section.title · Radios/Fixer/FixerReport.cs 212 · b9e2a3
-> fixer.report.fixes-section.text-1 · Radios/Fixer/FixerReport.cs 213 · 5ab2b7
-> fixer.report.fixes-section.text-2 · Radios/Fixer/FixerReport.cs 222 · a4b7d4
-> fixer.report.fixes-section.text-3 · Radios/Fixer/FixerReport.cs 226 · 004487
-> fixer.report.fixes-section.text-4 · Radios/Fixer/FixerReport.cs 227 · 05b4ab
-> fixer.report.fixes-section.text-5 · Radios/Fixer/FixerReport.cs 231 · 1c4baf
-> fixer.report.stage-section.title · Radios/Fixer/FixerReport.cs 242 · ac0988
-> fixer.report.stage-section.text-1 · Radios/Fixer/FixerReport.cs 250 · 56f94f
-> fixer.report.stage-section.text-2 · Radios/Fixer/FixerReport.cs 263 · 2ce2c7
-> fixer.report.stage-section.text-3 · Radios/Fixer/FixerReport.cs 268 · c95a52
-> fixer.report.stage-section.text-4 · Radios/Fixer/FixerReport.cs 270 · 70f2fb
-> fixer.report.stage-section.text-5 · Radios/Fixer/FixerReport.cs 278 · 725b37
-> fixer.report.stage-section.text-6 · Radios/Fixer/FixerReport.cs 280 · 8c0fe2
-> fixer.report.describe.text-1 · Radios/Fixer/FixerReport.cs 297 · a4b7d4
-> fixer.report.describe.text-2 · Radios/Fixer/FixerReport.cs 301 · 0ad98a
-> fixer.report.describe.text-3 · Radios/Fixer/FixerReport.cs 302 · 139ed5
-> fixer.window.fixer-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 358 · 50c62a
-> fixer.window.fixer-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 363 · f01686
-> fixer.window.describe-gate-derivation.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 506 · bf1578
-> fixer.window.describe-gate-derivation.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 514 · 4e7933
-> fixer.window.describe-gate-derivation.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 520 · 839045
-> fixer.window.prepare-reference-voice.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 573 · 59cb22
-> fixer.window.prepare-reference-voice.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 581 · f18756
-> fixer.window.show.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 631 · 1105cb
-> fixer.window.show.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 632 · f41851
-> fixer.window.show.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 644 · 1105cb
-> fixer.window.why-it-cannot-be-resumed.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 663 · 81bf22
-> fixer.window.why-it-cannot-be-resumed.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 670 · f98fbe
-> fixer.window.why-it-cannot-be-resumed.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 677 · 46b4b0
-> fixer.window.why-it-cannot-be-resumed.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 688 · 35a9f3
-> fixer.window.on-web-message.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 936 · f1f4dd
-> fixer.window.handle.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 972 · 35e79f
-> fixer.window.handle.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 994 · 35e79f
-> fixer.window.handle.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 1018 · d8d035
-> fixer.window.handle.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 1076 · 9afbad
-> fixer.window.run-stage.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1122 · 586e26
-> fixer.window.run-stage.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 1155 · c6ce0d
-> fixer.window.ask-exit.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1402 · d70346
-> fixer.window.ask-exit.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 1406 · 0c909a
-> fixer.window.ask-exit.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 1409 · a65575
-> fixer.window.ask-exit.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 1412 · d76c05
-> fixer.window.ask-exit.text-5 · JJFlexWpf/Dialogs/FixerDialog.cs 1416 · b19830
-> fixer.window.ask-exit.text-6 · JJFlexWpf/Dialogs/FixerDialog.cs 1420 · 67c5df
-> fixer.window.ask-exit.text-7 · JJFlexWpf/Dialogs/FixerDialog.cs 1426 · 50c62a
-> fixer.window.close-keeping-run.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1436 · 4e06ae
-> fixer.window.on-closing.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1507 · 4e06ae
-> fixer.window.to-page.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1649 · dcdfdf
-> fixer.window.copy-report.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1681 · 0a1462
-> fixer.window.open-help.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1708 · ba4416
-> fixer.window.open-power-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1728 · 8dcc3f
-> fixer.window.open-power-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 1741 · 088ed2
-> fixer.window.open-device-picker.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1772 · 23e690
+> fixer.report.found-section.text-5 · Radios/Fixer/FixerReport.cs 141 · 725b37
+> fixer.report.found-section.text-6 · Radios/Fixer/FixerReport.cs 143 · 8c0fe2
+> fixer.report.coverage-section.title · Radios/Fixer/FixerReport.cs 153 · 918978
+> fixer.report.coverage-section.text-1 · Radios/Fixer/FixerReport.cs 158 · ae9ab0
+> fixer.report.coverage-section.text-2 · Radios/Fixer/FixerReport.cs 159 · aae687
+> fixer.report.coverage-section.text-3 · Radios/Fixer/FixerReport.cs 165 · 0f464a
+> fixer.report.coverage-section.text-4 · Radios/Fixer/FixerReport.cs 167 · a4b7d4
+> fixer.report.coverage-section.text-5 · Radios/Fixer/FixerReport.cs 176 · bb7184
+> fixer.report.coverage-section.text-6 · Radios/Fixer/FixerReport.cs 191 · 206978
+> fixer.report.coverage-section.text-7 · Radios/Fixer/FixerReport.cs 202 · e0aa9d
+> fixer.report.fixes-section.title · Radios/Fixer/FixerReport.cs 208 · b9e2a3
+> fixer.report.fixes-section.text-1 · Radios/Fixer/FixerReport.cs 209 · 5ab2b7
+> fixer.report.fixes-section.text-2 · Radios/Fixer/FixerReport.cs 218 · a4b7d4
+> fixer.report.fixes-section.text-3 · Radios/Fixer/FixerReport.cs 222 · 004487
+> fixer.report.fixes-section.text-4 · Radios/Fixer/FixerReport.cs 223 · 05b4ab
+> fixer.report.fixes-section.text-5 · Radios/Fixer/FixerReport.cs 227 · 1c4baf
+> fixer.report.stage-section.title · Radios/Fixer/FixerReport.cs 238 · ac0988
+> fixer.report.stage-section.text-1 · Radios/Fixer/FixerReport.cs 246 · 56f94f
+> fixer.report.stage-section.text-2 · Radios/Fixer/FixerReport.cs 259 · 2ce2c7
+> fixer.report.stage-section.text-3 · Radios/Fixer/FixerReport.cs 265 · c95a52
+> fixer.report.stage-section.text-4 · Radios/Fixer/FixerReport.cs 267 · 70f2fb
+> fixer.report.stage-section.text-5 · Radios/Fixer/FixerReport.cs 275 · 725b37
+> fixer.report.stage-section.text-6 · Radios/Fixer/FixerReport.cs 277 · 8c0fe2
+> fixer.report.describe.text-1 · Radios/Fixer/FixerReport.cs 294 · a4b7d4
+> fixer.report.describe.text-2 · Radios/Fixer/FixerReport.cs 298 · 0ad98a
+> fixer.report.describe.text-3 · Radios/Fixer/FixerReport.cs 299 · 139ed5
+> fixer.window.already-running-notice.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 59 · 586e26
+> fixer.window.fixer-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 417 · 50c62a
+> fixer.window.fixer-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 422 · f01686
+> fixer.window.prepare-reference-voice.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 768 · 59cb22
+> fixer.window.prepare-reference-voice.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 776 · f18756
+> fixer.window.show.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 826 · 1105cb
+> fixer.window.show.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 827 · f41851
+> fixer.window.show.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 839 · 1105cb
+> fixer.window.why-it-cannot-be-resumed.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 858 · 81bf22
+> fixer.window.why-it-cannot-be-resumed.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 865 · f98fbe
+> fixer.window.why-it-cannot-be-resumed.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 872 · 46b4b0
+> fixer.window.why-it-cannot-be-resumed.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 883 · 35a9f3
+> fixer.window.on-web-message.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1141 · f1f4dd
+> fixer.window.handle.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1177 · 35e79f
+> fixer.window.handle.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 1199 · 35e79f
+> fixer.window.handle.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 1239 · d8d035
+> fixer.window.handle.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 1311 · 9afbad
+> fixer.window.run-stage.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1423 · c6ce0d
+> fixer.window.ask-exit.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1748 · d70346
+> fixer.window.ask-exit.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 1752 · 0c909a
+> fixer.window.ask-exit.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 1755 · a65575
+> fixer.window.ask-exit.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 1758 · d76c05
+> fixer.window.ask-exit.text-5 · JJFlexWpf/Dialogs/FixerDialog.cs 1762 · b19830
+> fixer.window.ask-exit.text-6 · JJFlexWpf/Dialogs/FixerDialog.cs 1766 · 67c5df
+> fixer.window.ask-exit.text-7 · JJFlexWpf/Dialogs/FixerDialog.cs 1772 · 50c62a
+> fixer.window.close-keeping-run.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1782 · 4e06ae
+> fixer.window.on-closing.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 1853 · 4e06ae
+> fixer.window.to-page.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2003 · dcdfdf
+> fixer.window.copy-report.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2035 · 0a1462
+> fixer.window.open-help.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2062 · ba4416
+> fixer.window.open-power-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2082 · 8dcc3f
+> fixer.window.open-power-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 2095 · 088ed2
+> fixer.window.open-frequency-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2176 · 78fa68
+> fixer.window.open-frequency-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 2203 · fb6a48
+> fixer.window.open-frequency-dialog.text-3 · JJFlexWpf/Dialogs/FixerDialog.cs 2214 · d33cdd
+> fixer.window.open-frequency-dialog.text-4 · JJFlexWpf/Dialogs/FixerDialog.cs 2231 · 5d1042
+> fixer.window.open-frequency-dialog.text-5 · JJFlexWpf/Dialogs/FixerDialog.cs 2242 · cd606d
+> fixer.window.open-mode-dialog.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2330 · f12599
+> fixer.window.open-mode-dialog.text-2 · JJFlexWpf/Dialogs/FixerDialog.cs 2364 · 0f5790
+> fixer.window.open-device-picker.text-1 · JJFlexWpf/Dialogs/FixerDialog.cs 2422 · 23e690
 > fixer.exit.fixer-exit-prompt.text-1 · JJFlexWpf/Dialogs/FixerExitPrompt.cs 85 · e08eaa
 > fixer.exit.fixer-exit-prompt.text-2 · JJFlexWpf/Dialogs/FixerExitPrompt.cs 88 · 6e2daf
 > fixer.exit.fixer-exit-prompt.text-3 · JJFlexWpf/Dialogs/FixerExitPrompt.cs 89 · 8f9554
@@ -2738,31 +2892,31 @@ Nothing to read here. This is how the tool finds each sentence again.
 > fixer.saved.fixer-past-runs-dialog.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 82 · 67daba
 > fixer.saved.fixer-past-runs-dialog.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 82 · 45e1eb
 > fixer.saved.fixer-past-runs-dialog.text-4 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 84 · 952612
-> fixer.saved.fixer-past-runs-dialog.text-5 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 93 · 229203
-> fixer.saved.fixer-past-runs-dialog.text-6 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 95 · 484027
-> fixer.saved.make-button.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 136 · ac8c6a
-> fixer.saved.refresh.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 152 · 3ac7a2
-> fixer.saved.refresh.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 164 · 8d1e30
-> fixer.saved.refresh.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 172 · 01f8df
-> fixer.saved.refresh.text-4 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 173 · 9ca456
-> fixer.saved.unreadable-note.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 185 · a97efa
-> fixer.saved.unreadable-note.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 186 · 7c09af
-> fixer.saved.selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 193 · 4665f6
-> fixer.saved.view-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 208 · d22567
-> fixer.saved.view-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 212 · ffedb1
-> fixer.saved.staleness-lead.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 235 · 3f0da5
-> fixer.saved.staleness-lead.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 237 · 1cd814
-> fixer.saved.rename-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 288 · b14948
-> fixer.saved.rename-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 289 · 4e6d11
-> fixer.saved.rename-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 299 · 0d9182
-> fixer.saved.resume-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 335 · 05d85e
-> fixer.saved.resume-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 345 · 39d0c2
-> fixer.saved.resume-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 349 · 7bc86b
-> fixer.saved.export-selected.title · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 369 · bc49a5
-> fixer.saved.export-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 385 · 33b03c
-> fixer.saved.export-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 386 · 910960
-> fixer.saved.delete-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 397 · f665a1
-> fixer.saved.delete-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 399 · 7bc86b
-> fixer.saved.delete-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 405 · a5ce1b
-> fixer.saved.delete-selected.text-4 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 410 · 2a81c7
+> fixer.saved.fixer-past-runs-dialog.text-5 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 96 · 229203
+> fixer.saved.fixer-past-runs-dialog.text-6 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 98 · 484027
+> fixer.saved.make-button.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 139 · ac8c6a
+> fixer.saved.refresh.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 155 · 3ac7a2
+> fixer.saved.refresh.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 167 · 8d1e30
+> fixer.saved.refresh.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 175 · 01f8df
+> fixer.saved.refresh.text-4 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 176 · 9ca456
+> fixer.saved.unreadable-note.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 188 · a97efa
+> fixer.saved.unreadable-note.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 189 · 7c09af
+> fixer.saved.selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 196 · 4665f6
+> fixer.saved.view-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 211 · d22567
+> fixer.saved.view-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 215 · ffedb1
+> fixer.saved.staleness-lead.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 238 · 3f0da5
+> fixer.saved.staleness-lead.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 240 · 1cd814
+> fixer.saved.rename-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 291 · b14948
+> fixer.saved.rename-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 292 · 4e6d11
+> fixer.saved.rename-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 302 · 0d9182
+> fixer.saved.resume-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 338 · 05d85e
+> fixer.saved.resume-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 348 · 39d0c2
+> fixer.saved.resume-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 352 · 7bc86b
+> fixer.saved.export-selected.title · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 372 · bc49a5
+> fixer.saved.export-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 388 · 33b03c
+> fixer.saved.export-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 389 · 910960
+> fixer.saved.delete-selected.text-1 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 400 · f665a1
+> fixer.saved.delete-selected.text-2 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 402 · 7bc86b
+> fixer.saved.delete-selected.text-3 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 408 · a5ce1b
+> fixer.saved.delete-selected.text-4 · JJFlexWpf/Dialogs/FixerPastRunsDialog.cs 413 · 2a81c7
 

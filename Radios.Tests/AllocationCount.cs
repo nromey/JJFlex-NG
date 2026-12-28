@@ -1,4 +1,5 @@
 using System;
+using System.Runtime;
 
 namespace Radios.Tests
 {
@@ -16,32 +17,68 @@ namespace Radios.Tests
     /// again, up to three tries.
     /// </para>
     /// <para>
+    /// The three tries repeat what is counted. Something that allocates only the
+    /// first time it happens would then escape the second try, so a count of a
+    /// thing that happens once is <see cref="Once"/>, inside a
+    /// <see cref="Retried"/> that starts the whole scenario afresh.
+    /// </para>
+    /// <para>
     /// Moved here from <c>SpokenSeriesTests</c> on 2026-12-12, when
     /// <c>RxLagShifterTests.Writing_rendering_and_splicing_allocate_nothing</c>
     /// failed once in three full runs with 3,384 bytes counted, under 8 KB, the
     /// shape above, and passed every time on its own.
     /// </para>
     /// </summary>
+    /// <remarks>One source file, compiled into both test projects.</remarks>
     internal static class AllocationCount
     {
+        /// <summary>The bytes <paramref name="work"/> allocates on this thread. It may be run up to three times.</summary>
         public static long CountedWithoutCollections(Action work)
         {
-            for (int attempt = 0; attempt < 3; attempt++)
+            long bytes = 0;
+            Retried(() => bytes = Once(work));
+            return bytes;
+        }
+
+        /// <summary>
+        /// Runs a scenario that counts with <see cref="Once"/>, and starts it again, from
+        /// the beginning, when a collection spoiled a count. Three tries.
+        /// </summary>
+        public static void Retried(Action scenario)
+        {
+            for (int left = 2; ; left--)
             {
-                bool region = false;
-                for (long size = 16L * 1024 * 1024; size >= 1024 * 1024 && !region; size /= 2)
-                {
-                    try { region = GC.TryStartNoGCRegion(size); break; }
-                    catch (ArgumentOutOfRangeException) { }
-                }
+                try { scenario(); return; }
+                catch (CountSpoiledException) when (left > 0) { }
+            }
+        }
+
+        /// <summary>The bytes <paramref name="work"/> allocates on this thread, run once. Throws when a collection spoiled the count.</summary>
+        public static long Once(Action work)
+        {
+            bool region = false;
+            for (long size = 16L * 1024 * 1024; size >= 1024 * 1024 && !region; size /= 2)
+            {
+                try { region = GC.TryStartNoGCRegion(size); break; }
+                catch (ArgumentOutOfRangeException) { }
+            }
+            long bytes;
+            bool held;
+            try
+            {
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 work();
-                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                bool held = System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion;
-                if (held) GC.EndNoGCRegion();
-                if (region && held) return bytes;
+                bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             }
-            throw new InvalidOperationException("no count was held free of collections in three tries");
+            finally
+            {
+                held = GCSettings.LatencyMode == GCLatencyMode.NoGCRegion;
+                if (held) GC.EndNoGCRegion();
+            }
+            return region && held ? bytes : throw new CountSpoiledException();
         }
+
+        private sealed class CountSpoiledException()
+            : InvalidOperationException("no count was held free of collections in three tries");
     }
 }

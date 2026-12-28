@@ -83,9 +83,15 @@ public sealed partial class HelperLifecycleTests
         var nr2 = rig.Engine("nr2");
         Assert.True(nnr.IsAvailable && nr2.IsAvailable);
         int pid = rig.Host.CurrentProcessId!.Value;
-        SlowReaderFlood(rig, nnr, nr2, 4000, () => false);
-        Thread.Sleep(300); // the stub's next report
-        var report = LastReplyReport(trace, pid);
+        // One flood is enough on a quiet computer. On a busy one the feeder gets too few
+        // turns to put the reader behind, so flood again until the control below holds (#1561).
+        (long Peak, long Dropped)? report = null;
+        for (int flood = 0; flood < 5 && report is not { Dropped: > 0 }; flood++)
+        {
+            SlowReaderFlood(rig, nnr, nr2, 4000, () => false);
+            Thread.Sleep(300); // the stub's next report
+            report = LastReplyReport(trace, pid);
+        }
         _out.WriteLine($"stub report: {report}; sent {Interlocked.Read(ref rig.Host.SetSettingsSent)}, " +
             $"peak in flight {Interlocked.Read(ref rig.Host.PeakSettingsInFlight)}, state {rig.Host.State}");
         Assert.NotNull(report);

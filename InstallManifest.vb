@@ -254,7 +254,7 @@ Friend Class InstallManifest
         AppendReportHeader(report, installDir)
         report.AppendLine("No shipped manifest (install-manifest.json) was found in the install directory, so the installation could not be checked against a known-good list.")
         report.AppendLine()
-        report.AppendLine("This is normal for a developer tree, or for an install made before JJ Flexible Radio Access started shipping manifests. It is not an error.")
+        report.AppendLine("This is normal for a developer tree, or for an install made before JJ Flexible started shipping manifests. It is not an error.")
         report.AppendLine()
         report.AppendLine("A live manifest of the install directory was still collected — see program-manifest.json in this bundle. Support can compare it against the manifest of the matching release.")
         Return report.ToString()
@@ -274,7 +274,7 @@ Friend Class InstallManifest
     End Function
 
     Private Shared Sub AppendReportHeader(report As StringBuilder, installDir As String)
-        report.AppendLine("JJ Flexible Radio Access — install verification")
+        report.AppendLine("JJ Flexible — install verification")
         report.AppendLine($"Checked: {Date.Now:yyyy-MM-dd HH:mm} local time")
         report.AppendLine($"Install directory: {installDir}")
     End Sub

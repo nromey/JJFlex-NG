@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Radios;
+using Radios.Tests;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -626,61 +627,56 @@ public sealed class EngineKeepUpPipelineTests
     [Fact]
     public void Process_allocates_nothing_while_it_times_both_slots_including_a_fall_behind_and_a_delivery_change()
     {
-        using var rig = new Rig();
-        rig.Choose("fastspectral"); rig.UntilRunning("fastspectral", DenoiseFamily.Spectral);
-        rig.Choose("fakehelper"); rig.UntilRunning("fakehelper");
-        Assert.True(rig.PumpUntil("fakehelper", EngineKeepUpChange.KeepingUp, 300));
-        rig.Pump(100);
-        var audio = new float[960];
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 300; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        long steady = GC.GetAllocatedBytesForCurrentThread() - before;
-        // The delivery diagnostic's fall: late answers, fast processing.
-        rig.HelperLate = true;
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        long delivery = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.True(rig.HasDelivery("fakehelper", EngineKeepUpChange.FellBehind), "the delivery change was not raised");
-        // The warning's fall: slow processing.
-        rig.Service(Rig.SlowService);
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        long falling = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.True(rig.PumpUntil("fakehelper", EngineKeepUpChange.FellBehind, 0), "the fall was not raised");
-        // Repair 2: the real meter over four answered channels (both slots in stereo), answering every buffer, and then not.
-        var channels = Enumerable.Range(0, 4).Select(_ => AnsweredChannel(Rig.FastService)).ToArray();
-        rig.Pipeline.HelperService = (_, meter, now) => meter.Read(channels, now);
-        for (int i = 0; i < 20; i++) { foreach (var c in channels) c.RecordAnswer(Rig.FastService, Stopwatch.GetTimestamp()); Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        long stalled = GC.GetAllocatedBytesForCurrentThread() - before;
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) { foreach (var c in channels) c.RecordAnswer(Rig.FastService, Stopwatch.GetTimestamp()); Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
-        long metered = GC.GetAllocatedBytesForCurrentThread() - before;
-        // Repair 3: the channels answering unequally, so each round carries a surplus forward.
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++)
+        AllocationCount.Retried(() =>
         {
-            long n = Stopwatch.GetTimestamp();
-            for (int c = 0; c < channels.Length; c++) { channels[c].RecordAnswer(Rig.FastService, n); if ((c + i) % 2 == 0) channels[c].RecordAnswer(Rig.FastService, n); }
-            Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
-        }
-        long staggered = GC.GetAllocatedBytesForCurrentThread() - before;
-        // Repair 4: batches far larger than the window, every frame judged.
-        before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10; i++)
-        {
-            long n = Stopwatch.GetTimestamp();
-            foreach (var c in channels) for (int k = 0; k < 500; k++) c.RecordAnswer(i % 2 == 0 ? Rig.SlowService : Rig.FastService, n);
-            Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
-        }
-        long batched = GC.GetAllocatedBytesForCurrentThread() - before;
-        _out.WriteLine($"Managed bytes on the audio thread: {steady} over 300 buffers keeping up, {delivery} over 100 buffers of late answers, {falling} over 100 buffers falling behind, {metered} over 100 buffers read by the real meter over four channels, {stalled} over 100 with no new answers, {staggered} over 100 with the channels answering unequally, {batched} over 10 buffers each judging a batch of 500 frames.");
-        Assert.Equal(0, steady);
-        Assert.Equal(0, delivery);
-        Assert.Equal(0, falling);
-        Assert.Equal(0, metered);
-        Assert.Equal(0, stalled);
-        Assert.Equal(0, staggered);
+            using var rig = new Rig();
+            rig.Choose("fastspectral"); rig.UntilRunning("fastspectral", DenoiseFamily.Spectral);
+            rig.Choose("fakehelper"); rig.UntilRunning("fakehelper");
+            Assert.True(rig.PumpUntil("fakehelper", EngineKeepUpChange.KeepingUp, 300));
+            rig.Pump(100);
+            var audio = new float[960];
+            long steady = AllocationCount.Once(() => { for (int i = 0; i < 300; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); } });
+            // The delivery diagnostic's fall: late answers, fast processing.
+            rig.HelperLate = true;
+            long delivery = AllocationCount.Once(() => { for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); } });
+            Assert.True(rig.HasDelivery("fakehelper", EngineKeepUpChange.FellBehind), "the delivery change was not raised");
+            // The warning's fall: slow processing.
+            rig.Service(Rig.SlowService);
+            long falling = AllocationCount.Once(() => { for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); } });
+            Assert.True(rig.PumpUntil("fakehelper", EngineKeepUpChange.FellBehind, 0), "the fall was not raised");
+            // Repair 2: the real meter over four answered channels (both slots in stereo), answering every buffer, and then not.
+            var channels = Enumerable.Range(0, 4).Select(_ => AnsweredChannel(Rig.FastService)).ToArray();
+            rig.Pipeline.HelperService = (_, meter, now) => meter.Read(channels, now);
+            for (int i = 0; i < 20; i++) { foreach (var c in channels) c.RecordAnswer(Rig.FastService, Stopwatch.GetTimestamp()); Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); }
+            long stalled = AllocationCount.Once(() => { for (int i = 0; i < 100; i++) { Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); } });
+            long metered = AllocationCount.Once(() => { for (int i = 0; i < 100; i++) { foreach (var c in channels) c.RecordAnswer(Rig.FastService, Stopwatch.GetTimestamp()); Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio); } });
+            // Repair 3: the channels answering unequally, so each round carries a surplus forward.
+            long staggered = AllocationCount.Once(() =>
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    long n = Stopwatch.GetTimestamp();
+                    for (int c = 0; c < channels.Length; c++) { channels[c].RecordAnswer(Rig.FastService, n); if ((c + i) % 2 == 0) channels[c].RecordAnswer(Rig.FastService, n); }
+                    Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
+                }
+            });
+            // Repair 4: batches far larger than the window, every frame judged.
+            long batched = AllocationCount.Once(() =>
+            {
+                for (int i = 0; i < 10; i++)
+                {
+                    long n = Stopwatch.GetTimestamp();
+                    foreach (var c in channels) for (int k = 0; k < 500; k++) c.RecordAnswer(i % 2 == 0 ? Rig.SlowService : Rig.FastService, n);
+                    Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
+                }
+            });
+            _out.WriteLine($"Managed bytes on the audio thread: {steady} over 300 buffers keeping up, {delivery} over 100 buffers of late answers, {falling} over 100 buffers falling behind, {metered} over 100 buffers read by the real meter over four channels, {stalled} over 100 with no new answers, {staggered} over 100 with the channels answering unequally, {batched} over 10 buffers each judging a batch of 500 frames.");
+            Assert.Equal(0, steady);
+            Assert.Equal(0, delivery);
+            Assert.Equal(0, falling);
+            Assert.Equal(0, metered);
+            Assert.Equal(0, stalled);
+            Assert.Equal(0, staggered);
+        });
     }
 }

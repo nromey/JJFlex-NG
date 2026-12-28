@@ -31,7 +31,7 @@ Partial Class Welcome
         '
         'WelcomeBox
         '
-        Me.WelcomeBox.AccessibleName = "Welcome to JJ Flexible Radio Access"
+        Me.WelcomeBox.AccessibleName = "Welcome to JJ Flexible"
         Me.WelcomeBox.AccessibleRole = System.Windows.Forms.AccessibleRole.Text
         Me.WelcomeBox.Location = New System.Drawing.Point(0, 20)
         Me.WelcomeBox.Multiline = True
@@ -81,7 +81,7 @@ Partial Class Welcome
         Me.ImportButton.Name = "ImportButton"
         Me.ImportButton.Size = New System.Drawing.Size(171, 23)
         Me.ImportButton.TabIndex = 70
-        Me.ImportButton.Text = "Import JJFlexRadio Configuration"
+        Me.ImportButton.Text = "Import JJ Flexible configuration"
         Me.ImportButton.UseVisualStyleBackColor = True
         '
         'Welcome

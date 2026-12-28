@@ -107,7 +107,7 @@ namespace Radios.Tests
         public void What_happened_names_the_radio_when_we_know_it()
         {
             Assert.Equal(
-                "Connection to the radio named \"6300inshack\" was lost while JJ Flexible Access was recording a capture.",
+                "Connection to the radio named \"6300inshack\" was lost while JJ Flexible was recording a capture.",
                 Named().WhatHappened);
         }
 
@@ -117,7 +117,7 @@ namespace Radios.Tests
             // "the radio" is a hedge, and an operator may have more than one.
             // Used only where the nickname genuinely never arrived.
             Assert.Equal(
-                "Connection to the radio was lost while JJ Flexible Access was recording a capture.",
+                "Connection to the radio was lost while JJ Flexible was recording a capture.",
                 Unnamed().WhatHappened);
         }
 
@@ -234,7 +234,7 @@ namespace Radios.Tests
             string explanation = Named().Explanation;
             _out.WriteLine(explanation);
             Assert.DoesNotContain(Path0, explanation, StringComparison.Ordinal);
-            Assert.Contains("was lost while JJ Flexible Access was recording a capture", explanation, StringComparison.Ordinal);
+            Assert.Contains("was lost while JJ Flexible was recording a capture", explanation, StringComparison.Ordinal);
             Assert.Contains("Next steps:", explanation, StringComparison.Ordinal);
         }
 

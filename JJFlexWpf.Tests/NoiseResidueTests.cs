@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -128,9 +129,7 @@ public sealed class NoiseResidueTests
         using var bank = new PerChannelDenoiserBank(() => new DelayEngine(480, 480), 2) { ListenToRemoved = true };
         var buffer = new float[960];
         for (int i = 0; i < 50; i++) bank.Process(buffer, 1f);
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 2000; i++) bank.Process(buffer, 1f);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 2000; i++) bank.Process(buffer, 1f); }));
     }
 
     [Fact]
