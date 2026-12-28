@@ -162,7 +162,7 @@ public sealed class MetersPanelSaveTests : IDisposable
             MetersPanel.AudioConfigSource = () => radioOpen ? live : null;
             MetersPanel.AudioConfigSave = () => live.Save(root);
 
-            OnItsOwnThread(road == "menu" ? PressPeakWatcherItem : ClearHomesPeakWatcherBox);
+            OnItsOwnThread(road == "menu" ? PressPeakWatcherItem : () => PressHomesBox("_peakWatcherCheck", false));
 
             Assert.False(MeterToneEngine.PeakWatcherEnabled);   // the press did reach the engine
             Assert.False(AudioOutputConfig.Load(root).PeakWatcherEnabled);
@@ -172,6 +172,141 @@ public sealed class MetersPanelSaveTests : IDisposable
             MetersPanel.AudioConfigSource = source;
             MetersPanel.AudioConfigSave = save;
             MeterToneEngine.PeakWatcherEnabled = was;
+            try { File.Delete(Path.Combine(root, "audioConfig.xml")); } catch (IOException) { }
+        }
+    }
+
+    // ── The meter tones, the preset and the VOX send box (#1380) ────────
+
+    /// <summary>
+    /// Each door the operator has, in the three states it can be used in: before the
+    /// saved settings have loaded, loaded with no radio (Settings' OK, or after a
+    /// disconnect), and loaded with a radio open. The choice is in the file each time,
+    /// and the operator's other settings are as they were. Before #1380 the last two
+    /// states saved nothing for the tones and the preset, and the middle one nothing
+    /// for the box.
+    /// </summary>
+    [Theory]
+    [InlineData("tones key", "before load")]
+    [InlineData("tones key", "no radio")]
+    [InlineData("tones key", "radio open")]
+    [InlineData("Home on", "before load")]
+    [InlineData("Home on", "no radio")]
+    [InlineData("Home on", "radio open")]
+    [InlineData("Home off", "before load")]
+    [InlineData("Home off", "no radio")]
+    [InlineData("Home off", "radio open")]
+    [InlineData("VOX send", "before load")]
+    [InlineData("VOX send", "no radio")]
+    [InlineData("VOX send", "radio open")]
+    public void A_choice_made_at_each_door_is_in_the_file(string door, string state)
+        => WithDoors(state, startOn: door == "Home off", (root, live) =>
+        {
+            switch (door)
+            {
+                case "tones key": MeterToneEngine.ToggleEnabled(); break;
+                case "Home on": OnItsOwnThread(() => PressHomesBox("_meterToneCheck", true)); break;
+                case "Home off": OnItsOwnThread(() => PressHomesBox("_meterToneCheck", false)); break;
+                case "VOX send": VoxSendBoxControl.Set(true, announce: false); break;
+            }
+            var after = AudioOutputConfig.Load(root);
+            if (door == "VOX send") Assert.True(after.VoxSendKeysRadio);
+            else
+            {
+                Assert.Equal(door != "Home off", MeterToneEngine.Enabled);   // the press did reach the engine
+                Assert.Equal(door != "Home off", after.MeterTonesEnabled);
+            }
+            Assert.Equal(27, after.CwSpeedWpm);
+            Assert.Equal("Operator's SWR", Assert.Single(after.Meters).Name);
+        });
+
+    /// <summary>
+    /// The preset key. Once the settings have loaded, the preset's name and its meters
+    /// are saved together, because a connect uses the name only when no meters are
+    /// saved. Before they have loaded the engine holds no meters, so the name alone is
+    /// kept and the operator's meters stay.
+    /// </summary>
+    [Theory]
+    [InlineData("before load")]
+    [InlineData("no radio")]
+    [InlineData("radio open")]
+    public void A_preset_chosen_by_key_is_saved_with_the_meters_it_set(string state)
+        => WithDoors(state, startOn: false, (root, live) =>
+        {
+            if (state != "before load")
+                for (int i = 0; i < 4; i++) MeterToneEngine.Slots.Add(new MeterSlot());
+
+            MeterToneEngine.CyclePreset();
+
+            var after = AudioOutputConfig.Load(root);
+            Assert.Equal(MeterToneEngine.CurrentPreset, after.MeterPreset);
+            Assert.False(after.MeterTonesEnabled);
+            Assert.Equal(27, after.CwSpeedWpm);
+            if (state == "before load") Assert.Equal("Operator's SWR", Assert.Single(after.Meters).Name);
+            else
+            {
+                var set = MeterToneEngine.ExportDefinitions();
+                Assert.Equal(set.ConvertAll(d => (d.Name, d.Enabled, d.VoiceName)),
+                    after.Meters.ConvertAll(d => (d.Name, d.Enabled, d.VoiceName)));
+            }
+        });
+
+    /// <summary>
+    /// After a disconnect the last radio's settings object is still held, and the Check
+    /// Your Audio tool saves it whole. A choice made in between is in that object too,
+    /// so that save does not undo it.
+    /// </summary>
+    [Fact]
+    public void With_no_radio_a_later_save_of_the_held_settings_does_not_undo_the_choice()
+        => WithDoors("no radio", startOn: false, (root, live) =>
+        {
+            Dialogs.AudioWorkshopDialog.AudioConfigSource = () => live;   // the first connect set it
+            MeterToneEngine.ToggleEnabled();
+            VoxSendBoxControl.Set(true, announce: false);
+            Assert.True(AudioOutputConfig.Load(root).MeterTonesEnabled);
+
+            live.Save(root);
+            var after = AudioOutputConfig.Load(root);
+            Assert.True(after.MeterTonesEnabled);
+            Assert.True(after.VoxSendKeysRadio);
+        });
+
+    private void WithDoors(string state, bool startOn, Action<string, AudioOutputConfig> body)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(Infrastructure.QuietRun.Silenced, Infrastructure.QuietRun.Describe());
+        Assert.True(Infrastructure.TestSettingsRoot.Isolated, Infrastructure.TestSettingsRoot.Failure);
+        string root = Radios.RadioConfig.AppDataRoot;
+        var (source, save) = (MetersPanel.AudioConfigSource, MetersPanel.AudioConfigSave);
+        var held = Dialogs.AudioWorkshopDialog.AudioConfigSource;
+        bool wasOn = MeterToneEngine.Enabled, wasTicked = Radios.VoxSendBox.Ticked;
+        string wasPreset = MeterToneEngine.CurrentPreset;
+        var slots = MeterToneEngine.Slots.ToArray();
+        try
+        {
+            var live = new AudioOutputConfig { MeterTonesEnabled = startOn, CwSpeedWpm = 27, MeterPreset = "Not a preset" };
+            live.Meters.Add(new MeterDefinition { Name = "Operator's SWR", Enabled = true });
+            live.Save(root);
+            MeterToneEngine.Slots.Clear();
+            MeterToneEngine.Enabled = startOn;
+            Radios.VoxSendBox.Ticked = false;
+            AudioOutputConfig.EngineHoldsSavedConfig = state != "before load";
+            Dialogs.AudioWorkshopDialog.AudioConfigSource = state == "radio open" ? () => live : null;
+            MetersPanel.AudioConfigSource = () => state == "radio open" ? live : null;
+            MetersPanel.AudioConfigSave = () => live.Save(root);
+
+            body(root, live);
+        }
+        finally
+        {
+            MetersPanel.AudioConfigSource = source;
+            MetersPanel.AudioConfigSave = save;
+            Dialogs.AudioWorkshopDialog.AudioConfigSource = held;
+            MeterToneEngine.Slots.Clear();
+            MeterToneEngine.ApplyPreset(wasPreset);   // no slots: the name only
+            MeterToneEngine.Slots.AddRange(slots);
+            MeterToneEngine.Enabled = wasOn;
+            Radios.VoxSendBox.Ticked = wasTicked;
             try { File.Delete(Path.Combine(root, "audioConfig.xml")); } catch (IOException) { }
         }
     }
@@ -200,7 +335,7 @@ public sealed class MetersPanelSaveTests : IDisposable
         handlers[System.Linq.Enumerable.Single(names, n => n.Value == "Peak Watcher").Key]();
     }
 
-    private static void ClearHomesPeakWatcherBox()
+    private static void PressHomesBox(string field, bool to)
     {
         var panel = (ScreenFieldsPanel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ScreenFieldsPanel));
         Set(typeof(System.Windows.Threading.DispatcherObject), panel, "_dispatcher",
@@ -209,11 +344,11 @@ public sealed class MetersPanelSaveTests : IDisposable
         Set(typeof(ScreenFieldsPanel), panel, "DspContent", new System.Windows.Controls.StackPanel());
         Set(typeof(ScreenFieldsPanel), panel, "DspExpander", new System.Windows.Controls.Expander());
         typeof(ScreenFieldsPanel).GetMethod("BuildDSPControls", Any)!.Invoke(panel, null);
-        var box = (System.Windows.Controls.CheckBox)typeof(ScreenFieldsPanel).GetField("_peakWatcherCheck", Any)!.GetValue(panel)!;
+        var box = (System.Windows.Controls.CheckBox)typeof(ScreenFieldsPanel).GetField(field, Any)!.GetValue(panel)!;
         Set(typeof(ScreenFieldsPanel), panel, "_polling", true);
-        box.IsChecked = true;                            // as the poll shows the engine's state
+        box.IsChecked = !to;                             // as the poll shows the engine's state
         Set(typeof(ScreenFieldsPanel), panel, "_polling", false);
-        box.IsChecked = false;                           // the operator's press
+        box.IsChecked = to;                              // the operator's press
     }
 
     private static void OnItsOwnThread(Action body)

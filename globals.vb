@@ -718,6 +718,7 @@ Module globals
             meterTones.Stop = Sub()
                                   JJFlexWpf.MeterToneEngine.Enabled = False
                                   JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)
+                                  JJFlexWpf.Controls.MetersPanel.PersistMeterTones(False)
                               End Sub
             meterTones.StopHow = "press Control J, then Control T"
             meterTones.SurvivesRestart = True

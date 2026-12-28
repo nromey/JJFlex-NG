@@ -160,29 +160,40 @@ public sealed class AudioConfigBeforeLoadTests
             Assert.Equal(saved.Meters[0].Name, Assert.Single(after.Meters).Name);
         }, inSettingsRoot: true);
 
+    /// <summary>
+    /// Until #1380 this test held that the tones key left the file alone once the
+    /// saved config had loaded, "to the ordinary saves". There was none: with a
+    /// radio open nothing saved it, and the next start undid the choice. Now the
+    /// key saves its own field and no other.
+    /// </summary>
     [Fact]
-    public void Once_the_saved_config_is_loaded_the_roads_leave_the_file_to_the_ordinary_saves()
+    public void Once_the_saved_config_is_loaded_the_tones_key_saves_its_own_field_and_nothing_else()
         => WithSavedFile((dir, saved) =>
         {
             AudioOutputConfig.EngineHoldsSavedConfig = true;
-            string before = File.ReadAllText(Path.Combine(dir, "audioConfig.xml"));
+            string file = Path.Combine(dir, "audioConfig.xml");
+            AudioOutputConfig.Load(dir).Save(dir);   // so loading's own upgrades are not read as the key's
+            Assert.False(AudioOutputConfig.Load(dir).MeterTonesEnabled);   // control: the other value is on disk
+            string before = File.ReadAllText(file);
+
+            MeterToneEngine.PeakWatcherEnabled = true;   // the bare setter: its doors save, it does not
+            Assert.Equal(before, File.ReadAllText(file));
 
             MeterToneEngine.ToggleEnabled();
-            MeterToneEngine.PeakWatcherEnabled = true;
-
-            Assert.Equal(before, File.ReadAllText(Path.Combine(dir, "audioConfig.xml")));
+            Assert.Equal(before.Replace("<MeterTonesEnabled>false<", "<MeterTonesEnabled>true<"), File.ReadAllText(file));
         }, inSettingsRoot: true);
 
     [Fact]
-    public void The_exit_prompts_stop_keeps_meter_tones_off_before_the_first_connect()
+    public void The_exit_prompts_stop_keeps_meter_tones_off_before_the_first_connect_and_after()
     {
         // VB, in the app project: a source pin.
         NoiseReductionPerChannelTests.AssertWindowless();
         string globals = File.ReadAllText(Path.Combine(Repo(), "globals.vb"));
         int at = globals.IndexOf("JJFlexWpf.MeterToneEngine.Enabled = False", StringComparison.Ordinal);
         Assert.True(at >= 0, "the meter tones running cost no longer stops the tones");
-        Assert.Contains("JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)",
-            globals.Substring(at, 200));
+        string stop = globals.Substring(at, globals.IndexOf("End Sub", at, StringComparison.Ordinal) - at);
+        Assert.Contains("JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)", stop);
+        Assert.Contains("JJFlexWpf.Controls.MetersPanel.PersistMeterTones(False)", stop);
     }
 
     private static void Invoke(object target, string method) =>

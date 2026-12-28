@@ -21,22 +21,14 @@ internal static class VoxSendBoxControl
     {
         bool changed = VoxSendBox.Ticked != on;
         VoxSendBox.Ticked = on;
-        var config = Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke();
-        bool keptBeforeLoad = false;
-        if (config != null && config.VoxSendKeysRadio != on)
-        {
-            config.VoxSendKeysRadio = on;
-            Dialogs.AudioWorkshopDialog.AudioConfigSave?.Invoke();
-        }
-        else if (config == null)
-        {
-            // No radio has loaded the operator's settings yet: keep the choice
-            // in the root file, which the first connect loads.
-            keptBeforeLoad = AudioOutputConfig.KeepChoiceBeforeLoad(c => c.VoxSendKeysRadio = on);
-        }
+        // Before the operator's settings have loaded, the choice is kept in the
+        // root file, which the first connect loads. After that it is saved at
+        // once, with a radio or without (#1380).
+        bool keptBeforeLoad = AudioOutputConfig.KeepChoiceBeforeLoad(c => c.VoxSendKeysRadio = on);
+        bool saved = Controls.MetersPanel.PersistChoice(c => c.VoxSendKeysRadio = on);
         JJTrace.Tracing.TraceLine("VoxSendBox: " + (on ? "ticked" : "unticked")
             + (changed ? "" : " (unchanged)")
-            + (config == null ? (keptBeforeLoad ? ", kept for the first connect" : ", not saved: no operator settings loaded") : ""),
+            + (keptBeforeLoad ? ", kept for the first connect" : saved ? "" : ", not saved"),
             System.Diagnostics.TraceLevel.Info);
         if (!announce) return;
         // DRAFT PROSE (#835): awaiting Noel

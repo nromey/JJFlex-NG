@@ -1436,8 +1436,45 @@ public partial class MetersPanel : UserControl
     /// Without it the next connect undid the choice.
     /// </summary>
     internal static void PersistPeakWatcher() =>
-        PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot,
-            c => c.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled);
+        PersistChoice(c => c.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled);
+
+    /// <summary>
+    /// The meter tones switched on or off by the operator, from any of its
+    /// roads: the key, the menu, Home's box, the stop in the exit questions.
+    /// Takes the choice itself, not the engine's state, which a tune carrier
+    /// also moves. Before the saved config has loaded this saves nothing;
+    /// <see cref="AudioOutputConfig.KeepChoiceBeforeLoad(Action{AudioOutputConfig})"/>
+    /// beside it does.
+    /// </summary>
+    public static void PersistMeterTones(bool on) => PersistChoice(c => c.MeterTonesEnabled = on);
+
+    /// <summary>
+    /// The meter preset chosen by key or menu: its name AND the meters it set,
+    /// together, as Settings' OK saves them. At a connect the name is used only
+    /// when no meters are saved, so the name alone would change nothing.
+    /// </summary>
+    internal static void PersistPreset() => PersistChoice(c =>
+    {
+        c.MeterPreset = MeterToneEngine.CurrentPreset;
+        c.Meters = MeterToneEngine.ExportDefinitions();
+        c.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+    });
+
+    /// <summary>
+    /// One choice made outside this panel, saved the way the panel saves.
+    /// </summary>
+    /// <remarks>
+    /// The config object of the last radio outlives a disconnect, and the Check
+    /// Your Audio tool saves that object whole. So with no radio the choice goes
+    /// into it as well as into the file, or that save would put the old value back.
+    /// </remarks>
+    internal static bool PersistChoice(Action<AudioOutputConfig> writeInto)
+    {
+        if (AudioOutputConfig.EngineHoldsSavedConfig
+            && Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held)
+            writeInto(held);
+        return PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot, writeInto);
+    }
 
     /// <summary>
     /// The save itself, apart from the panel so a test can run it.
