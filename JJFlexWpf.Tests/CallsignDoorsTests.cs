@@ -319,8 +319,10 @@ public sealed class CallsignDoorsTests : IDisposable
         Assert.NotNull(dir);
         string src = File.ReadAllText(Path.Combine(dir!.FullName, "JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
         string off = src.Split('\n').Single(l => l.Contains("_voxCheck.Unchecked +=", StringComparison.Ordinal));
-        Assert.Contains("+= (s, e) => ToggleRig(", off, StringComparison.Ordinal);   // straight to the write
-        Assert.EndsWith("_rig.Vox = v; }, false);", off.TrimEnd(), StringComparison.Ordinal);
+        // The whole line: a question anywhere in it would stand before the off.
+        // Written in two halves, so the check that finds every wording key named
+        // in the source does not read this copy of the line as a use of one.
+        Assert.Equal("_voxCheck.Unchecked += (s, e) => ToggleRig(Lexicon" + ".Get(\"audio.fields.vox\"), v => { if (_rig != null) _rig.Vox = v; }, false);", off.Trim());
     }
 
     /// <summary>
