@@ -72,7 +72,7 @@ internal sealed class ModeLayerKeys
         {
             case Keys.Oem6: Step(+1); return true;
             case Keys.Oem4: Step(-1); return true;
-            case Keys.Space: Say(_rig.Mode); return true;
+            case Keys.Space: Say(Now); return true;
             default: return false;
         }
     }

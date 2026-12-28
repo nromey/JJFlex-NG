@@ -156,6 +156,37 @@ public sealed class ModeLayerTests : IDisposable
         Assert.Equal(new[] { "DIGU" }, Asked());
     }
 
+    /// <summary>
+    /// #1568: on split the rig's Mode is the transmit slice's while transmitting.
+    /// Space says the mode of the slice you are on, as its row in the list promises.
+    /// </summary>
+    [Fact]
+    public void On_split_while_transmitting_Space_says_the_mode_of_the_slice_you_are_on()
+    {
+        var commands = Open();
+        SetRig("_TXMode", "LSB");
+        SetRig("_Transmit", true);
+        Assert.Equal("LSB", _station.Rig.Mode);
+        Assert.Equal(ModeWords.Spoken("USB"), SpokenAfter(() => Press(commands, Keys.Space)));
+        Assert.Empty(Asked());
+    }
+
+    /// <summary>
+    /// The brackets step from that slice's mode too (#1568). With one mode in the
+    /// cycle, and only the transmit slice in it, the answer is that the mode cannot
+    /// change while transmitting, not that you are already there.
+    /// </summary>
+    [Fact]
+    public void On_split_while_transmitting_the_brackets_step_from_the_slice_you_are_on()
+    {
+        var commands = Open();
+        SetRig("_TXMode", "LSB");
+        SetRig("_Transmit", true);
+        AccessibilityConfig.Current.ModeCycleModes = new[] { "LSB" };
+        Assert.Equal(Lexicon.Get("settings.mode_layer.transmitting"), SpokenAfter(() => Press(commands, Keys.Oem6)));
+        Assert.Empty(Asked());
+    }
+
     [Fact]
     public void Escape_goes_back_to_the_mode_the_layer_opened_in()
     {

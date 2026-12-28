@@ -9653,7 +9653,9 @@ public partial class MainWindow : UserControl
         // cycle itself is untouched (see ModeCycle.OnRadio).
         var cycle = Radios.ModeCycle.OnRadio(saved, radioModes);
         var allModes = Radios.ModeCycle.KnownModes(radioModes);
-        string currentMode = RigControl.Mode ?? "";
+        // The receive slice's own mode, the one a request changes: on split, Mode
+        // is the transmit slice's while transmitting (#1568).
+        string currentMode = RigControl.RXMode ?? "";
         string? newMode = Radios.ModeCycle.Next(cycle, allModes, currentMode, direction);
 
         if (newMode == null)
@@ -9797,7 +9799,7 @@ public partial class MainWindow : UserControl
             return;
         }
 
-        string currentMode = RigControl.Mode ?? "";
+        string currentMode = RigControl.RXMode ?? "";
         if (!RigControl.Transmit && RigControl.RXSliceIdentity != null
             && string.Equals(currentMode, mode, StringComparison.OrdinalIgnoreCase))
         {
