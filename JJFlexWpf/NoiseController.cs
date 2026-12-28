@@ -638,11 +638,11 @@ namespace JJFlexWpf
         /// arrive within milliseconds, before the mode word has even finished
         /// (#1117).
         /// </param>
-        private void RetireHelperNotice(string why, bool modeNoticeToo = true)
+        private void RetireHelperNotice(string why, bool modeNoticeToo = true, DenoiseFamily? slot = null)
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(); }
+            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot); }
         }
 
         /// <summary>
@@ -1052,7 +1052,7 @@ namespace JJFlexWpf
         {
             var slot = SlotFor(e);
             if (slot == null) { NoRadio(); return; }
-            RetireHelperNotice("a computer noise engine turned off");
+            RetireHelperNotice("a computer noise engine turned off", slot: e.Family);
             slot.Enabled = false;
             NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, e.Id, "", "on", "off");
             RememberModeState();
@@ -1079,7 +1079,7 @@ namespace JJFlexWpf
                 return null;
             }
             string? replaced = slot.Enabled && slot.ChosenEngineId != e.Id && slot.ChosenEngineId.Length > 0 ? slot.ChosenEngineId : null;
-            RetireHelperNotice("a computer noise engine was chosen");
+            RetireHelperNotice("a computer noise engine was chosen", slot: e.Family);
             if (model != null) SetModelQuietly(e, slot, model, source);
             // The CW model the mode's rule chose is said AFTER the switch, in the
             // same utterance (#1110): the answer to the press comes first.

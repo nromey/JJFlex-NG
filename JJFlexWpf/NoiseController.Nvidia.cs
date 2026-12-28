@@ -84,10 +84,18 @@ namespace JJFlexWpf
         /// <summary>
         /// The operator, a preset, a mode or a disconnect changed the computer's
         /// noise engines after the press that chose NVIDIA noise reduction: nothing
-        /// is offered or added to that press any more, however late the engine starts
-        /// or fails.
+        /// is answered, offered or added to that press any more, however late the
+        /// look at the computer ends or the engine starts or fails.
         /// </summary>
-        private void ForgetNvidiaPress() { _pageOfferOwed = false; _delayOwed = false; }
+        /// <param name="slot">The one slot the operator changed, or null for all: after a press in the other slot this one's is still answered.</param>
+        private void ForgetNvidiaPress(DenoiseFamily? slot)
+        {
+            _pageOfferOwed = false;
+            _delayOwed = false;
+            if (slot is { } one && one != _catalog.Find(NvidiaRuntime.EngineId)?.Family) return;
+            _lookOwesAnswer = false;
+            _lookAsked++;
+        }
 
         /// <summary>A slot says an engine processes: when it is NVIDIA noise reduction it needs no offer, and its delay is known now.</summary>
         private void SayNvidiaStarted(DenoiseSelectionResult result)

@@ -124,11 +124,18 @@ namespace JJFlexWpf
         {
             var kept = new List<Member>();
             var out1 = new List<Member>();
-            foreach (var m in set) (IsOutlier(figure(m)) ? out1 : kept).Add(m);
+            // Each figure is read once: a running engine's can change between two
+            // readings, and the plan would then not know whose delay it holds.
+            var read = new Dictionary<Member, int?>();
+            foreach (var m in set)
+            {
+                int? own = read[m] = figure(m);
+                (IsOutlier(own) ? out1 : kept).Add(m);
+            }
             outliers = out1;
-            int shared = SharedSamples(kept, figure);
+            int shared = SharedSamples(kept, m => read[m]);
             // Not an engine that is only in the set: one whose own delay the shared figure is.
-            bool withheld = shared > 0 && kept.Any(m => !EngineTimings.MayBeShared(m.EngineId) && figure(m) == shared);
+            bool withheld = shared > 0 && kept.Any(m => !EngineTimings.MayBeShared(m.EngineId) && read[m] == shared);
             return new SharedDelayPlan(shared, kept, withheld);
         }
 

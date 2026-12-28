@@ -166,7 +166,8 @@ namespace JJFlexWpf
             // Looked at now, not remembered: the operator may have installed the
             // runtime a moment ago. What an engine that tried has found stays the
             // answer until the operator asks again (NvidiaRuntime.LookBecauseChosen).
-            var found = _runtime.Look("the engine is being built");
+            var began = Stopwatch.StartNew();
+            var found = _runtime.Look("the engine is being built", _options.Limits.Building);
             if (found.Reason != Unavailability.None) { Refuse(found.Reason, found.Detail); return; }
             if (found.LibraryPath is not { } library || found.ModelPath is not { } model)
             {
@@ -183,7 +184,8 @@ namespace JJFlexWpf
                 Priority = _options.WaitForAnswers ? ThreadPriority.Normal : ThreadPriority.AboveNormal,
             };
             worker.Start();
-            if (_built.Wait(_options.Limits.Building)) return;
+            var left = _options.Limits.Building - began.Elapsed;
+            if (_built.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero)) return;
             if (Interlocked.CompareExchange(ref _state, TooLate, Building) == Building)
                 GiveUp(Unavailability.InitFailed, "it was not ready within " + Seconds(_options.Limits.Building));
             // Else the worker decided it in the same moment, and everything read from here is in place.

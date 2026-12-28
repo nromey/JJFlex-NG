@@ -806,6 +806,7 @@ namespace JJFlexWpf
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string Part(int i) => counts[i] == null ? (DenoiseFamily)i + " off"
+                    : !EngineTimings.MayBeShared(ids[i]) ? $"{(DenoiseFamily)i} {ids[i]}: ({EngineTimings.Note})"
                     : $"{(DenoiseFamily)i} {ids[i]}: engine frames {counts[i][0]}, late {counts[i][1]}, failed {counts[i][2]}, latched dry {counts[i][3]}"
                       + (counts[i][4] > 0 ? " (latched this over)" : "");
                 OverReport?.Invoke($"TxNoiseChain over: {Part(0)}; {Part(1)}; {buffers} buffers in {seconds:0.00} s, "

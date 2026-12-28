@@ -83,11 +83,58 @@ public sealed class NvidiaFiguresTests
         OnlyTheOthersFigures(id => Written(() => Trace.WriteLine("RxAudioPipeline: keep-up " +
             new EngineKeepUpResult(DenoiseFamily.Neural, id, EngineKeepUpChange.FellBehind, helper, 91, 500, 71.93, 10, 3, delivery).Describe())), "71.93");
 
+    /// <summary>How many came too late is how fast it is as well (ruled 2026-12-28): the line says what happened, and no count.</summary>
     [Fact]
-    public void A_keep_up_line_still_counts_the_late_ones()
+    public void A_keep_up_line_says_what_happened_and_not_how_many()
     {
-        string line = new EngineKeepUpResult(DenoiseFamily.Neural, Id, EngineKeepUpChange.FellBehind, false, 91, 500, 71.93, 10).Describe();
-        Assert.Contains("91 late of 500", line, StringComparison.Ordinal);
+        string Line(string id) => new EngineKeepUpResult(DenoiseFamily.Neural, id, EngineKeepUpChange.FellBehind, false, 91, 500, 71.93, 10).Describe();
+        OnlyTheOthersFigures(Line, "91 late of 500");
+        Assert.Contains("nvidia_afx: FellBehind (", Line(Id), StringComparison.Ordinal);
+    }
+
+    /// <summary>What an over and an audition write: no engine of NVIDIA's transmits yet, and when one does its counts are left out.</summary>
+    [Fact]
+    public void The_lines_of_an_over_and_of_an_audition()
+    {
+        DenoiseEngineCatalog One(string id) => new(new[]
+        {
+            new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake(), () => Unavailability.None),
+            new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake { LateAt = 50 }, () => Unavailability.None),
+        });
+        string Audition(string id)
+        {
+            using var trace = new HelperTestRig.TraceCapture();
+            new ChainAuditionTwin(() => ChainAuditionTwinTests.Setup(neural: id), () => null, () => One(id), TimeSpan.FromSeconds(20))
+                .Process(new float[48000], 48000, CancellationToken.None, null);
+            return Assert.Single(trace.Lines, l => l.Contains("ChainAuditionTwin", StringComparison.Ordinal) && l.Contains("Neural " + id, StringComparison.Ordinal));
+        }
+        string[] counts = { "engine frames ", "late ", "latched " };
+        Assert.All(counts, c => Assert.Contains(c, Audition(Other), StringComparison.Ordinal));
+        string auditioned = Audition(Id);
+        Assert.All(counts, c => Assert.DoesNotContain(c, auditioned, StringComparison.Ordinal));
+        Assert.Contains("nvidia_afx: not complete (" + EngineTimings.Note + ")", auditioned, StringComparison.Ordinal);
+
+        string Over(string id)
+        {
+            var chain = new TxNoiseChain(One(id));
+            bool keyed = false;
+            chain.KeySource = () => Volatile.Read(ref keyed);
+            string? line = null;
+            chain.OverReport += l => Volatile.Write(ref line, l);
+            chain.ChooseEngine(DenoiseFamily.Neural, id);
+            chain.SetEnabled(DenoiseFamily.Neural, true);
+            void Buffers(int n) { for (int i = 0; i < n; i++) chain.Process(new float[960], 960, 48000, Volatile.Read(ref keyed)); }
+            PretendNvidiaRuntime.Until(() => { Buffers(1); return chain.NeuralSlot.RunningEngineId == id; }, "the engine to be there");
+            Volatile.Write(ref keyed, true);
+            Buffers(30);
+            Volatile.Write(ref keyed, false);
+            Buffers(1);
+            PretendNvidiaRuntime.Until(() => Volatile.Read(ref line) != null, "the over's line");
+            return line!;
+        }
+        Assert.Contains("engine frames ", Over(Other), StringComparison.Ordinal);
+        Assert.Contains("Neural nvidia_afx: (" + EngineTimings.Note + ")", Over(Id), StringComparison.Ordinal);
+        Assert.DoesNotContain("engine frames ", Over(Id), StringComparison.Ordinal);
     }
 
     /// <summary>The slot's minute, its stop, and the session's total: a session in which NVIDIA's engine ran at all gives no timing, whatever ran last.</summary>
@@ -107,14 +154,17 @@ public sealed class NvidiaFiguresTests
             Assert.Equal(ids.Length + 1, lines.Count);
             return string.Join("\n", lines);
         }
-        OnlyTheOthersFigures(id => Run(id), "7.19");
+        OnlyTheOthersFigures(id => Run(id), "7.19", "1 late of ");
 
         var mixed = Run(Id, Other).Split('\n');
         Assert.DoesNotContain("7.19", mixed[0], StringComparison.Ordinal);
         Assert.Contains("7.19", mixed[1], StringComparison.Ordinal);          // the other engine's own period keeps its own
         Assert.DoesNotContain("7.19", mixed[2], StringComparison.Ordinal);    // the total holds both
         Assert.Contains(EngineTimings.Note, mixed[2], StringComparison.Ordinal);
-        Assert.All(mixed, l => Assert.Contains(" late of ", l, StringComparison.Ordinal));
+        Assert.DoesNotContain(" late of ", mixed[0], StringComparison.Ordinal);
+        Assert.Contains("1 late of ", mixed[1], StringComparison.Ordinal);
+        Assert.DoesNotContain(" late of ", mixed[2], StringComparison.Ordinal);
+        Assert.All(mixed, l => Assert.Contains(" buffers processed", l, StringComparison.Ordinal));
         // A new session forgets it.
         Assert.Contains("7.19", Run(Other), StringComparison.Ordinal);
     }
@@ -149,7 +199,7 @@ public sealed class NvidiaFiguresTests
         engine.LatencySamples = 7193;
         bank.Process(new float[480], 1);
         writer.Settle();
-    }), "7193");
+    }), " to 7193 samples");
 
     /// <summary>
     /// The receive slot's own lines: a switch, a change of the shared delay, and
@@ -211,7 +261,8 @@ public sealed class NvidiaFiguresTests
                 Feed(() => true, 5);
             });
         }
-        OnlyTheOthersFigures(Run, "3917", "1463");
+        // As a line gives them: bare digits can stand in a session's id too.
+        OnlyTheOthersFigures(Run, " 3917", " 1463");
         string nvidias = Run(Id);
         Assert.Contains("PcDenoiseSlot: Neural switched to ", nvidias, StringComparison.Ordinal);
         Assert.Contains("PcDenoiseSlot: Neural retimed to a new shared delay", nvidias, StringComparison.Ordinal);
@@ -326,7 +377,7 @@ public sealed class NvidiaFiguresTests
         var after = lines.Skip(before.Length).ToArray();
         Assert.NotEmpty(before);
         Assert.Contains(before, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
-        Assert.DoesNotContain(lines, l => l.Contains("4701", StringComparison.Ordinal) || l.Contains("1463", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains(" 4701", StringComparison.Ordinal) || l.Contains(" 1463", StringComparison.Ordinal));
         Assert.DoesNotContain(after, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
         Assert.Contains(after, l => l.Contains("3917 samples", StringComparison.Ordinal));
         Assert.Contains(after, l => l.Contains("2741 samples", StringComparison.Ordinal));
@@ -336,7 +387,80 @@ public sealed class NvidiaFiguresTests
         // And with the longest: every one is.
         var longest = SlotLines(nvidia: true, delay: 4701);
         Assert.Contains(longest, l => l.Contains(EngineTimings.Note, StringComparison.Ordinal));
-        Assert.DoesNotContain(longest, l => l.Contains("4701", StringComparison.Ordinal));
+        Assert.DoesNotContain(longest, l => l.Contains(" 4701", StringComparison.Ordinal));
+    }
+
+    /// <summary>A running engine's delay can change while the plan is made: whatever it says next, the plan holds one reading of it, and knows whose it is.</summary>
+    [Theory]
+    [InlineData(3917, 1733)]
+    [InlineData(1733, 3917)]
+    public void The_shared_delay_and_whose_it_is_come_from_one_reading(int first, int later)
+    {
+        for (int changesAt = 1; changesAt <= 4; changesAt++)
+        {
+            int asked = 0;
+            var plan = ReceiveSharedDelay.PlanFor(new[] { new ReceiveSharedDelay.Member("a", null), new ReceiveSharedDelay.Member(Id, null) },
+                m => m.EngineId != Id ? 480 : ++asked <= changesAt ? first : later, out _);
+            Assert.Equal(first, plan.Samples);
+            Assert.True(plan.Withheld);
+            Assert.Equal(1, asked);
+        }
+    }
+
+    /// <summary>
+    /// An engine held to NVIDIA's delay is turned off, and NVIDIA's is taken out of
+    /// the favourites. Turned on again once nothing of the old sound is left, its
+    /// lines have their figures; turned on while the old sound still runs out, not
+    /// yet, because they say where that sound was.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_engine_turned_on_after_the_old_sound_has_gone_has_its_figures(bool drained)
+    {
+        var rows = new[] { "a", Id }.Select(e => new DenoiseEngineEntry(e, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
+            (_, _) => new AlignedSwitchTests.DelayGainEngine(e, 480, 1f), () => Unavailability.None));
+        string log = Written(() =>
+        {
+            using var writer = new SettledOffAudioWriter();
+            using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(rows), 0, writer);
+            var slot = pipeline.NeuralSlot;
+            slot.ShifterOverrideForTest = true;
+            slot.MuteOverrideForTest = false;
+            int at = 0;
+            void Feed(Func<bool> until, int least)
+            {
+                var audio = new float[960];
+                long due = Environment.TickCount64 + 20_000;
+                for (int n = 0; n < least || !until(); n++)
+                {
+                    Assert.True(Environment.TickCount64 < due, "the slot never got there");
+                    for (int i = 0; i < 480; i++, at++) audio[2 * i] = audio[2 * i + 1] = at / 8388608f;
+                    pipeline.Process(audio);
+                    writer.Settle();
+                    if (n % 20 == 0) Thread.Sleep(1);
+                }
+            }
+            slot.SharedPlan = ReceiveSharedDelay.PlanFor(new[] { "a", Id }.Select(m => new ReceiveSharedDelay.Member(m, null)), m => m.EngineId == Id ? 4701 : 480, out _);
+            Assert.True(slot.Select("a", out _));
+            slot.Enabled = true;
+            Feed(() => slot.HeldSamples == 4701 && !slot.TurningForTest && !slot.DrainingForTest, 200);
+            slot.Enabled = false;
+            if (drained) Feed(() => !slot.TurningForTest && !slot.DrainingForTest, 5); else Feed(() => true, 2);
+            Assert.Equal(!drained, slot.TurningForTest);
+            slot.SharedPlan = ReceiveSharedDelay.PlanFor(new[] { "a", "b" }.Select(m => new ReceiveSharedDelay.Member(m, null)), m => m.EngineId == "a" ? 480 : 2777, out _);
+            Trace.WriteLine("PcDenoiseSlot: AFTER");
+            slot.Enabled = true;
+            Feed(() => slot.HeldSamples == 2777 && !slot.TurningForTest && !slot.DrainingForTest, 200);
+        });
+        string after = log[log.IndexOf("PcDenoiseSlot: AFTER", StringComparison.Ordinal)..];
+        Assert.DoesNotContain(" 4701", log, StringComparison.Ordinal);
+        if (drained)
+        {
+            Assert.Contains(" 2777", after, StringComparison.Ordinal);
+            Assert.DoesNotContain(EngineTimings.Note, after, StringComparison.Ordinal);
+        }
+        else Assert.Contains(EngineTimings.Note, after, StringComparison.Ordinal);
     }
 
     /// <summary>With no shared delay at all: the slot is held to nothing, and the engine's own delay is what its lines give.</summary>
@@ -387,9 +511,8 @@ public sealed class NvidiaFiguresTests
         foreach (var verdict in new[] { EngineSpeedVerdict.KeepsUp, EngineSpeedVerdict.Tight, EngineSpeedVerdict.FallsBehind })
             OnlyTheOthersFigures(id => EngineSpeedSession.TraceLine(Timed(id) with { Verdict = verdict }), verdict.ToString());
         Assert.Contains("nvidia_afx: (", EngineSpeedSession.TraceLine(Timed(Id)), StringComparison.Ordinal);
-        // What went wrong is not a timing, and stays.
-        Assert.EndsWith("3 frames failed, 0 late", EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { Id }, null, EngineSpeedVerdict.Failed,
-            Figures, 7.193, 8.264, Detail: Id + ": 3 frames failed, 0 late")), StringComparison.Ordinal);
+        // What went wrong is not a timing, and stays; how many frames is left out where the result is made (The_speed_test_times_it_in_its_waiting_form).
+        Assert.EndsWith("Failed, it would not load", EngineSpeedSession.TraceLine(new EngineSpeedResult(new[] { Id }, null, EngineSpeedVerdict.Failed, null, 0, 0, Detail: "it would not load")), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -484,13 +607,13 @@ public sealed class NvidiaFiguresTests
     {
         var known = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["JJFlexWpf/ChainAuditionTwin.cs"] = "its delays go through DelayWords; NVIDIA's engine does not transmit yet, so it cannot be in one",
+            ["JJFlexWpf/ChainAuditionTwin.cs"] = "its delays go through DelayWords, and The_lines_of_an_over_and_of_an_audition, above",
             ["JJFlexWpf/ClaritySuggestFlow.cs"] = "reads a delay to line two renders up; writes none",
             ["JJFlexWpf/Controls/ScreenFieldsPanel.Noise.cs"] = "shows the delay on Home; writes none",
             ["JJFlexWpf/Controls/ScreenFieldsPanel.TransmitNoise.cs"] = "shows the delay on Home; writes none",
             ["JJFlexWpf/DeepFilterNet3Engine.cs"] = "its own delay only",
             ["JJFlexWpf/EngineSpeedSession.cs"] = "The_speed_tests_line and The_operator_is_told, above",
-            ["JJFlexWpf/EngineSpeedTest.cs"] = "writes only that a run failed, and why",
+            ["JJFlexWpf/EngineSpeedTest.cs"] = "writes only that a run failed, and why; a failed result's counts, NvidiaSurfaceTests",
             ["JJFlexWpf/NoiseController.Levers.cs"] = "shows delays; writes none",
             ["JJFlexWpf/NoiseReductionProvider.cs"] = "the audition's; its own engines only, and no figure written",
             ["JJFlexWpf/NvidiaNoiseEngine.cs"] = "says what it did and why it gave up, never how long anything took",
@@ -499,7 +622,7 @@ public sealed class NvidiaFiguresTests
             ["JJFlexWpf/RnnoiseEngine.cs"] = "its own delay only",
             ["JJFlexWpf/SpecbleachEngine.cs"] = "its own delay only",
             ["JJFlexWpf/TxAudioConditioning.cs"] = "WDSP's expander only",
-            ["JJFlexWpf/TxNoiseChain.cs"] = "transmit only, and no figure written",
+            ["JJFlexWpf/TxNoiseChain.cs"] = "The_lines_of_an_over_and_of_an_audition, above",
             ["JJFlexWpf/WdspHelperEngine.cs"] = "the WDSP helper's engines only",
             ["JJFlexWpf/WdspHost.cs"] = "the WDSP helper's engines only",
         };

@@ -163,6 +163,48 @@ public sealed class NvidiaSurfaceTests
         Assert.StartsWith(Reason("runtimemissing"), Assert.Single(r.Said));
     }
 
+    /// <summary>The press's answer goes with it too: a look that ends after the radio, the mode or a preset has changed says nothing, though the same engine is chosen again.</summary>
+    [Theory]
+    [InlineData("a disconnect", false)]
+    [InlineData("a mode", false)]
+    [InlineData("a preset", false)]
+    [InlineData("nothing", true)]
+    [InlineData("an engine in the other slot", true)]
+    public void A_look_that_ends_after_a_disconnect_a_mode_or_a_preset_answers_nobody(string what, bool answered)
+    {
+        using var r = new Rig(Unavailability.RuntimeMissing);
+        r.F.Noise.PresetStore = new NoiseControllerTests.RoundTwoPresetStore();
+        r.F.Noise.Attach("USB");
+        r.F.Noise.Toggle("rnnoise", "test");
+        r.F.Clock.RunAll();
+        Assert.NotNull(r.F.Noise.SavePreset("quiet", true, false, PresetCollision.Ask, "test"));
+        r.F.Noise.Toggle(Id, "test");
+        Assert.Single(r.Looks);
+        r.F.Spoken.Clear();
+        switch (what)
+        {
+            case "a disconnect": r.F.Noise.Detach(); r.F.Noise.Attach("USB"); break;
+            case "a mode": r.F.Radio.Mode = "CW"; r.F.Noise.OnModeChanged("CW"); break;
+            case "a preset": r.F.Noise.ApplyPreset("quiet", "test"); break;
+            case "an engine in the other slot": r.F.Noise.Toggle("nr4", "test"); break;
+        }
+        r.F.Clock.RunAll();
+        var slot = r.F.Pipeline.NeuralSlot;                     // what remembered the choice puts it back, without a press
+        slot.Select(Id, out _);
+        slot.Enabled = true;
+        r.F.Spoken.Clear();
+        r.Asked.Clear();
+        if (!answered)
+        {
+            // Nor does the answer still owed keep the engine's own failure from being said.
+            r.F.Noise.OnSelectionResult(Stopped);
+            Assert.StartsWith(Reason("runtimemissing"), Assert.Single(r.Said));
+            r.F.Spoken.Clear();
+        }
+        r.LookEnds();
+        Assert.Equal(answered, r.Asked.Count + r.Said.Count(s => s.Contains("NVIDIA", StringComparison.Ordinal)) > 0);
+    }
+
     /// <summary>Positive control for the one above: nothing happened since the press, so the same failure does ask.</summary>
     [Fact]
     public void A_start_that_fails_for_want_of_the_runtime_asks_while_the_press_stands()
@@ -553,7 +595,14 @@ public sealed class NvidiaSurfaceTests
         Assert.Equal(100, result.Figures!.Frames);
         // Positive control: the live form, run faster than real time against a card that takes its time, has late frames, and that is a failure.
         afx.OnRun = _ => { Thread.Sleep(1); return 0; };
-        Assert.Equal(EngineSpeedVerdict.Failed, EngineSpeedTest.Time(new[] { Live(runtime) with { OfflineFactory = null } }, noise, NoProfile).Verdict);
+        var failed = EngineSpeedTest.Time(new[] { Live(runtime) with { OfflineFactory = null } }, noise, NoProfile);
+        Assert.Equal(EngineSpeedVerdict.Failed, failed.Verdict);
+        // The log says that it failed and at what, and not how many: that is how fast it is.
+        var pair = EngineSpeedTest.Compose(new DenoiseEngineCatalog().Find("nr2")!, Live(runtime),
+            new Dictionary<string, EngineSpeedResult> { [Id] = failed }, new HelperSpeedFigures(new[] { new HelperEngineCost("nr2", null, 100, 0.1, 0.2, HelperCostSource.Handshake) }));
+        Assert.Equal(EngineSpeedVerdict.Failed, pair.Verdict);
+        foreach (var result2 in new[] { failed, pair })
+            Assert.EndsWith(": Failed, nvidia_afx: frames were late (" + EngineTimings.Note + ")", EngineSpeedSession.TraceLine(result2), StringComparison.Ordinal);
         Assert.NotEqual(EngineSpeedVerdict.Failed, EngineSpeedTest.Time(new[] { Live(runtime) }, noise, NoProfile).Verdict);
     }
 

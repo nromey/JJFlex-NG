@@ -279,10 +279,13 @@ namespace JJFlexWpf
                 {
                     foreach (var (bank, strength) in banks) bank.Process(buffer, strength);
                 }, cancel);
+                // The detail goes only to the log, so an engine whose counts stay on this computer gives which, not how many.
+                bool counts = ids.All(EngineTimings.MayBeShared);
                 foreach (var (bank, _) in banks)
                     if (bank.FallbackFrames != 0 || bank.LateFrames != 0)
                         return new EngineSpeedResult(ids, null, EngineSpeedVerdict.Failed, figures, figures.MeanMs, figures.P99Ms,
-                            Detail: $"{bank.EngineFor(0).Id}: {bank.FallbackFrames} frames failed, {bank.LateFrames} late");
+                            Detail: bank.EngineFor(0).Id + ": " + (counts ? $"{bank.FallbackFrames} frames failed, {bank.LateFrames} late"
+                                : (bank.FallbackFrames != 0 ? "frames failed" : "frames were late") + " (" + EngineTimings.Note + ")"));
                 return new EngineSpeedResult(ids, null, Judge(figures.MeanMs, figures.P99Ms), figures, figures.MeanMs, figures.P99Ms);
             }
             catch (OperationCanceledException) { throw; }

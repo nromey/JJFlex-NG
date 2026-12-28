@@ -105,6 +105,28 @@ public sealed class NvidiaLoaderTests : IDisposable
         }
     }
 
+    /// <summary>Another program's software in this process has loaded a library with a helper's name: Windows uses that one. It is written down with its path, and not refused.</summary>
+    [Fact]
+    public void A_helper_already_loaded_from_another_folder_is_written_down()
+    {
+        string foreign = "helper-" + _tag + ".dll", own = "own-" + _tag + ".dll";
+        string elsewhere = Path.Combine(_root, "somebody-elses");
+        Directory.CreateDirectory(elsewhere);
+        File.WriteAllBytes(Path.Combine(elsewhere, foreign), TinyLibrary.Answers(5));
+        string[] LinesOfLoading(string folder, string helper)
+        {
+            string main = Main(folder, helper);
+            File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(main)!, helper), TinyLibrary.Answers(768));
+            using var trace = new HelperTestRig.TraceCapture();
+            Assert.Throws<EntryPointNotFoundException>(() => JJFlexWpf.NvidiaAfxApi.From(main));  // it is loaded; it is not NVIDIA's
+            return trace.Lines.Where(l => l.StartsWith("NvidiaAfxApi:", StringComparison.Ordinal) && l.Contains(_tag, StringComparison.Ordinal)).ToArray();
+        }
+        Assert.Empty(LinesOfLoading("all-its-own", own));
+        nint other = NativeLibrary.Load(Path.Combine(elsewhere, foreign));
+        try { Assert.EndsWith(Path.Combine("somebody-elses", foreign), Assert.Single(LinesOfLoading("not-its-own", foreign)), StringComparison.OrdinalIgnoreCase); }
+        finally { NativeLibrary.Free(other); }
+    }
+
     /// <summary>A load that does not come back, or whose binding or refusal does not, keeps no other engine from loading or being found.</summary>
     [Theory]
     [InlineData(true)]

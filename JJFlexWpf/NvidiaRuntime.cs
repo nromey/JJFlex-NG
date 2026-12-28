@@ -58,8 +58,9 @@ namespace JJFlexWpf
     /// <b>Asking is free.</b> <see cref="Probe"/> answers at once from what was
     /// last known, as every noise engine's probe does, and loads nothing. The
     /// looking (<see cref="Look"/>) reads Windows' adapter list, three places for
-    /// one environment variable, and one file's version; it runs off the UI
-    /// thread, at start-up, when the engine is chosen, and when it fails.
+    /// one environment variable, and one file's version; it runs on a thread of
+    /// its own, at start-up, when the engine is chosen, and when it fails, and
+    /// nobody waits for it longer than <see cref="LookWait"/>.
     /// </para>
     /// <para>
     /// <b>The first reason that matches wins</b>, in the order an operator would
@@ -98,14 +99,18 @@ namespace JJFlexWpf
         /// <summary>Tests only: replace the app's answer. The test project does it before its first test.</summary>
         internal static void ReplaceDefaultForTests(NvidiaRuntime runtime) => Volatile.Write(ref s_default, runtime);
 
-        private readonly object _looking = new();
+        // Everything below is read and written together under this, which is held
+        // only for that and never while the computer is asked anything.
+        private readonly object _state = new();
         private NvidiaAnswer? _last, _traced;
         private Failure? _failure;
+        /// <summary>Looks and what engines report are numbered in one order; <see cref="_asOf"/> is the number of what <see cref="_last"/> rests on, and nothing older replaces it.</summary>
+        private long _number, _asOf;
         private Task? _noted;
         private int _lookedOrLooking;
 
-        /// <summary>One look waits this long for another to end, and then answers with what is known.</summary>
-        private static readonly TimeSpan LookWait = TimeSpan.FromSeconds(5);
+        /// <summary>How long anybody waits for a look. Windows, or a file on a drive that has gone, can keep one for ever: it is left alone then, and the next look does not wait for it.</summary>
+        internal TimeSpan LookWait { get; init; } = TimeSpan.FromSeconds(5);
 
         /// <summary>
         /// A failure an engine reported, and the adapters Windows listed at the
@@ -113,6 +118,9 @@ namespace JJFlexWpf
         /// about another computer.
         /// </summary>
         private sealed record Failure(Unavailability Reason, string Detail, string? Adapters);
+
+        /// <summary>A look that was begun: its number, and what it found, for whoever asked.</summary>
+        private readonly record struct Begun(long Number, Task<NvidiaAnswer> Answer);
 
         public NvidiaRuntime(INvidiaEnvironment environment) => Environment = environment ?? throw new ArgumentNullException(nameof(environment));
 
@@ -136,26 +144,28 @@ namespace JJFlexWpf
         /// <summary>The first look, off the caller's thread, once however often it is asked.</summary>
         public void LookAtStartUp()
         {
-            if (Interlocked.Exchange(ref _lookedOrLooking, 1) == 0) _ = Task.Run(() => Look("start-up"));
+            if (Interlocked.Exchange(ref _lookedOrLooking, 1) == 0) Begin("start-up");
         }
 
         /// <summary>
         /// The operator asked for the engine. A remembered failure that trying
         /// again may put right is forgotten at once, so the engine about to be
         /// built really tries; then it looks again on another thread and calls
-        /// <paramref name="then"/> there. A card known to be too old stays so
-        /// until the adapters change.
+        /// <paramref name="then"/>, once, on another thread too: when it has looked,
+        /// or when that has taken too long (<see cref="Overdue"/>). A card known to
+        /// be too old stays so until the adapters change.
         /// </summary>
         public void LookBecauseChosen(Action? then)
         {
             Interlocked.Exchange(ref _lookedOrLooking, 1);
-            var failure = Volatile.Read(ref _failure);
-            if (failure != null && failure.Reason != Unavailability.GpuTooOld) Interlocked.CompareExchange(ref _failure, null, failure);
-            _ = Task.Run(() =>
+            lock (_state)
+                if (_failure is { Reason: not Unavailability.GpuTooOld }) { _failure = null; _asOf = ++_number; }
+            var look = Begin("the engine was chosen");
+            _ = Task.WhenAny(look.Answer, Task.Delay(LookWait)).ContinueWith(_ =>
             {
-                try { Look("the engine was chosen"); }
-                finally { then?.Invoke(); }
-            });
+                if (!look.Answer.IsCompleted) Overdue(look.Number);
+                then?.Invoke();
+            }, TaskScheduler.Default);
         }
 
         /// <summary>
@@ -166,17 +176,26 @@ namespace JJFlexWpf
         /// </summary>
         public void NoteFailure(Unavailability reason, string detail)
         {
-            Volatile.Write(ref _failure, new Failure(reason, detail, null));
-            Volatile.Write(ref _last, new NvidiaAnswer(reason, null, detail));
-            Volatile.Write(ref _noted, Task.Run(() => Look("the engine failed")));
+            lock (_state)
+            {
+                _failure = new Failure(reason, detail, null);
+                _last = new NvidiaAnswer(reason, null, detail);
+                _asOf = ++_number;
+            }
+            Volatile.Write(ref _noted, Begin("the engine failed").Answer);
         }
 
         /// <summary>An engine ran: whatever failed before is over. Neither looks nor waits, as <see cref="NoteFailure"/>.</summary>
         public void NoteRunning()
         {
-            if (Interlocked.Exchange(ref _failure, null) == null) return;
-            Volatile.Write(ref _last, new NvidiaAnswer(Unavailability.None, null, "an engine runs"));
-            _ = Task.Run(() => Look("the engine is running"));
+            lock (_state)
+            {
+                if (_failure == null) return;
+                _failure = null;
+                _last = new NvidiaAnswer(Unavailability.None, null, "an engine runs");
+                _asOf = ++_number;
+            }
+            Begin("the engine is running");
         }
 
         /// <summary>
@@ -191,42 +210,82 @@ namespace JJFlexWpf
             return true;
         }
 
-        /// <summary>Look now, on the caller's thread, which is never the UI's, an audio one or the off-audio writer's. One look at a time; the answer is the newest.</summary>
-        public NvidiaAnswer Look(string why)
+        /// <summary>
+        /// Look now, and wait for the answer: no longer than <see cref="LookWait"/>,
+        /// or than <paramref name="limit"/> when that is shorter. The caller's thread
+        /// is never the UI's, an audio one or the off-audio writer's.
+        /// </summary>
+        public NvidiaAnswer Look(string why, TimeSpan? limit = null)
         {
-            if (!Monitor.TryEnter(_looking, LookWait))
-                return Last ?? new NvidiaAnswer(Unavailability.None, null, "another look has not ended");
-            try
+            var look = Begin(why);
+            return look.Answer.Wait(limit is { } less && less < LookWait ? less : LookWait) ? look.Answer.Result : Overdue(look.Number);
+        }
+
+        /// <summary>Begin a look on a thread of its own, which nobody else's look waits for.</summary>
+        private Begun Begin(string why)
+        {
+            Interlocked.Exchange(ref _lookedOrLooking, 1);
+            long number;
+            Failure? failure;
+            lock (_state) { number = ++_number; failure = _failure; }
+            return new Begun(number, Task.Factory.StartNew(() => Inspect(number, failure, why), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+        }
+
+        /// <summary>
+        /// A look has taken too long: whoever waited is told that the engine could
+        /// not start, and so is everybody else until something newer is known, which
+        /// may be this same look if it ends after all.
+        /// </summary>
+        private NvidiaAnswer Overdue(long number)
+        {
+            var answer = new NvidiaAnswer(Unavailability.InitFailed, null, "Windows did not answer in time");
+            lock (_state)
             {
-                Interlocked.Exchange(ref _lookedOrLooking, 1);
-                var adapters = SafeAdapters();
-                string listed = Signature(adapters);
-                while (true)
+                // What an engine reported says more than this does; so does a newer look.
+                if (_last != null && (_failure != null || _asOf > number)) return _last is { Reason: Unavailability.None, Folder: null } ? answer : _last;
+                _last = answer;
+                _traced = null;
+                _asOf = number;
+            }
+            Trace.WriteLine("NvidiaRuntime: a look at the computer has not ended, and is left alone");
+            return answer;
+        }
+
+        private NvidiaAnswer Inspect(long number, Failure? failure, string why)
+        {
+            var adapters = SafeAdapters();
+            string listed = Signature(adapters);
+            // The first look after a failure: these are the adapters it is about. A later one: they have changed, and it is over.
+            var now = failure == null ? null
+                : failure.Adapters == null ? failure with { Adapters = listed }
+                : string.Equals(failure.Adapters, listed, StringComparison.Ordinal) ? failure : null;
+            var answer = SafeJudge(adapters, now);
+            NvidiaAnswer? newer = null;
+            bool changed = false;
+            lock (_state)
+            {
+                if (_asOf > number) newer = _last;
+                else
                 {
-                    var failure = Volatile.Read(ref _failure);
-                    if (failure != null && !string.Equals(failure.Adapters, listed, StringComparison.Ordinal))
-                    {
-                        // The first look after it: these are the adapters it is about. A later one: they have changed, and it is over.
-                        var now = failure.Adapters == null ? failure with { Adapters = listed } : null;
-                        if (!ReferenceEquals(Interlocked.CompareExchange(ref _failure, now, failure), failure)) continue;
-                        failure = now;
-                    }
-                    NvidiaAnswer answer;
-                    try { answer = Judge(adapters, failure); }
-                    catch (Exception ex)
-                    {
-                        // Not knowing is not a reason: loading the runtime decides.
-                        answer = new NvidiaAnswer(Unavailability.None, null, "could not look (" + ex.GetType().Name + ": " + ex.Message + ")");
-                    }
-                    Volatile.Write(ref _last, answer);
-                    // An engine that failed or ran while this looked is newer than what was found.
-                    if (!ReferenceEquals(Volatile.Read(ref _failure), failure)) continue;
-                    if (_traced != answer) Trace.WriteLine($"NvidiaRuntime: {answer.Reason} ({answer.Detail}); looked because: {why}");
+                    _failure = now;
+                    _last = answer;
+                    _asOf = number;
+                    changed = _traced != answer;
                     _traced = answer;
-                    return answer;
                 }
             }
-            finally { Monitor.Exit(_looking); }
+            // Something newer is known, and it stands. When that is that an engine
+            // runs, this one's asker still has to be told where the runtime is.
+            if (newer != null) return newer is { Reason: Unavailability.None, Folder: null } ? SafeJudge(adapters, null) : newer;
+            if (changed) Trace.WriteLine($"NvidiaRuntime: {answer.Reason} ({answer.Detail}); looked because: {why}");
+            return answer;
+        }
+
+        private NvidiaAnswer SafeJudge(IReadOnlyList<DisplayAdapter>? adapters, Failure? failure)
+        {
+            try { return Judge(adapters, failure); }
+            // Not knowing is not a reason: loading the runtime decides.
+            catch (Exception ex) { return new NvidiaAnswer(Unavailability.None, null, "could not look (" + ex.GetType().Name + ": " + ex.Message + ")"); }
         }
 
         private IReadOnlyList<DisplayAdapter>? SafeAdapters()

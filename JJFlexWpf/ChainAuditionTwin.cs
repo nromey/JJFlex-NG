@@ -883,12 +883,14 @@ namespace JJFlexWpf
                 // acknowledgement). Both go out dry at the live delay, exactly as
                 // when the engine starts on the air. Nothing else may be late.
                 long expectedLate = ExpectedLate(bank);
-                parts.Add(string.Format(CultureInfo.InvariantCulture,
-                    "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
-                    plan.Family, plan.EngineId, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
-                    bank.FallbackFrames, bank.LatchedFrames, DelayWords(new[] { plan }, bank.LatencySamples)));
                 bool complete = bank.EngineFrames == buffers && bank.LateFrames == expectedLate
                                 && bank.FallbackFrames == 0 && bank.LatchedFrames == 0;
+                parts.Add(EngineTimings.MayBeShared(plan.EngineId)
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
+                        plan.Family, plan.EngineId, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
+                        bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples)
+                    : plan.Family + " " + plan.EngineId + (complete ? ": complete (" : ": not complete (") + EngineTimings.Note + ")");
                 if (!complete) verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
             }
             if (latencyMoved && verdict == null)

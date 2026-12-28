@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace JJFlexWpf.Tests.Infrastructure;
 
@@ -25,13 +26,15 @@ internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
     public int Looks, VariablesAsked;
     /// <summary>Called on the looking thread each time the adapters are asked for, before they are given.</summary>
     public Action? OnLook { get; set; }
+    /// <summary>Called on the looking thread each time the library's version is asked for, after the adapters were read.</summary>
+    public Action? OnFileVersion { get; set; }
     /// <summary>Every path asked for, to show where nobody looked.</summary>
     public List<string> Asked { get; } = new();
 
-    public IReadOnlyList<DisplayAdapter>? DisplayAdapters() { Looks++; OnLook?.Invoke(); return Adapters?.ToList(); }
-    public string? Variable(string name, EnvironmentVariableTarget where) { VariablesAsked++; return Variables.TryGetValue((name, where), out var v) ? v : null; }
+    public IReadOnlyList<DisplayAdapter>? DisplayAdapters() { Interlocked.Increment(ref Looks); OnLook?.Invoke(); return Adapters?.ToList(); }
+    public string? Variable(string name, EnvironmentVariableTarget where) { Interlocked.Increment(ref VariablesAsked); return Variables.TryGetValue((name, where), out var v) ? v : null; }
     public bool FileExists(string path) { lock (Asked) Asked.Add(path); return Files.ContainsKey(path); }
-    public Version? FileVersion(string path) => Files.TryGetValue(path, out var v) ? v : null;
+    public Version? FileVersion(string path) { OnFileVersion?.Invoke(); return Files.TryGetValue(path, out var v) ? v : null; }
     /// <summary>The pretend runtime an engine is given; with none, it will not load.</summary>
     public NvidiaAfxApi? Runtime { get; set; }
     public NvidiaAfxApi LoadRuntime(string libraryPath) => Runtime ?? throw new DllNotFoundException("no pretend runtime for " + libraryPath);

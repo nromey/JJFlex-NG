@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace JJFlexWpf
@@ -59,17 +62,46 @@ namespace JJFlexWpf
         /// Loaded apart, so a load that hangs keeps no other engine waiting.
         /// </summary>
         public static NvidiaAfxApi From(string libraryPath) =>
-            NativeEngineLibrary.LoadApart(libraryPath, "nvidia-afx", e => new NvidiaAfxApi
+            NativeEngineLibrary.LoadApart(libraryPath, "nvidia-afx", e =>
             {
-                Create = e.Bind<CreateEffect>("NvAFX_CreateEffect"),
-                Destroy = e.Bind<OnEffect>("NvAFX_DestroyEffect"),
-                Load = e.Bind<OnEffect>("NvAFX_Load"),
-                Reset = e.Bind<OnEffect>("NvAFX_Reset"),
-                SetString = e.Bind<SetText>("NvAFX_SetString"),
-                SetU32 = e.Bind<SetWhole>("NvAFX_SetU32"),
-                GetU32 = e.Bind<GetWhole>("NvAFX_GetU32"),
-                SetFloat = e.Bind<SetReal>("NvAFX_SetFloat"),
-                Run = e.Bind<RunFrame>("NvAFX_Run"),
+                TraceHelpersFromElsewhere(libraryPath);
+                return Bound(e);
             }, NativeEngineLibrary.OnlyBesideItselfOrInSystem32);
+
+        private static NvidiaAfxApi Bound(NativeEngineLibrary.Exports e) => new()
+        {
+            Create = e.Bind<CreateEffect>("NvAFX_CreateEffect"),
+            Destroy = e.Bind<OnEffect>("NvAFX_DestroyEffect"),
+            Load = e.Bind<OnEffect>("NvAFX_Load"),
+            Reset = e.Bind<OnEffect>("NvAFX_Reset"),
+            SetString = e.Bind<SetText>("NvAFX_SetString"),
+            SetU32 = e.Bind<SetWhole>("NvAFX_SetU32"),
+            GetU32 = e.Bind<GetWhole>("NvAFX_GetU32"),
+            SetFloat = e.Bind<SetReal>("NvAFX_SetFloat"),
+            Run = e.Bind<RunFrame>("NvAFX_Run"),
+        };
+
+        /// <summary>
+        /// A helper library somebody else's software had already loaded into this
+        /// process is used in place of the one beside the runtime: Windows goes by
+        /// the name alone. That is not refused, only written down, so a fault it
+        /// caused can be told from the runtime's own.
+        /// </summary>
+        private static void TraceHelpersFromElsewhere(string libraryPath)
+        {
+            try
+            {
+                string folder = Path.GetDirectoryName(libraryPath)!;
+                var helpers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string file in Directory.EnumerateFiles(folder, "*.dll")) helpers.Add(Path.GetFileName(file));
+                helpers.Remove(Path.GetFileName(libraryPath));
+                using var process = Process.GetCurrentProcess();
+                foreach (ProcessModule module in process.Modules)
+                    if (module.FileName is { } path && helpers.Contains(Path.GetFileName(path))
+                        && !string.Equals(Path.GetDirectoryName(path), folder, StringComparison.OrdinalIgnoreCase))
+                        Trace.WriteLine("NvidiaAfxApi: a helper library is loaded from a folder other than the runtime's: " + path);
+            }
+            catch (Exception ex) { Trace.WriteLine("NvidiaAfxApi: where the helper libraries came from could not be read: " + ex.Message); }
+        }
     }
 }

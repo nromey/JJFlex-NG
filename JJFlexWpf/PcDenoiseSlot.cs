@@ -1118,6 +1118,15 @@ namespace JJFlexWpf
         /// </summary>
         private void WatchDelays()
         {
+            if (!_wasActive && !_offPhase)
+            {
+                // Off, and nothing of the old sound is left: turning on starts from the plan in force.
+                _planSeen = null;
+                _warmPlan = null;
+                _delaysWithheld = false;
+                WithheldNow();
+                return;
+            }
             if (!WithheldNow() || Moving) return;
             _delaysWithheld = false;
             WithheldNow();

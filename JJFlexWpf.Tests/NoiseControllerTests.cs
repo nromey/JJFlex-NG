@@ -2329,7 +2329,7 @@ public sealed class NoiseControllerTests
 
     // ── Repair round 2 (Codex's second check of track e3) ──
 
-    private sealed class RoundTwoPresetStore : INoisePresetStore
+    internal sealed class RoundTwoPresetStore : INoisePresetStore
     {
         private AudioChainPresets _store = AudioChainPresets.CreateDefaults();
         public AudioChainPresets Load() => _store;

@@ -66,7 +66,7 @@ namespace JJFlexWpf
         public readonly double PeriodSeconds;
         /// <summary>For a session total: how many periods it adds up.</summary>
         public readonly long Periods;
-        /// <summary>An engine whose timings stay on this computer (<see cref="EngineTimings"/>) ran in the period or the session, so <see cref="Describe"/> gives none.</summary>
+        /// <summary>An engine whose timings stay on this computer (<see cref="EngineTimings"/>) ran in the period or the session, so <see cref="Describe"/> gives none, and no count of late buffers.</summary>
         public readonly bool TimingWithheld;
         /// <summary>Reports that could not be queued before this one because the reader had fallen behind.</summary>
         public readonly long Dropped;
@@ -104,13 +104,13 @@ namespace JJFlexWpf
             else head = string.Format(c, " {0}{1}{2}", EngineId, Helper ? " (helper)" : "", head);
             string unit = Reason == SlotTallyReason.Session ? "judged (buffers in this process, helper frames for a helper engine)"
                 : Helper ? "helper frames" : "buffers";
-            string s = string.Format(c, "{0} slot,{1} ({2:F1} s): {3} buffers processed; {4} late of {5} {6} judged by the warning's rule (its grace after a start or gap, and warm-ups, not judged)",
-                Family, head, PeriodSeconds, Buffers, Late, Judged, unit);
+            string s = string.Format(c, "{0} slot,{1} ({2:F1} s): {3} buffers processed; ", Family, head, PeriodSeconds, Buffers)
+                + (TimingWithheld ? EngineTimings.Note
+                    : string.Format(c, "{0} late of {1} {2} judged by the warning's rule (its grace after a start or gap, and warm-ups, not judged)", Late, Judged, unit));
             if (Helper || Reason == SlotTallyReason.Session)
                 s += string.Format(c, "; {0} buffers with a helper frame missed at its deadline; {1} delivery dip(s) began", Missed, DipsBegan);
-            if (AverageMsPer10 < 0) s += "; no processing time measured";
-            else if (TimingWithheld) s += "; " + EngineTimings.Note;
-            else
+            if (AverageMsPer10 < 0 && !TimingWithheld) s += "; no processing time measured";
+            else if (!TimingWithheld)
             {
                 s += string.Format(c, "; processing {0:F2} ms per 10 ms of audio on average", AverageMsPer10);
                 if (Seconds > 0)

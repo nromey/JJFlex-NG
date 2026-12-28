@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
 using Xunit;
@@ -229,7 +230,7 @@ public sealed class NvidiaRuntimeTests
         public System.Collections.Generic.IReadOnlyList<DisplayAdapter>? DisplayAdapters() => PretendNvidiaEnvironment.Ready().Adapters;
         public string? Variable(string name, EnvironmentVariableTarget where) => Points;
         public string? ProgramFiles => null;
-        public bool FileExists(string path) { Asked.Add(path); return _windows.FileExists(path); }
+        public bool FileExists(string path) { lock (Asked) Asked.Add(path); return _windows.FileExists(path); }
         public Version? FileVersion(string path) => new(1, 6, 1, 2);
         public NvidiaAfxApi LoadRuntime(string libraryPath) => throw new InvalidOperationException("looking for the runtime never loads it");
     }
@@ -286,6 +287,128 @@ public sealed class NvidiaRuntimeTests
             Assert.Equal(0, lookedHere);
         }
         finally { looking.Set(); }
+    }
+
+    /// <summary>Windows never answers the first look: whoever builds an engine is let go, the reason is "could not start", and the next press looks for itself.</summary>
+    [Fact]
+    public void A_look_that_never_comes_back_holds_nobody_and_the_next_press_looks_again()
+    {
+        var e = new PretendNvidiaRuntime().Computer(out var computer);
+        using var never = new ManualResetEventSlim();
+        int looks = 0;
+        computer.OnLook = () => { if (Interlocked.Increment(ref looks) == 1) never.Wait(); };
+        try
+        {
+            e.LookAtStartUp();                                  // the one that hangs
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref looks) == 1, 10_000));
+            using var after = new ManualResetEventSlim();
+            e.LookBecauseChosen(after.Set);
+            Assert.True(after.Wait(10_000), "the press waited for the look that hangs");
+            Assert.Equal(Unavailability.None, e.Probe());
+            Assert.NotNull(e.Last!.Folder);
+            var building = Task.Factory.StartNew(() => new NvidiaNoiseEngine(e), TaskCreationOptions.LongRunning);
+            Assert.True(building.Wait(20_000), "the engine waited for the look that hangs");
+            using var engine = building.Result;
+            Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
+        }
+        finally { never.Set(); }
+    }
+
+    /// <summary>Every look hangs: the engine's constructor is back within the time it may take, and gives the reason.</summary>
+    [Fact]
+    public void Building_an_engine_is_bounded_though_no_look_ever_comes_back()
+    {
+        var r = new PretendNvidiaRuntime().Computer(out var computer);
+        using var never = new ManualResetEventSlim();
+        computer.OnLook = never.Wait;
+        try
+        {
+            long began = Environment.TickCount64;
+            var building = Task.Factory.StartNew(() => new NvidiaNoiseEngine(r, null,
+                new NvidiaNoiseEngine.Options { Limits = new NvidiaLimits(TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(1)) }), TaskCreationOptions.LongRunning);
+            Assert.True(building.Wait(10_000), "the constructor never came back");
+            Assert.InRange(Environment.TickCount64 - began, 250, 3000);
+            using var engine = building.Result;
+            Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+            Assert.Equal(Unavailability.InitFailed, r.Probe());
+        }
+        finally { never.Set(); }
+        // It ends after all: nothing newer is known, so what it found is the truth.
+        Assert.True(SpinWait.SpinUntil(() => r.Probe() == Unavailability.None, 10_000));
+    }
+
+    [Fact]
+    public void A_press_that_is_owed_an_answer_gets_one_when_the_look_takes_too_long()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e) { LookWait = TimeSpan.FromMilliseconds(200) };
+        using var never = new ManualResetEventSlim();
+        e.OnLook = never.Wait;
+        int answered = 0;
+        var reason = Unavailability.None;
+        try
+        {
+            r.LookBecauseChosen(() => { reason = r.Probe(); Interlocked.Increment(ref answered); });
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref answered) == 1, 10_000), "the press was never answered");
+            Assert.Equal(Unavailability.InitFailed, reason);
+            // The look after a failure is waited for no longer than that either.
+            r.NoteFailure(Unavailability.CardLost, "status 14");
+            using var after = new ManualResetEventSlim();
+            Assert.True(r.AfterLook(after.Set));
+            Assert.True(after.Wait(10_000));
+            Assert.Equal(Unavailability.CardLost, r.Probe());
+            Assert.Equal(Unavailability.CardLost, r.Look("test").Reason);   // and it says more than "in time" would
+        }
+        finally { never.Set(); }
+        Assert.True(SpinWait.SpinUntil(() => !r.AfterLook(() => { }), 10_000));
+        Assert.Equal(1, Volatile.Read(ref answered));
+    }
+
+    /// <summary>While a look is out, an engine fails, runs, or another look ends: that is newer, and stands however the first one ends.</summary>
+    [Theory]
+    [InlineData("an engine failed")]
+    [InlineData("an engine runs")]
+    [InlineData("another look")]
+    public void A_look_never_answers_over_something_newer(string newer)
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        if (newer == "an engine runs") Assert.Equal(Unavailability.InitFailed, Failed(r, Unavailability.InitFailed, "status 8"));
+        using var first = new ManualResetEventSlim();
+        using var others = new ManualResetEventSlim();
+        int asked = 0;
+        e.OnFileVersion = () => { if (Interlocked.Increment(ref asked) == 1) first.Wait(); else others.Wait(); };
+        try
+        {
+            var look = Task.Factory.StartNew(() => r.Look("the first"), TaskCreationOptions.LongRunning);
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) == 1, 10_000));
+            Unavailability stands;
+            switch (newer)
+            {
+                case "an engine failed": r.NoteFailure(stands = Unavailability.InitFailed, "status 8"); break;
+                case "an engine runs": r.NoteRunning(); stands = Unavailability.None; break;
+                default:
+                    e.Adapters = new();
+                    var second = Task.Factory.StartNew(() => r.Look("the second"), TaskCreationOptions.LongRunning);
+                    Assert.True(second.Wait(3000), "the second look waited for the first");
+                    Assert.Equal(stands = Unavailability.NoSupportedGpu, second.Result.Reason);
+                    break;
+            }
+            Assert.Equal(stands, r.Probe());
+            first.Set();
+            // The one that asked is told what stands; for a running engine that is also where the runtime is, which it has still to read.
+            if (newer != "an engine runs") { Assert.True(look.Wait(10_000)); Assert.Equal(stands, look.Result.Reason); }
+            else
+            {
+                Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) == 3, 10_000));
+                Assert.Equal(stands, r.Probe());
+                others.Set();
+                Assert.True(look.Wait(10_000));
+                Assert.Equal(PretendNvidiaEnvironment.Folder, look.Result.Folder);
+            }
+            Assert.Equal(stands, r.Probe());
+        }
+        finally { first.Set(); others.Set(); }
     }
 
     [Fact]
