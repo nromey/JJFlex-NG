@@ -19,7 +19,7 @@ python tools/run-tests/run-tests.py --no-build          use what it built last
 a shared folder, and the groups that must run alone are alone only within their
 own run. Two runs at once can fail each other, from one checkout or from two.
 
-Exit codes: 0 every test in the groups it ran did run, once, and passed; 1
+Exit codes: 0 every test in the groups it ran did run and passed; 1
 something failed, or did not run; 2 the run was refused before it started (the
 reason is printed), or its arguments were wrong.
 

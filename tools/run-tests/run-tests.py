@@ -5,7 +5,7 @@
     python tools/run-tests/run-tests.py --list           name the groups and stop
 
 README.md beside this file has the rest. Returns 0 only when every test in the
-groups it ran did run, once, and passed.
+groups it ran did run and passed.
 """
 import argparse
 import collections
