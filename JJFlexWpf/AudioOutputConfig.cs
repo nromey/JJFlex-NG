@@ -1322,6 +1322,7 @@ namespace JJFlexWpf
 
         private bool WriteTo(string configDir, bool writesPendingSliceOverwriteWarning = false, bool writesNoiseFavourites = false)
         {
+            lock (SavedFileGate)   // never between another save's read and its write
             try
             {
                 Directory.CreateDirectory(configDir);
@@ -1769,7 +1770,17 @@ namespace JJFlexWpf
         /// </remarks>
         public static bool EngineHoldsSavedConfig { get; internal set; }
 
-        private static readonly object ChoiceBeforeLoadGate = new();
+        /// <summary>
+        /// Held for the whole of <see cref="UpdateSaved"/> (read, set the choice, write) and
+        /// of every write of the settings file, so two saves take turns: each writes the
+        /// whole file, and one landing between another's read and its write was undone.
+        /// </summary>
+        /// <remarks>
+        /// The innermost lock: a save may come to it holding another (the verbosity key's
+        /// does), and nothing done inside it takes one of those, asks the meter engine,
+        /// speaks, or waits for the window's thread. A choice is read from the engine first.
+        /// </remarks>
+        private static readonly object SavedFileGate = new();
 
         /// <summary>
         /// Keep a choice the operator made before the saved config reached the
@@ -1796,8 +1807,7 @@ namespace JJFlexWpf
         internal static bool KeepChoiceBeforeLoad(System.Action<AudioOutputConfig> choose, string? rootDir)
         {
             if (EngineHoldsSavedConfig) return false;
-            bool kept;
-            lock (ChoiceBeforeLoadGate) kept = UpdateSaved(rootDir, choose);
+            bool kept = UpdateSaved(rootDir, choose);
             if (!kept) SayChoiceNotSaved();
             return kept;
         }
@@ -1805,7 +1815,8 @@ namespace JJFlexWpf
         /// <summary>
         /// The one way a choice is written into the saved file on its own, before the
         /// first connect or after it: read the file, set the choice, write it, and say
-        /// whether the write happened.
+        /// whether the write happened. One at a time (<see cref="SavedFileGate"/>), so
+        /// <paramref name="choose"/> only sets values already in hand.
         /// </summary>
         /// <remarks>
         /// A file that is there and cannot be read (damaged, cut short, or held by
@@ -1823,11 +1834,13 @@ namespace JJFlexWpf
                 Trace.WriteLine("AudioOutputConfig: no settings folder; the choice was not saved");
                 return false;
             }
+            lock (SavedFileGate)
             try
             {
                 if (SavedFileCannotBeRead(rootDir!)) return false;
                 var onDisk = Load(rootDir!, out bool unreadable);
                 if (unreadable) return false;
+                BetweenReadAndWriteForTests?.Invoke();
                 choose(onDisk);
                 return onDisk.WriteTo(CanonicalDir(rootDir!));
             }
@@ -1837,6 +1850,9 @@ namespace JJFlexWpf
                 return false;
             }
         }
+
+        /// <summary>Test seam: run once <see cref="UpdateSaved"/> has read the file and before it writes.</summary>
+        internal static System.Action? BetweenReadAndWriteForTests;
 
         /// <summary>True when the settings file is there and cannot be read: the file
         /// itself, or with none the older copy that would stand in for it.</summary>

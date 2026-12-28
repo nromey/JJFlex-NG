@@ -12,7 +12,7 @@ namespace JJFlexWpf.Tests;
 /// work with no radio, before the saved audio config reaches the engine. The
 /// verbosity save loaded, changed and saved the root file outside the lock
 /// every other choice made then takes (AudioOutputConfig's
-/// ChoiceBeforeLoadGate), so the two could interleave and one could write its
+/// SavedFileGate), so the two could interleave and one could write its
 /// older copy over the other's choice. The Home checkbox kept nothing at all
 /// before load. Both now go through <see cref="AudioOutputConfig.KeepChoiceBeforeLoad(Action{AudioOutputConfig}, string?)"/>.
 /// </summary>
@@ -30,7 +30,7 @@ public sealed class VerbositySaveBeforeLoadTests
             .Invoke(null, new object[] { dir });
 
     private static object Gate() =>
-        typeof(AudioOutputConfig).GetField("ChoiceBeforeLoadGate", BindingFlags.Static | BindingFlags.NonPublic)!
+        typeof(AudioOutputConfig).GetField("SavedFileGate", BindingFlags.Static | BindingFlags.NonPublic)!
             .GetValue(null)!;
 
     private static string TempDir()
@@ -85,10 +85,10 @@ public sealed class VerbositySaveBeforeLoadTests
     }
 
     [Fact]
-    public void After_load_the_verbosity_save_does_not_wait_for_that_lock()
+    public void After_load_the_verbosity_save_waits_for_it_too()
     {
-        // Control for the test above: once the config is loaded the ordinary
-        // capture carries the verbosity, as before, without the early lock.
+        // This said the opposite, and that was the fault: a verbosity save that did
+        // not take its turn put back a meter choice saved while it was under way.
         NoiseReductionPerChannelTests.AssertWindowless();
         With(loaded: true, VerbosityLevel.Terse, dir =>
         {
@@ -98,8 +98,9 @@ public sealed class VerbositySaveBeforeLoadTests
             {
                 var saver = new Thread(() => { Flush(dir); done.Set(); }) { IsBackground = true };
                 saver.Start();
-                Assert.True(done.Wait(5000), "after load the save should not need the early lock");
+                Assert.False(done.Wait(300), "the verbosity save ran while another save had the file");
             }
+            Assert.True(done.Wait(5000), "the verbosity save never finished after the file was let go");
             Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
         });
     }

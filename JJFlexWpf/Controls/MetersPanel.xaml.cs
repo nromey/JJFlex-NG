@@ -1403,14 +1403,29 @@ public partial class MetersPanel : UserControl
     /// shows it, and the tone switch is Control J then Control T and the Meter
     /// Tones menu (#126). Settings and the meter keys own it.</para>
     /// </remarks>
-    public void SaveToConfig(AudioOutputConfig config)
+    public void SaveToConfig(AudioOutputConfig config) => PanelChoicesNow()(config);
+
+    /// <summary>
+    /// What the panel saves, read from the engine now and written wherever the answer is
+    /// called. The file's one lock is held while a choice is written into it, and the
+    /// engine is never asked from inside that.
+    /// </summary>
+    internal static Action<AudioOutputConfig> PanelChoicesNow()
     {
-        config.AutoEnableOnTune = MeterToneEngine.AutoEnableOnTune;
-        config.MeterSpeechTimerActive = MeterToneEngine.SpeechTimerActive;
-        config.MeterSpeechIntervalSeconds = MeterToneEngine.SpeechIntervalSeconds;
-        config.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled;
-        config.Meters = MeterToneEngine.ExportDefinitions();
-        config.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        bool onTune = MeterToneEngine.AutoEnableOnTune;
+        bool speechTimer = MeterToneEngine.SpeechTimerActive;
+        int speechInterval = MeterToneEngine.SpeechIntervalSeconds;
+        bool peakWatcher = MeterToneEngine.PeakWatcherEnabled;
+        var meters = MeterToneEngine.ExportDefinitions();
+        return config =>
+        {
+            config.AutoEnableOnTune = onTune;
+            config.MeterSpeechTimerActive = speechTimer;
+            config.MeterSpeechIntervalSeconds = speechInterval;
+            config.PeakWatcherEnabled = peakWatcher;
+            config.Meters = meters.Select(m => m.Clone()).ToList();
+            config.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        };
     }
 
     /// <summary>
@@ -1423,7 +1438,7 @@ public partial class MetersPanel : UserControl
     private void PersistMeterChoices()
     {
         if (_loading) return;
-        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, SaveToConfig);
+        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, PanelChoicesNow());
     }
 
     /// <summary>
@@ -1431,8 +1446,11 @@ public partial class MetersPanel : UserControl
     /// menu's item and Home's box, saved the way the panel saves it (#1534).
     /// Without it the next connect undid the choice.
     /// </summary>
-    internal static void PersistPeakWatcher() =>
-        PersistChoice(c => c.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled);
+    internal static void PersistPeakWatcher()
+    {
+        bool on = MeterToneEngine.PeakWatcherEnabled;
+        PersistChoice(c => c.PeakWatcherEnabled = on);
+    }
 
     /// <summary>
     /// The meter tones switched on or off by the operator, from any of its
@@ -1449,12 +1467,17 @@ public partial class MetersPanel : UserControl
     /// together, as Settings' OK saves them. At a connect the name is used only
     /// when no meters are saved, so the name alone would change nothing.
     /// </summary>
-    internal static void PersistPreset() => PersistChoice(c =>
+    internal static void PersistPreset()
     {
-        c.MeterPreset = MeterToneEngine.CurrentPreset;
-        c.Meters = MeterToneEngine.ExportDefinitions();
-        c.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
-    });
+        string preset = MeterToneEngine.CurrentPreset;
+        var meters = MeterToneEngine.ExportDefinitions();
+        PersistChoice(c =>
+        {
+            c.MeterPreset = preset;
+            c.Meters = meters.Select(m => m.Clone()).ToList();
+            c.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        });
+    }
 
     /// <summary>
     /// One choice made outside this panel, saved the way the panel saves.

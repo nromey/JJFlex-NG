@@ -102,6 +102,121 @@ public sealed class MetersPanelSaveTests : IDisposable
     }
 
     /// <summary>
+    /// Two saves of one choice each, overlapping: the first is held after it has read
+    /// the file and before it writes, and the second is made meanwhile. Each writes the
+    /// whole file, so with nothing keeping them apart the first put the second one's old
+    /// value back. "whole" is a save of every setting in use, as the volume keys make.
+    /// </summary>
+    [Theory]
+    [InlineData("verbosity", "meter tones")]
+    [InlineData("verbosity", "Peak Watcher")]
+    [InlineData("meter tones", "verbosity")]
+    [InlineData("Peak Watcher", "verbosity")]
+    [InlineData("verbosity", "whole")]
+    [InlineData("Peak Watcher", "whole")]
+    public void Two_saves_that_overlap_both_reach_the_file(string first, string second)
+        => WithDoors("radio open", startOn: false, (dir, live) =>
+        {
+            var wasLevel = Radios.ScreenReaderOutput.CurrentVerbosity;
+            bool wasPeak = MeterToneEngine.PeakWatcherEnabled;
+            using var read = new System.Threading.ManualResetEventSlim();
+            using var write = new System.Threading.ManualResetEventSlim();
+            using var asked = new System.Threading.ManualResetEventSlim();
+            try
+            {
+                Radios.ScreenReaderOutput.CurrentVerbosity = Radios.VerbosityLevel.Terse;
+                MeterToneEngine.PeakWatcherEnabled = true;
+                live.PeakWatcherEnabled = true;
+                live.SpeechVerbosity = (int)Radios.VerbosityLevel.Chatty;
+                live.Save(dir);
+
+                void Make(string save)
+                {
+                    if (save == "meter tones") MeterToneEngine.ToggleEnabled();
+                    else if (save == "Peak Watcher") PressPeakWatcherItem();
+                    else if (save == "whole") { live.CwSpeedWpm = 33; live.Save(dir); }
+                    else typeof(KeyCommands).GetMethod("FlushVerbositySave",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+                        .Invoke(null, new object[] { dir });
+                }
+
+                AudioOutputConfig.BetweenReadAndWriteForTests = () =>
+                {
+                    AudioOutputConfig.BetweenReadAndWriteForTests = null;   // the first save alone
+                    read.Set();
+                    Assert.True(write.Wait(TimeSpan.FromSeconds(20)));
+                };
+                var one = System.Threading.Tasks.Task.Run(() => OnItsOwnThread(() => Make(first)));
+                Assert.True(read.Wait(TimeSpan.FromSeconds(20)), "the first save never read the file");
+                var two = System.Threading.Tasks.Task.Run(() => OnItsOwnThread(() => { asked.Set(); Make(second); }));
+                Assert.True(asked.Wait(TimeSpan.FromSeconds(20)), "the second save never started");
+                two.Wait(TimeSpan.FromSeconds(1));   // finished, or waiting its turn
+                write.Set();
+                Assert.True(System.Threading.Tasks.Task.WaitAll(new[] { one, two }, TimeSpan.FromSeconds(30)), "a save never finished");
+
+                var after = AudioOutputConfig.Load(dir);
+                foreach (string save in new[] { first, second })
+                {
+                    if (save == "meter tones") Assert.True(after.MeterTonesEnabled, "the meter tones choice was undone");
+                    else if (save == "Peak Watcher") Assert.False(after.PeakWatcherEnabled, "the Peak Watcher choice was undone");
+                    else if (save == "whole") Assert.Equal(33, after.CwSpeedWpm);
+                    else Assert.Equal((int)Radios.VerbosityLevel.Terse, after.SpeechVerbosity);
+                }
+            }
+            finally
+            {
+                AudioOutputConfig.BetweenReadAndWriteForTests = null;
+                write.Set();
+                Radios.ScreenReaderOutput.CurrentVerbosity = wasLevel;
+                MeterToneEngine.PeakWatcherEnabled = wasPeak;
+            }
+        });
+
+    /// <summary>
+    /// A door reads the meters before it waits its turn at the file, never while it has
+    /// the file: the choice saved is the one made at the press.
+    /// </summary>
+    [Theory]
+    [InlineData("Peak Watcher")]
+    [InlineData("preset")]
+    [InlineData("panel")]
+    public void A_door_takes_its_choice_before_it_waits_for_the_file(string door)
+        => WithDoors("radio open", startOn: false, (dir, live) =>
+        {
+            bool wasPeak = MeterToneEngine.PeakWatcherEnabled;
+            using var asked = new System.Threading.ManualResetEventSlim();
+            try
+            {
+                MeterToneEngine.PeakWatcherEnabled = false;
+                MeterToneEngine.ApplyPreset("RX Monitor");
+                object gate = typeof(AudioOutputConfig).GetField("SavedFileGate",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+                System.Threading.Tasks.Task save;
+                lock (gate)
+                {
+                    save = System.Threading.Tasks.Task.Run(() => OnItsOwnThread(() =>
+                    {
+                        // The live settings are written just before the wait.
+                        MetersPanel.AudioConfigSource = () => { asked.Set(); return live; };
+                        if (door == "Peak Watcher") MetersPanel.PersistPeakWatcher();
+                        else if (door == "preset") MetersPanel.PersistPreset();
+                        else MetersPanel.PersistMeterChoices(MetersPanel.AudioConfigSource, dir, MetersPanel.PanelChoicesNow());
+                    }));
+                    Assert.True(asked.Wait(TimeSpan.FromSeconds(20)), "the save never started");
+                    Assert.False(save.Wait(TimeSpan.FromMilliseconds(300)), "the save did not wait for the file");
+                    MeterToneEngine.PeakWatcherEnabled = true;
+                    MeterToneEngine.ApplyPreset("Full Monitor");
+                }
+                Assert.True(save.Wait(TimeSpan.FromSeconds(20)), "the save never finished");
+
+                var after = AudioOutputConfig.Load(dir);
+                if (door == "preset") Assert.Equal("RX Monitor", after.MeterPreset);
+                else Assert.False(after.PeakWatcherEnabled, "the save read the meters while it had the file");
+            }
+            finally { MeterToneEngine.PeakWatcherEnabled = wasPeak; }
+        });
+
+    /// <summary>
     /// Every control in the panel that changes a meter, or one of the panel's
     /// own settings, saves. A handler added without the call is the defect
     /// this entry was filed for, one control at a time.
@@ -512,8 +627,8 @@ public sealed class MetersPanelSaveTests : IDisposable
         // Ctrl+M switches the tones on to open the panel; if the panel saved
         // that, every later launch would start with meter tones sounding.
         NoiseReductionPerChannelTests.AssertWindowless();
-        string body = MethodBody(PanelSource(), "public void SaveToConfig(");
-        Assert.Contains("config.Meters = MeterToneEngine.ExportDefinitions();", body); // positive control
+        string body = MethodBody(PanelSource(), "Action<AudioOutputConfig> PanelChoicesNow(");
+        Assert.Contains("MeterToneEngine.ExportDefinitions();", body); // positive control
         Assert.DoesNotContain("MeterTonesEnabled", body);
     }
 
