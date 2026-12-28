@@ -261,9 +261,9 @@ public sealed class PcAudioChoiceEditsTests
         var labels = new System.Collections.Generic.HashSet<string>();
         foreach (PcAudioConnectOutcome o in Enum.GetValues(typeof(PcAudioConnectOutcome)))
             Assert.True(labels.Add(PcAudioChoiceEdits.ItemLabel(o)), o.ToString());
-        Assert.Equal(Lexicon.Get("settings.profile.pc_audio_combo_name", ("radio", "K5NER FLEX-8600")),
-            PcAudioChoiceEdits.ComboName("K5NER FLEX-8600"));
-        Assert.Contains("K5NER FLEX-8600", PcAudioChoiceEdits.ComboName("K5NER FLEX-8600"), StringComparison.Ordinal);
+        Assert.Equal(Lexicon.Get("settings.profile.pc_audio_combo_name", ("radio", "Shack FLEX-8600")),
+            PcAudioChoiceEdits.ComboName("Shack FLEX-8600"));
+        Assert.Contains("Shack FLEX-8600", PcAudioChoiceEdits.ComboName("Shack FLEX-8600"), StringComparison.Ordinal);
         Assert.Equal(Lexicon.Get("settings.profile.pc_audio_combo_name_no_radio"), PcAudioChoiceEdits.ComboName(null));
     }
 
@@ -393,7 +393,7 @@ public sealed class PcAudioChoiceEditsTests
 
     // ---- receipts, through the pure commit announcement ----
 
-    private static string Note(PcAudioConnectOutcome o) => PcAudioChoiceEdits.WaitingNote("K5NER FLEX-8600", o);
+    private static string Note(PcAudioConnectOutcome o) => PcAudioChoiceEdits.WaitingNote("Shack FLEX-8600", o);
 
     [Fact]
     public void Connected_radio_only_on_OK_the_waiting_note_is_in_the_advisory()
@@ -443,7 +443,7 @@ public sealed class PcAudioChoiceEditsTests
         foreach (var o in new[] { PcAudioConnectOutcome.OnThenAsLeft, PcAudioConnectOutcome.OffThenAsLeft,
                      PcAudioConnectOutcome.AlwaysOn, PcAudioConnectOutcome.AlwaysOff })
         {
-            Assert.Contains("K5NER FLEX-8600", Note(o), StringComparison.Ordinal);
+            Assert.Contains("Shack FLEX-8600", Note(o), StringComparison.Ordinal);
             bool always = o is PcAudioConnectOutcome.AlwaysOn or PcAudioConnectOutcome.AlwaysOff;
             Assert.Contains(always ? "at every connection" : "at the next connection", Note(o), StringComparison.Ordinal);
         }
