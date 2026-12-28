@@ -4649,19 +4649,24 @@ public partial class NativeMenuBar : IDisposable
         new Dialogs.ProfileDialog(ProfileCallbacks()).ShowDialog();
     }
 
-    /// <summary>The question before a profile is deleted, by its name; true is Yes. A test answers it in the window's place.</summary>
-    internal static Func<string, bool> ConfirmProfileDelete { get; set; } = AskProfileDelete;
+    /// <summary>The question before a profile is deleted, by its name and its kind; true is Yes. A test answers it in the window's place.</summary>
+    internal static Func<string, Radios.ProfileTypes, bool> ConfirmProfileDelete { get; set; } = AskProfileDelete;
 
     /// <summary>
     /// #1557, in the shape of the microphone setup's delete: Yes is never the
     /// default, and Escape is No.
     /// </summary>
-    private static bool AskProfileDelete(string name) =>
+    private static bool AskProfileDelete(string name, Radios.ProfileTypes kind) =>
         new Dialogs.ConfirmActionDialog(
             Radios.Lexicon.Get("settings.profile.delete_title"),
-            Radios.Lexicon.Get("settings.profile.delete_body", ("profile", name)),
+            ProfileDeleteBody(name, kind),
             question: Radios.Lexicon.Get("audio.micprofile.delete_question"),
             yesLabel: Radios.Lexicon.Get("audio.micprofile.delete_yes_label")).ShowDialog() == true;
+
+    /// <summary>What the question says. It names the kind, because a global, a transmit and a microphone profile can share one name.</summary>
+    internal static string ProfileDeleteBody(string name, Radios.ProfileTypes kind) =>
+        Radios.Lexicon.Get("settings.profile.delete_body_with_kind",
+            ("kind", Radios.ProfileReporter.SpokenKind(kind)), ("profile", name));
 
     /// <summary>What each button of the Profiles window does. Apart from the window, so a test drives it with none.</summary>
     private Dialogs.ProfileDialogCallbacks ProfileCallbacks() =>
@@ -4768,7 +4773,8 @@ public partial class NativeMenuBar : IDisposable
                     // said only on Done, after a radio or local removal.
                     var rig = Rig;
                     string name = profile.Name;
-                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name)))
+                    var kind = profile.ProfileType;
+                    switch (rig.DeleteProfileGuarded(profile, confirm: () => ConfirmProfileDelete(name, kind)))
                     {
                         case Radios.GuardedOutcome.Skipped:
                             return Radios.Lexicon.Get("settings.profile.cannot_delete_current");

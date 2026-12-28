@@ -1056,7 +1056,7 @@ namespace Radios.Tests
                 "settings.profile.mode_automatic",
                 // The Profiles window's delete question and receipt (#1557).
                 "settings.profile.delete_title",
-                "settings.profile.delete_body",
+                "settings.profile.delete_body_with_kind",
                 "settings.profile.deleted",
                 // SmartLink connection tiers, Track C (2026-11-19): the network diagnostic's
                 // three parts, its export and its refusals. Codex's words, approved by Noel

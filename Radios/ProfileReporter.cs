@@ -872,8 +872,9 @@ namespace Radios
                 .ToList();
 
         /// <summary>The kind as the spoken "not put back" sentences name it
-        /// (#1292): "transmit", not the files' "TX". DRAFT, for Codex.</summary>
-        private static string SpokenKind(ProfileTypes kind) => kind switch
+        /// (#1292), and the question before a profile is deleted (#1557):
+        /// "transmit", not the files' "TX". DRAFT, for Codex.</summary>
+        public static string SpokenKind(ProfileTypes kind) => kind switch
         {
             ProfileTypes.global => Lexicon.Get("settings.restore_export.not_put_back.kind_global"),
             ProfileTypes.tx => Lexicon.Get("settings.restore_export.not_put_back.kind_tx"),
