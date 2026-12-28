@@ -218,6 +218,8 @@ JJFlexWpf.Tests.OwedReleaseIdentityTests : transmit-safety
 JJFlexWpf.Tests.OwedReleaseNewestTests : transmit-safety
 JJFlexWpf.Tests.OwnReleaseAtTheBytesTests : transmit-safety
 JJFlexWpf.Tests.ParametricEqualizerSurfaceTests : transmit-audio
+JJFlexWpf.Tests.PcAudioAudioTabTests : facts-and-settings
+JJFlexWpf.Tests.PcAudioChoiceEditsTests : facts-and-settings
 JJFlexWpf.Tests.PcDenoiseSlotTests : noise-engines
 JJFlexWpf.Tests.PendingOverwriteChoiceStoreTests : takes-and-recordings
 JJFlexWpf.Tests.PerChannelDenoiserBankTests : noise-engines
@@ -274,6 +276,7 @@ JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio
 JJFlexWpf.Tests.SendsRound1030WindowlessTests : check-your-audio
 JJFlexWpf.Tests.SetModeRefusalTests : keys-and-tuning
+JJFlexWpf.Tests.SettingsAppliedWithNoRadioTests : facts-and-settings
 JJFlexWpf.Tests.SettingsChoicesKeptTests : facts-and-settings
 JJFlexWpf.Tests.SettingsConnectionFollowRealizedTests : needs-a-window
 JJFlexWpf.Tests.SettingsConnectionFollowTests : facts-and-settings

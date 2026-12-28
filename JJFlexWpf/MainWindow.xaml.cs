@@ -1442,7 +1442,11 @@ public partial class MainWindow : UserControl
     /// Apply settings changes from the Settings dialog.
     /// Propagates PttConfig to controller, tuning steps to handler, and saves to disk.
     /// </summary>
-    internal void ApplySettingsChanges(int coarseStep, int fineStep)
+    /// <param name="committed">The settings the dialog just committed. Used only
+    /// when no radio has loaded a config into this window yet: until #1378 the
+    /// Morse and braille choices then waited for the first connect, and the
+    /// Morse heard during that connect used the old ones.</param>
+    internal void ApplySettingsChanges(int coarseStep, int fineStep, AudioOutputConfig? committed = null)
     {
         // Update PttSafetyController with modified config
         if (CurrentPttConfig != null)
@@ -1482,11 +1486,12 @@ public partial class MainWindow : UserControl
         // Re-apply braille config to the engine so Settings changes take effect
         // without requiring a reconnect. PowerOn also applies these at connect
         // time; this covers the Settings-while-running case.
-        if (CurrentAudioConfig != null)
+        var applied = CurrentAudioConfig ?? committed;
+        if (applied != null)
         {
-            _brailleEngine.Enabled = CurrentAudioConfig.BrailleEnabled;
-            _brailleEngine.CellCount = CurrentAudioConfig.BrailleCellCount;
-            _brailleEngine.EnabledFields = (BrailleFields)CurrentAudioConfig.BrailleFields;
+            _brailleEngine.Enabled = applied.BrailleEnabled;
+            _brailleEngine.CellCount = applied.BrailleCellCount;
+            _brailleEngine.EnabledFields = (BrailleFields)applied.BrailleFields;
             _brailleEngine.UpdateTimerState();
         }
 
@@ -1494,10 +1499,10 @@ public partial class MainWindow : UserControl
         // sidetone frequency, enable toggle, mode-announce toggle) take effect
         // at runtime. PowerOn applies these at connect; this covers the
         // Settings-while-running case, same as the braille pattern above.
-        if (CurrentAudioConfig != null)
+        if (applied != null)
         {
-            ApplyCwNotifierSettings(CurrentAudioConfig);
-            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = CurrentAudioConfig.SpeakConnectionProgress;
+            ApplyCwNotifierSettings(applied);
+            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = applied.SpeakConnectionProgress;
         }
 
         // Reflect any "Show panadapter" change immediately (toggle acts live)
@@ -1538,13 +1543,21 @@ public partial class MainWindow : UserControl
     /// Sync PanadapterPanel.Visibility to CurrentAudioConfig.ShowPanadapter.
     /// Collapsed removes the panel from layout AND the tab order so users
     /// who don't use the waterfall aren't forced to Tab through it. Called
-    /// at startup and after Settings OK.
+    /// at power-on and after Settings OK.
     /// </summary>
     private void ApplyPanadapterVisibility()
     {
-        bool show = CurrentAudioConfig?.ShowPanadapter ?? true;
-        PanadapterPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter)
+            ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    /// <summary>
+    /// Is the panadapter on Home? Only with a radio powered on: without one it is
+    /// an empty panel to Tab through (#1379). The radio decides first because the
+    /// last radio's settings are still held after a disconnect. Pure.
+    /// </summary>
+    /// <param name="wanted">The operator's setting, or null when none has loaded: shown.</param>
+    internal static bool PanadapterShown(bool radioPoweredOn, bool? wanted) => radioPoweredOn && (wanted ?? true);
 
     /// <summary>
     /// Previous SWR text for change detection.
@@ -6799,19 +6812,11 @@ public partial class MainWindow : UserControl
                     CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
             };
 
-            // The meters panel saves a meter the moment the operator changes it,
-            // into the same live config by the same route (#945). With no radio
-            // powered on the source is null and the panel saves straight into
-            // the root file instead: OpenParms and CurrentAudioConfig outlive a
-            // disconnect, and saving that older object whole would put back
-            // anything Settings changed since.
+            // The meters panel saves a meter the moment the operator changes it
+            // (#945): that change into the saved file, and into this live config
+            // while a radio is powered on, so a later save of it agrees.
             Controls.MetersPanel.AudioConfigSource = () =>
                 _radioPowerOn && OpenParms != null ? CurrentAudioConfig : null;
-            Controls.MetersPanel.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
 
             // DSP controls track (2026-08-11): the noise-capture narrator
             // remembers each completed capture in the config (same store,
@@ -7317,7 +7322,7 @@ public partial class MainWindow : UserControl
                 // re-enabling is instant — but we skip auto-showing the panel and
                 // suppress the braille push so we don't spam a braille display the user
                 // isn't looking at.
-                bool showPan = CurrentAudioConfig?.ShowPanadapter ?? true;
+                bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);
                 if (showPan && PanadapterPanel.Visibility != Visibility.Visible)
                     PanadapterPanel.Visibility = Visibility.Visible;
 

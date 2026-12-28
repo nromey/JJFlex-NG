@@ -454,10 +454,21 @@
                          The old "quietly fight the remote auto-on" trap this
                          section used to warn about is closed by announcing the
                          applied state out loud on every connect.
+
+                         With no radio connected there is no "this radio" (#694):
+                         the checkbox and the combo collapse, and the button below
+                         takes their place, opening Per-radio settings on its radio
+                         picker, where PC audio is set for the radio you choose.
                          ============================================================ -->
                     <GroupBox Header="Radio Audio Through This Computer" Margin="0,4,0,8"
-                              AutomationProperties.Name="Radio Audio Through This Computer">
+                              AutomationProperties.Name="Radio Audio Through This Computer"
+                              Loaded="PcAudioGroup_Loaded">
                         <StackPanel Margin="4">
+                            <!-- #694: words, spoken name and Ctrl+F1 text set in code
+                                 from DRAFT Lexicon keys (SettingsDialog.PcAudio.cs). -->
+                            <Button x:Name="PcAudioForARadioButton" HorizontalAlignment="Left"
+                                    Padding="12,4" Margin="0,0,0,4" Visibility="Collapsed"
+                                    Click="PcAudioForARadioButton_Click"/>
                             <CheckBox x:Name="PcAudioCheck"
                                       Content="Play radio audio through this computer"
                                       Margin="0,0,0,4"
@@ -470,17 +481,22 @@
                                        Margin="0,0,0,8"
                                        AutomationProperties.LiveSetting="Polite"
                                        AutomationProperties.Name="Radio audio through this computer, status"/>
-                            <!-- Per-radio on-connect behaviour. Collapsed (out of the
-                                 tab order, house rule) when no radio is connected —
-                                 the setting is keyed by the radio's serial. Saves as
-                                 it changes, like its live neighbors above. -->
+                            <!-- Per-radio on-connect behaviour for the connected radio.
+                                 Collapsed (out of the tab order, house rule) when no
+                                 radio is connected: the setting is keyed by the radio's
+                                 serial, and with no radio it is set on Per-radio
+                                 settings, through the button above (#694). Saves as it
+                                 changes, like its live neighbors above. -->
                             <StackPanel x:Name="PcAudioOnConnectPanel" Visibility="Collapsed">
                                 <TextBlock Text="When this radio connects"
                                            Style="{StaticResource DialogLabel}" Margin="0,0,0,2"/>
+                                <!-- WORDING PLACEHOLDER (#694): the combo's spoken name is
+                                     Codex's, awaiting Noel. It does not say "saved": the combo
+                                     also shows a Per-radio settings change not saved yet. -->
                                 <ComboBox x:Name="PcAudioOnConnectCombo"
                                           HorizontalAlignment="Left" MinWidth="320"
                                           Margin="0,0,0,8"
-                                          AutomationProperties.Name="PC audio when this radio connects, saved for this radio"
+                                          AutomationProperties.Name="PC audio when this radio connects"
                                           SelectionChanged="PcAudioOnConnectCombo_SelectionChanged">
                                     <ComboBoxItem Content="As I left it"/>
                                     <ComboBoxItem Content="Always on for this radio"/>
@@ -1175,6 +1191,27 @@
                             <TextBlock TextWrapping="Wrap" Margin="20,0,0,4"
                                        Style="{StaticResource DialogLabel}"
                                        Text="One S-unit is 6 dB — a factor of four in power hiding inside a single reading. S-units are the comfortable everyday scale; dBm is the one to pick when you are comparing antennas, or asking whether a signal really did get stronger. Ctrl+S reads the meter in whichever you choose here, and says the unit either way."/>
+                        </StackPanel>
+                    </GroupBox>
+                    <!-- #694: what PC audio does when this radio next connects,
+                         edited for the radio the picker names, connected or not
+                         (settings are intents; ruled J40). One combo whose items
+                         each set the whole stored state, so nothing chosen is
+                         ignored at connect. Saved on OK or Apply like the rest of
+                         the tab, and never changes PC audio now. Its words, items
+                         and name are DRAFT Lexicon keys set in code
+                         (SettingsDialog.PcAudio.cs); the name follows the radio
+                         the controls show. -->
+                    <GroupBox x:Name="RadioProfilePcAudioGroup" Margin="0,4,0,8">
+                        <StackPanel Margin="4">
+                            <controls:DecorativeText x:Name="RadioProfilePcAudioLabel"
+                                       Style="{StaticResource DialogLabel}" Margin="0,0,0,2"/>
+                            <ComboBox x:Name="RadioProfilePcAudioCombo" HorizontalAlignment="Left"
+                                      MinWidth="320" Margin="0,0,0,4"
+                                      Style="{StaticResource DialogComboBox}"/>
+                            <TextBlock x:Name="RadioProfilePcAudioNote" TextWrapping="Wrap"
+                                       Style="{StaticResource DialogLabel}" Margin="0,0,0,4"
+                                       Visibility="Collapsed"/>
                         </StackPanel>
                     </GroupBox>
                     <!-- #1161: this radio's two 60 meter power figures, the

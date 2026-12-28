@@ -21,6 +21,19 @@ namespace JJTrace
         Failed,
     }
 
+    /// <summary>The limit that ended a log on purpose, when one did.</summary>
+    public enum TraceRecordingStop
+    {
+        /// <summary>None: the log is recording, off, or failed a write.</summary>
+        None,
+
+        /// <summary>The session wrote as much as one session may.</summary>
+        SizeLimit,
+
+        /// <summary>The drive is too short of space to start another part.</summary>
+        LowSpace,
+    }
+
     /// <summary>
     /// One detached trace file whose recovery is not yet assured: its durable
     /// record could not be written, its archive could not be committed, or its
@@ -124,6 +137,14 @@ namespace JJTrace
 
         /// <summary>Recording stopped by intent.</summary>
         SinkOff,
+
+        /// <summary>
+        /// A log that failed or reached a limit has now been closed and detached,
+        /// and the capture it carried has ended. Not a problem and never announced:
+        /// the state that a surface showed when the stop was reported has moved
+        /// since, and this is its cue to read it again.
+        /// </summary>
+        SessionRetired,
     }
 
     public sealed class TraceRecordingHealthChange
@@ -145,6 +166,10 @@ namespace JJTrace
         /// <summary>The live sink's latched fault, when <see cref="SinkState"/>
         /// is Failed; null otherwise.</summary>
         public string SinkFault { get; internal set; }
+
+        /// <summary>Set with <see cref="TraceSinkState.Failed"/> when the log
+        /// stopped at a limit and no write failed, so nobody is told one did.</summary>
+        public TraceRecordingStop SinkStop { get; internal set; }
 
         /// <summary>Where the failed sink was writing, when known.</summary>
         public string SinkPath { get; internal set; }
@@ -215,6 +240,7 @@ namespace JJTrace
         private static readonly List<Guid> _order = new List<Guid>();
         private static TraceSinkState _sinkState = TraceSinkState.Off;
         private static string _sinkFault;
+        private static TraceRecordingStop _sinkStop;
         private static string _sinkPath;
         private static Guid _liveSession;
 
@@ -263,6 +289,7 @@ namespace JJTrace
             {
                 SinkState = _sinkState,
                 SinkFault = _sinkFault,
+                SinkStop = _sinkStop,
                 SinkPath = _sinkPath,
                 LiveSessionId = _liveSession,
                 Unresolved = list,
@@ -437,6 +464,19 @@ namespace JJTrace
         /// </summary>
         internal static void NoteSink(TraceSinkState state, string fault, string path, Guid liveSession,
                                       long generation)
+            => NoteSinkCore(state, fault, path, liveSession, generation, TraceRecordingStop.None);
+
+        /// <summary>
+        /// The live sink stopped at a limit. Nothing is recording and the
+        /// operator is told, by the same road as a failed write, but it is not
+        /// counted as a failure: every line it took is in the file.
+        /// </summary>
+        internal static void NoteStopped(TraceRecordingStop stop, string reason, string path, Guid liveSession,
+                                         long generation)
+            => NoteSinkCore(TraceSinkState.Failed, reason, path, liveSession, generation, stop);
+
+        private static void NoteSinkCore(TraceSinkState state, string fault, string path, Guid liveSession,
+                                         long generation, TraceRecordingStop stop)
         {
             TraceRecordingHealthChange change = null;
             lock (_sync)
@@ -447,7 +487,7 @@ namespace JJTrace
                                             && state != TraceSinkState.Failed;
                 if (older || sameButAlreadyFailed)
                 {
-                    if (state == TraceSinkState.Failed)
+                    if (state == TraceSinkState.Failed && stop == TraceRecordingStop.None)
                     {
                         RecordFailureLocked("the trace sink for session " + liveSession + " failed: "
                                             + (fault ?? "unknown failure")
@@ -463,9 +503,10 @@ namespace JJTrace
                              || (state == TraceSinkState.Failed && !string.Equals(fault, _sinkFault, StringComparison.Ordinal));
                 _sinkState = state;
                 _sinkFault = state == TraceSinkState.Failed ? (fault ?? "unknown failure") : null;
+                _sinkStop = state == TraceSinkState.Failed ? stop : TraceRecordingStop.None;
                 _sinkPath = path;
                 _liveSession = liveSession;
-                if (state == TraceSinkState.Failed && moved)
+                if (state == TraceSinkState.Failed && moved && stop == TraceRecordingStop.None)
                 {
                     RecordFailureLocked("the live trace sink failed: " + _sinkFault
                                         + (string.IsNullOrEmpty(path) ? string.Empty : " at " + path));
@@ -482,6 +523,17 @@ namespace JJTrace
                 }
             }
             Raise(change);
+        }
+
+        /// <summary>The stopped session has been closed: see
+        /// <see cref="TraceRecordingHealthChangeKind.SessionRetired"/>.</summary>
+        internal static void NoteRetired()
+        {
+            Raise(new TraceRecordingHealthChange
+            {
+                Kind = TraceRecordingHealthChangeKind.SessionRetired,
+                Snapshot = Snapshot(),
+            });
         }
 
         /// <summary>
@@ -522,6 +574,7 @@ namespace JJTrace
                 _order.Clear();
                 _sinkState = TraceSinkState.Off;
                 _sinkFault = null;
+                _sinkStop = TraceRecordingStop.None;
                 _sinkPath = null;
                 _liveSession = Guid.Empty;
                 _generation = 0;

@@ -323,6 +323,7 @@ Radios.Tests.KeyRepeatTimingTests : keys-and-tuning
 Radios.Tests.KeyerSpeedSettingTests : keys-and-tuning
 Radios.Tests.KillDisarmsSourcesTests : transmit-safety
 Radios.Tests.KillSwitchBlockedTraceTests : transmit-safety
+Radios.Tests.KillSwitchDeskRefusalTests : transmit-safety
 Radios.Tests.KillSwitchWarningSpeechTests : transmit-safety
 Radios.Tests.KnownRadioRosterTests : connecting
 Radios.Tests.LastConnectedRadioTests : connecting
@@ -443,6 +444,7 @@ Radios.Tests.OwnReleaseInventoryTests : transmit-safety
 Radios.Tests.PaTemperatureSpanTests : alarms-and-meters
 Radios.Tests.PacedSpeechDeliveryTests : speech-and-sounds
 Radios.Tests.PanConfigUnreadableTests : connecting
+Radios.Tests.PcAudioConnectChoiceTests : receive-audio
 Radios.Tests.PcMicHealerOwnershipTests : alone-busy
 Radios.Tests.PendingChoiceTargetTests : takes-and-recordings
 Radios.Tests.PendingOverwriteChoiceTests : takes-and-recordings
@@ -497,6 +499,7 @@ Radios.Tests.QsoSignalHeadlineTests : takes-and-recordings
 Radios.Tests.QualifiedUdpObservationTests : smartlink
 Radios.Tests.QueuedCommandTraceTests : transmit-safety
 Radios.Tests.QueuedKeyCallsignTests : transmit-safety
+Radios.Tests.QuietRunTests : speech-and-sounds
 Radios.Tests.RadioCarrierMarksTests : tune-and-power
 Radios.Tests.RadioConfigReadFailureTests : connecting
 Radios.Tests.RadioConfigStaticsIsolationTests : connecting
@@ -672,6 +675,7 @@ Radios.Tests.SpeechDeliveryTests : speech-and-sounds
 Radios.Tests.SpeechDeliveryTraceLevelTests : speech-and-sounds
 Radios.Tests.SpeechFailureAlertTests : speech-and-sounds
 Radios.Tests.SpeechHistoryWalkTests : speech-and-sounds
+Radios.Tests.SpeechLibraryNotLoadedTests : speech-and-sounds
 Radios.Tests.SpeechOutcomeTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthHarnessTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthRuleTests : speech-and-sounds

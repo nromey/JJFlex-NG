@@ -200,6 +200,9 @@ namespace JJFlexWpf.Dialogs
             // reachable — the same rule DecorativeText states from the other
             // side.
             JJFlexHelp.SetNoteFor(PcAudioStatusText, PcAudioCheck);
+            // With no radio the button stands where the checkbox was, and the same
+            // status line explains it (#694).
+            JJFlexHelp.SetNoteFor(PcAudioStatusText, PcAudioForARadioButton);
 
             // Category navigation (task #134). Attached before anything else
             // touches SettingsTabs, so a tab selected later in this
@@ -434,6 +437,7 @@ namespace JJFlexWpf.Dialogs
             JJFlexHelp.SetText(EnforceTxRulesCheckbox, Lexicon.Get("settings.license.enforce_tx_rules_help"));
             EnforceTxRulesCheckbox.IsChecked = _licenseConfig.EnforceTxRules;
             LoadTransmitHoldSettings();   // #1161: see SettingsDialog.PowerCaps.cs
+            InitializePcAudioSettings();   // #694: see SettingsDialog.PcAudio.cs
 
             // Audio tab — master volume
             MasterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MasterVolume);

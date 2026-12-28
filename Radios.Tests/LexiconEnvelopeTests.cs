@@ -5077,6 +5077,57 @@ namespace Radios.Tests
                 "audio.noise_help.row.unavailable",
                 "audio.noise_help.row.selected",
                 "audio.noise_help.row.unselected",
+                // Junk box #694 (2026-12-18): PC audio set for a radio with no
+                // radio connected, on Per-radio settings, and the Audio tab's
+                // route to it. DRAFT.
+                "settings.profile.pc_audio_group",
+                "settings.profile.pc_audio_label",
+                "settings.profile.pc_audio_item_on_then_left",
+                "settings.profile.pc_audio_item_off_then_left",
+                "settings.profile.pc_audio_item_always_on",
+                "settings.profile.pc_audio_item_always_off",
+                "settings.profile.pc_audio_item_not_chosen",
+                "settings.profile.pc_audio_combo_name",
+                "settings.profile.pc_audio_combo_name_no_radio",
+                "settings.profile.pc_audio_combo_help",
+                "settings.profile.pc_audio_unreadable_note",
+                "settings.profile.describe_pc_audio_on_then_left",
+                "settings.profile.describe_pc_audio_off_then_left",
+                "settings.profile.describe_pc_audio_always_on",
+                "settings.profile.describe_pc_audio_always_off",
+                "settings.profile.describe_pc_audio_not_saved",
+                "settings.profile.describe_pc_audio_unreadable",
+                "settings.profile.saved_pc_audio_on_then_left",
+                "settings.profile.saved_pc_audio_off_then_left",
+                "settings.profile.saved_pc_audio_always_on",
+                "settings.profile.saved_pc_audio_always_off",
+                "settings.audio.pc_audio_choose_radio_button",
+                "settings.audio.pc_audio_choose_radio_help",
+                "settings.audio.pc_audio_no_radio",
+                "settings.audio.pc_audio_next_pending",
+                // The connected status line, by outcome (#694 words, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "settings.audio.pc_audio_next_remember_on",
+                "settings.audio.pc_audio_next_remember_off",
+                "settings.audio.pc_audio_next_automatic",
+                "settings.audio.pc_audio_next_every_connect_on",
+                "settings.audio.pc_audio_next_every_connect_off",
+                "settings.audio.pc_audio_next_unavailable",
+                // An audio choice that could not be saved (#1380, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.choice_not_saved",
+                // The diagnostic log stopping at a limit (#1471, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "logging.recording.health.limit_reason_size",
+                "logging.recording.health.limit_reason_space",
+                "logging.recording.health.snapshot_sink_stopped_at_limit",
+                "logging.recording.health.status_stopped_at_limit",
+                "logging.recording.health.stopped_at_limit_detail",
+                "logging.recording.health.stopped_at_limit_what",
+                // Repair round 1 (2026-12-18): a PC audio choice on the Audio
+                // tab whose save was refused. DRAFT.
+                "settings.audio.pc_audio_mode_not_saved",
+                "settings.audio.pc_audio_remembered_not_saved",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

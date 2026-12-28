@@ -2167,7 +2167,9 @@ public class KeyCommands
             // and write its older copy over theirs. KeepChoiceBeforeLoad loads
             // this same root (BaseConfigDir, which its own CanonicalDir folds
             // onto). It does nothing once the config is loaded, and returns
-            // false then, so the ordinary capture below carries the choice.
+            // false then, so the save below carries the choice.
+            // False with the config still not loaded is a save that was refused,
+            // and said: there is nothing more to try, and saying it again helps nobody.
             // The choice, when one is held: between the first Apply and its
             // put-back the engine reads the SAVED level (repair round 1).
             Radios.VerbosityLevel chosen;
@@ -2180,10 +2182,17 @@ public class KeyCommands
                     System.Diagnostics.TraceLevel.Verbose);
                 return;
             }
-            var config = AudioOutputConfig.Load(configDir);
-            config.CaptureFromEngine();
-            config.SpeechVerbosity = level;
-            config.Save(configDir);
+            if (!AudioOutputConfig.EngineHoldsSavedConfig) return;
+            // The verbosity alone, into the file and into the settings in use. The
+            // engine is not captured: every other choice it holds has a save of its
+            // own, and it holds the defaults when the file could not be read as the
+            // radio connected.
+            if (Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held) held.SpeechVerbosity = level;
+            if (!AudioOutputConfig.UpdateSaved(configDir, c => c.SpeechVerbosity = level))
+            {
+                AudioOutputConfig.SayChoiceNotSaved();
+                return;
+            }
             JJTrace.Tracing.TraceLine(
                 $"Verbosity saved: {chosen}",
                 System.Diagnostics.TraceLevel.Verbose);

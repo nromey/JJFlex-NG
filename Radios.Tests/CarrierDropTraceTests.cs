@@ -440,15 +440,19 @@ namespace Radios.Tests
         private const BindingFlags PrivateStatic = BindingFlags.Static | BindingFlags.NonPublic;
         private const string WatcherThread = "TransmitKillSwitch";
 
-        private readonly RadioConfigStaticsScope _scope = new(nameof(KillSwitchBlockedTraceTests));
+        private readonly RadioConfigStaticsScope _scope;
         private readonly bool _onWas = Tracing.On;
         private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
-        private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
+        private readonly FlexBase _rig;
 
         public KillSwitchBlockedTraceTests()
         {
             OutputChannelRecorder.Configure(render: false, record: false);
             AssertTheDeskIsSafe();
+            // Taken only once the desk is safe: a constructor that throws is
+            // never disposed, and would keep the scope from every later class.
+            _scope = new RadioConfigStaticsScope(nameof(KillSwitchBlockedTraceTests));
+            _rig = NewRig();
             TransmitKillSwitch.ResetForTests();
             Tracing.On = true;
             Tracing.TheSwitch.Level = TraceLevel.Verbose;
@@ -681,6 +685,9 @@ namespace Radios.Tests
 
         // ── machinery ───────────────────────────────────────────────────
 
+        internal static FlexBase NewRig() =>
+            new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
+
         internal static void AssertTheDeskIsSafe()
         {
             Assert.False(OutputChannelRecorder.RenderEnabled, "Refusing: render is on, so speech could reach the screen reader");
@@ -796,10 +803,10 @@ namespace Radios.Tests
         private const BindingFlags PrivateStatic = BindingFlags.Static | BindingFlags.NonPublic;
         private const string WatcherThread = "TransmitKillSwitch";
 
-        private readonly RadioConfigStaticsScope _scope = new(nameof(KillSwitchWarningSpeechTests));
+        private readonly RadioConfigStaticsScope _scope;
         private readonly bool _onWas = Tracing.On;
         private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
-        private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
+        private readonly FlexBase _rig;
         private readonly string _path;
 
         public KillSwitchWarningSpeechTests()
@@ -810,6 +817,9 @@ namespace Radios.Tests
             OutputChannelRecorder.Configure(render: false, record: true, explicitPath: _path);
             ScreenReaderOutput.ResetTransientSpeechStateForTest();
             KillSwitchBlockedTraceTests.AssertTheDeskIsSafe();
+            // After the desk check, as in KillSwitchBlockedTraceTests.
+            _scope = new RadioConfigStaticsScope(nameof(KillSwitchWarningSpeechTests));
+            _rig = KillSwitchBlockedTraceTests.NewRig();
             TransmitKillSwitch.ResetForTests();
             Tracing.On = true;
             Tracing.TheSwitch.Level = TraceLevel.Verbose;

@@ -594,6 +594,13 @@ Module globals
             ' failed. Installed after the offer so the first report has
             ' somewhere to land.
             Radios.RecordingHealthWatch.Install()
+            ' A log that stopped by itself is closed a moment after the stop is
+            ' reported, and the capture it carried ends then: the open Diagnostics
+            ' tab reads the state again.
+            AddHandler TraceRecordingHealth.Changed,
+                Sub(change)
+                    If change.Kind = TraceRecordingHealthChangeKind.SessionRetired Then RaiseDiagnosticLogStateChanged()
+                End Sub
         Catch ex As Exception
             Tracing.ErrTraceOnly(ex)
         End Try
@@ -718,6 +725,7 @@ Module globals
             meterTones.Stop = Sub()
                                   JJFlexWpf.MeterToneEngine.Enabled = False
                                   JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)
+                                  JJFlexWpf.Controls.MetersPanel.PersistMeterTones(False)
                               End Sub
             meterTones.StopHow = "press Control J, then Control T"
             meterTones.SurvivesRestart = True
