@@ -12,7 +12,7 @@ namespace JJFlexWpf
 {
     /// <summary>How long NVIDIA's runtime may take before the engine gives up on it. The app always uses <see cref="Default"/>; tests shorten them.</summary>
     /// <param name="Building">Loading the runtime and its model onto the card, and everything done before the first live frame.</param>
-    /// <param name="OneCall">One frame, one reset or one change of strength; also how long an offline caller waits for one answer.</param>
+    /// <param name="OneCall">One frame or one change of strength; also how long an offline caller waits for one answer.</param>
     internal sealed record NvidiaLimits(TimeSpan Building, TimeSpan OneCall)
     {
         public static readonly NvidiaLimits Default = new(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(2));
@@ -39,10 +39,12 @@ namespace JJFlexWpf
     /// below the number of places, so the answer being read is never the one
     /// being written.</para>
     /// <para><b>A hole in the frames</b> (one that found no place, or one lost to a
-    /// graphics fault) makes the model forget, because what it gives next would
-    /// still hold sound from before the hole. Until it has been filled again with
-    /// frames from after the hole its answers are not used: those frames are late,
-    /// so the bank plays them unprocessed at the same delay.</para>
+    /// graphics fault): what the model gives next still holds sound from before it.
+    /// Until frames from after the hole have pushed that out its answers are not
+    /// used: those frames are late, so the bank plays them unprocessed at the same
+    /// delay.</para>
+    /// <para><b>To make the model forget, silence is run through it.</b> The runtime's
+    /// own reset is never called (<see cref="NvidiaAfxApi"/> says why).</para>
     /// <para><b>The delay</b> is k frames plus the model's own, which NVIDIA does
     /// not give and which this computer measures while the engine is built
     /// (<see cref="EngineDelayFinder"/>). It is fixed for the instance's life.</para>
@@ -63,7 +65,7 @@ namespace JJFlexWpf
         /// arrives two frames at a time, so with one the second of each two would
         /// ask for an answer to a frame left a moment before. Not enough for ten at a
         /// time, which would need a tenth of a second of delay (ruled out 2026-11-18):
-        /// there the engine asks for the faster microphone instead (<see cref="Options.Cost"/>).
+        /// there the engine asks for the faster microphone instead (<see cref="UnsharedFrameCostNanos"/>).
         /// </summary>
         public const int TransmitFramesBehind = 2;
 
@@ -77,6 +79,15 @@ namespace JJFlexWpf
 
         /// <summary>After a graphics fault the effect is built once more; a second fault within this many frames (10 seconds) is a failure.</summary>
         internal const int FramesBetweenFaults = 1000;
+
+        /// <summary>
+        /// How much further back than its own delay the model still holds a sound that
+        /// matters, in frames: what it gives this long after a hole is free of it.
+        /// </summary>
+        internal const int FramesRemembered = 2;
+
+        /// <summary>Frames of silence that make the model forget, beyond its own delay: more than <see cref="FramesRemembered"/>, because it is no part of the live audio.</summary>
+        internal const int FramesToForget = 5;
 
         /// <summary>
         /// The one setting: how much of the noise is taken out. 0 leaves the audio
@@ -107,13 +118,6 @@ namespace JJFlexWpf
             /// <summary>Speech to measure the delay with: at least <see cref="EngineDelayFinder.SamplesNeeded"/> samples, or null when there is none.</summary>
             public Func<float[]?> Speech { get; init; } = ReferenceSpeech;
 
-            /// <summary>
-            /// Told, off the audio thread, what one frame costs here in nanoseconds, at
-            /// the 99th percentile, once this instance can run; and null when it has
-            /// ended. For the live transmit engine, which may need the faster microphone.
-            /// </summary>
-            public Action<NvidiaNoiseEngine, long?>? Cost { get; init; }
-
             /// <summary>Where a call that never returns is noticed from.</summary>
             public IOffAudioScheduler? Events { get; init; }
         }
@@ -129,19 +133,21 @@ namespace JJFlexWpf
         private long _discardBelow;      // the audio thread's: answers below this belong to before a Reset
         private long _published = -1;    // audio to worker: the newest frame left
         private long _finished = -1;     // worker to audio: the newest frame it is done with
-        private long _resetFrom;         // audio to worker: reset before the first frame at or above this
+        private long _resetFrom;         // audio to worker: forget before the first frame at or above this
         private readonly AutoResetEvent _wake = new(false);
         private readonly AutoResetEvent? _answered;
 
         // ── The state ──
         private const int Building = 0, Ready = 1, TooLate = 2;
         private int _state;
-        private int _available, _gaveUp, _failed, _disposed;
-        private int _reason = (int)Unavailability.InitFailed;
-        private string _detail = "";
+        private int _available, _disposed;
+        private Ending? _ending;         // null until it has given up; the first one stays
         private int _latency;
         private long _strengthBits = BitConverter.DoubleToInt64Bits(1);
         private readonly ManualResetEventSlim _built = new(false);
+
+        /// <summary>Why an instance will never run again: that and the reason are published in one step, so nobody sees one without the other.</summary>
+        private sealed record Ending(Unavailability Reason, string Detail);
 
         // ── The worker's own ──
         private NvidiaAfxApi? _api;
@@ -151,7 +157,7 @@ namespace JJFlexWpf
         private long _resetDone;
         private bool _hole;              // a frame before the next one never reached the model
         private long _dryUntil;          // answers below this may hold sound from before a hole, and are not given
-        private long _cost;              // one frame, 99th percentile, in nanoseconds, as measured while it was built
+        private long _cost;              // read once it is ready: one frame, 99th percentile, in nanoseconds, as measured while it was built
         private int _refill;             // frames the model takes to be filled again: its own delay, rounded up
         private int _framesSinceFault = FramesBetweenFaults;
         // Pinned: the runtime is given their addresses. The worker's own thread keeps
@@ -209,10 +215,8 @@ namespace JJFlexWpf
             if (_built.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero)) return;
             if (Interlocked.CompareExchange(ref _state, TooLate, Building) == Building)
             {
+                // The worker may have been first, with a truer reason; that one stays.
                 GiveUp(Unavailability.InitFailed, "it was not ready within " + Seconds(_options.Limits.Building));
-                // The worker or the watch may have been first, and be part way through
-                // saying why: nobody is handed an engine that neither runs nor has given up.
-                SpinWait.SpinUntil(() => GaveUp, 1000);
             }
             // Else the worker decided it in the same moment, and everything read from here is in place.
         }
@@ -224,14 +228,17 @@ namespace JJFlexWpf
         public string Id => NvidiaRuntime.EngineId;
         public int SampleRate => Rate;
         public int FrameLength => Frame;
-        public bool IsAvailable => Volatile.Read(ref _available) != 0 && Volatile.Read(ref _state) == Ready;
-        public Unavailability Unavailability => IsAvailable ? Unavailability.None : (Unavailability)Volatile.Read(ref _reason);
-        public string UnavailabilityDetail => IsAvailable ? "" : Volatile.Read(ref _detail);
-        public bool GaveUp => Volatile.Read(ref _gaveUp) != 0;
+        public bool IsAvailable => Volatile.Read(ref _available) != 0 && Volatile.Read(ref _state) == Ready && !GaveUp;
+        public Unavailability Unavailability => IsAvailable ? Unavailability.None : Volatile.Read(ref _ending)?.Reason ?? Unavailability.InitFailed;
+        public string UnavailabilityDetail => IsAvailable ? "" : Volatile.Read(ref _ending)?.Detail ?? "";
+        public bool GaveUp => Volatile.Read(ref _ending) != null;
         public IReadOnlyList<EngineSettingDescriptor> Settings => SettingDescriptors;
 
         /// <summary>k frames, plus the model's own delay as this computer measured it; 0 for an instance that never ran.</summary>
         public int LatencySamples => Volatile.Read(ref _latency);
+
+        /// <summary>What one frame costs on this computer, 99th percentile, as measured while it was built. Shown to nobody and written nowhere: see <see cref="EngineTimings"/>.</summary>
+        public long? UnsharedFrameCostNanos => Volatile.Read(ref _state) == Ready ? _cost : null;
 
         /// <summary>Tests only: the worker is done with every frame left for it.</summary>
         internal bool CaughtUpForTest => Volatile.Read(ref _finished) >= Volatile.Read(ref _published);
@@ -290,9 +297,10 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Forget what the model has learned, as if newly built. The worker asks
-        /// the runtime before the next frame; answers to frames before it are
-        /// thrown away. Called by whoever owns the frames, never beside
+        /// Forget what the model has learned, as if newly built. The worker runs
+        /// silence through it before the next frame, which may make a frame or more
+        /// late; answers to frames before it are thrown away, and the delay stays what
+        /// it was. Called by whoever owns the frames, never beside
         /// <see cref="ProcessFrame"/>.
         /// </summary>
         public void Reset()
@@ -318,29 +326,25 @@ namespace JJFlexWpf
         // ------------------------------------------------------------------
 
         /// <summary>Not on this computer, or not now: nothing was tried, so there is nothing to remember.</summary>
-        private void Refuse(Unavailability reason, string detail)
-        {
-            Volatile.Write(ref _reason, (int)reason);
-            Volatile.Write(ref _detail, detail);
-            Volatile.Write(ref _gaveUp, 1);
-        }
+        private bool Refuse(Unavailability reason, string detail) =>
+            Interlocked.CompareExchange(ref _ending, new Ending(reason, detail), null) == null;
 
         /// <summary>
         /// It tried and failed. Never the audio thread, but also the off-audio
         /// writer's, which every sound in the app shares: nothing here waits or
-        /// looks at the computer. <see cref="NvidiaRuntime.NoteFailure"/> puts the
-        /// reason where every surface reads it, before this instance says that it
-        /// has given up, and the look that may find a truer one is made elsewhere.
+        /// looks at the computer. That it has given up, and why, is said first, in
+        /// one step: whoever is handed the instance finds that it runs or that it has
+        /// given up, whatever the rest takes. Then <see cref="NvidiaRuntime.NoteFailure"/>
+        /// puts the reason where every surface reads it, and the look that may find a
+        /// truer one is made elsewhere.
         /// </summary>
         private void GiveUp(Unavailability reason, string detail)
         {
-            if (Interlocked.Exchange(ref _failed, 1) != 0) return;
-            _options.Cost?.Invoke(this, null); // here too: its worker may be in a call that never returns
-            if (Volatile.Read(ref _disposed) != 0) { Volatile.Write(ref _available, 0); return; } // nobody is listening to it any more
-            _runtime.NoteFailure(reason, detail);
-            Refuse(reason, detail);
+            if (!Refuse(reason, detail)) return;
             Volatile.Write(ref _available, 0);
             _answered?.Set();
+            if (Volatile.Read(ref _disposed) != 0) return; // nobody is listening to it any more
+            _runtime.NoteFailure(reason, detail);
             Trace.WriteLine("NvidiaNoiseEngine: gave up: " + reason + " (" + detail + ")");
         }
 
@@ -384,7 +388,6 @@ namespace JJFlexWpf
                     if (Interlocked.CompareExchange(ref _state, Ready, Building) != Building) return; // the constructor stopped waiting
                     _built.Set();
                     _runtime.NoteRunning();
-                    _options.Cost?.Invoke(this, _cost);
                     Serve();
                 }
                 else if (Volatile.Read(ref _state) == Building) GiveUp(reason, detail);
@@ -404,17 +407,16 @@ namespace JJFlexWpf
                 Volatile.Write(ref _callDue, 0);
                 _events.Unregister(_watch!);
                 _answered?.Set();
-                _options.Cost?.Invoke(this, null);
             }
         }
 
-        private bool Stopping => Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _gaveUp) != 0 || Volatile.Read(ref _state) == TooLate;
+        private bool Stopping => Volatile.Read(ref _disposed) != 0 || GaveUp || Volatile.Read(ref _state) == TooLate;
 
         /// <summary>A call into the runtime begins: it is overdue after this long.</summary>
         private void Begin(TimeSpan limit) => Volatile.Write(ref _callDue, Stopwatch.GetTimestamp() + Ticks(limit));
         private void End() => Volatile.Write(ref _callDue, 0);
 
-        /// <summary>Everything before the first live frame: load, measure the delay, set the strength, and k frames of silence whose answers are there when live audio starts.</summary>
+        /// <summary>Everything before the first live frame: load, measure the delay, set the strength, silence until nothing of the measuring is left, and k frames more of it whose answers are there when live audio starts.</summary>
         private bool Build(string library, out Unavailability reason, out string detail)
         {
             reason = Unavailability.InitFailed;
@@ -432,8 +434,8 @@ namespace JJFlexWpf
                 return false;
             }
             if (!MeasureDelay(out int own, out detail)) return false;
-            if (!ResetEffect(out detail) || !ApplyStrength(out detail)) return false;
-            Array.Clear(_runIn);
+            _refill = (own + Frame - 1) / Frame;
+            if (!ApplyStrength(out detail) || !Forget(out detail)) return false;
             for (int i = 0; i < _behind; i++)
             {
                 if (Stopping) { detail = "it was stopped while it was being built"; return false; }
@@ -443,7 +445,6 @@ namespace JJFlexWpf
             }
             _next = _behind;
             _published = _finished = _behind - 1;
-            _refill = (own + Frame - 1) / Frame;
             Volatile.Write(ref _latency, _behind * Frame + own);
             return true;
         }
@@ -507,13 +508,17 @@ namespace JJFlexWpf
             return status;
         }
 
-        private bool ResetEffect(out string detail)
+        /// <summary>Silence through the effect until nothing given to it before is left in what it gives. <see cref="_runIn"/> is silent afterwards.</summary>
+        private bool Forget(out string detail)
         {
-            Begin(_options.Limits.OneCall);
-            int status = _api!.Reset(_effect);
-            End();
-            detail = status == NvidiaAfxApi.Success ? "" : "resetting returned status " + status;
-            return status == NvidiaAfxApi.Success;
+            detail = "";
+            Array.Clear(_runIn);
+            for (int i = 0; i < _refill + FramesToForget; i++)
+            {
+                if (Stopping) { detail = "it was stopped while silence was run through it"; return false; }
+                if (Run() is int bad and not NvidiaAfxApi.Success) { detail = "running silence returned status " + bad; return false; }
+            }
+            return true;
         }
 
         private bool ApplyStrength(out string detail)
@@ -569,24 +574,6 @@ namespace JJFlexWpf
             return (long)(settled[(int)Math.Ceiling(settled.Length * 0.99) - 1] * (1e9 / Stopwatch.Frequency));
         }
 
-        private static readonly object s_costGate = new();
-        private static NvidiaNoiseEngine? s_costOf;
-
-        /// <summary>
-        /// The live transmit engine's cost, for the choice of the microphone's
-        /// callback rate, for as long as that engine is in use. A new one says its
-        /// own before the one it replaces ends, so only the last may take it back.
-        /// </summary>
-        internal static void PublishTransmitCost(NvidiaNoiseEngine engine, long? nanos)
-        {
-            lock (s_costGate)
-            {
-                if (nanos == null && !ReferenceEquals(s_costOf, engine)) return;
-                s_costOf = nanos == null ? null : engine;
-                TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note);
-            }
-        }
-
         /// <summary>Live: every frame left, in order, until this instance is disposed or gives up.</summary>
         private void Serve()
         {
@@ -611,12 +598,14 @@ namespace JJFlexWpf
         {
             string detail;
             long reset = Volatile.Read(ref _resetFrom);
-            bool asked = reset != _resetDone && seq >= reset;
-            if (asked || _hole)
+            if (reset != _resetDone && seq >= reset)
             {
-                if (!ResetEffect(out detail)) { GiveUp(Unavailability.InitFailed, detail); return false; }
-                if (asked) _resetDone = reset;
-                if (_hole) _dryUntil = seq + _refill;
+                if (!Forget(out detail)) { GiveUp(Unavailability.InitFailed, detail); return false; }
+                _resetDone = reset;
+            }
+            if (_hole)
+            {
+                _dryUntil = seq + _refill + FramesRemembered;
                 _hole = false;
             }
             if (!ApplyStrength(out detail)) { GiveUp(Unavailability.InitFailed, detail); return false; }

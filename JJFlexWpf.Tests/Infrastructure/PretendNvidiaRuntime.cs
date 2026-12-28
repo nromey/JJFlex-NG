@@ -20,7 +20,7 @@ internal sealed class PretendNvidiaRuntime
         public float Strength = 1;
         public string Model = "";
         public bool Loaded, Destroyed;
-        public readonly Queue<float> Line = new();
+        public readonly Queue<float> Line = new(), Faint = new();
     }
 
     private readonly ConcurrentDictionary<IntPtr, Effect> _effects = new();
@@ -28,13 +28,20 @@ internal sealed class PretendNvidiaRuntime
 
     /// <summary>The model's own delay, in samples.</summary>
     public int Delay = 700;
+    /// <summary>
+    /// How much further back the model still remembers, in samples: a hundredth of
+    /// the sound from then is in what comes out (<see cref="Faintness"/>), as the
+    /// real one gives a trace of the sound before. 0 is no memory at all.
+    /// </summary>
+    public int Memory;
+    public const float Faintness = 0.01f;
     public uint Channels = 1, FrameLength = 480, SampleRate = 48000;
-    public Func<int> OnCreate = () => 0, OnLoad = () => 0, OnReset = () => 0, OnDestroy = () => 0;
+    public Func<int> OnCreate = () => 0, OnLoad = () => 0, OnDestroy = () => 0;
     /// <summary>Called for each frame with its number among all of them; its answer is the status.</summary>
     public Func<int, int> OnRun = _ => 0;
     /// <summary>Called inside each frame once its answer is made, before it is given back.</summary>
     public Action<float[]>? Rewrite;
-    public int Created, Destroyed, DestroyedTwice, Loads, Runs, Resets, UnknownEffect;
+    public int Created, Destroyed, DestroyedTwice, Loads, Runs, Silences, UnknownEffect;
     public readonly List<string> Calls = new();
     public readonly ConcurrentDictionary<int, byte> Threads = new();
     public IEnumerable<Effect> Effects => _effects.Values;
@@ -82,15 +89,8 @@ internal sealed class PretendNvidiaRuntime
             int status = OnLoad();
             e.Loaded = status == 0;
             for (int i = 0; i < Delay; i++) e.Line.Enqueue(0);
+            for (int i = 0; i < Delay + Memory; i++) e.Faint.Enqueue(0);
             return status;
-        },
-        Reset = effect =>
-        {
-            var e = Note("reset", effect);
-            Interlocked.Increment(ref Resets);
-            e.Line.Clear();
-            for (int i = 0; i < Delay; i++) e.Line.Enqueue(0);
-            return OnReset();
         },
         Run = (effect, input, output, samples, channels) =>
         {
@@ -102,7 +102,14 @@ internal sealed class PretendNvidiaRuntime
             if (samples != 480 || channels != 1) return 9;
             var frame = new float[samples];
             Marshal.Copy(Marshal.ReadIntPtr(input), frame, 0, frame.Length);
-            for (int i = 0; i < frame.Length; i++) { e.Line.Enqueue(frame[i]); frame[i] = e.Line.Dequeue() * (1 - e.Strength / 2); }
+            if (Array.TrueForAll(frame, v => v == 0)) Interlocked.Increment(ref Silences);
+            for (int i = 0; i < frame.Length; i++)
+            {
+                e.Line.Enqueue(frame[i]);
+                e.Faint.Enqueue(frame[i]);
+                float now = e.Line.Dequeue(), old = e.Faint.Dequeue();
+                frame[i] = (Memory == 0 ? now : now + Faintness * old) * (1 - e.Strength / 2);
+            }
             Rewrite?.Invoke(frame);
             Marshal.Copy(frame, 0, Marshal.ReadIntPtr(output), frame.Length);
             return 0;

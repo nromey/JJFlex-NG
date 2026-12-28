@@ -183,6 +183,8 @@ internal sealed class NoiseFixture : IDisposable
     /// <summary>Whether the computer is still being looked at when such an engine has stopped; null is no.</summary>
     public Func<Action, bool>? AfterLook { get; set; }
     public ConcurrentBag<string> Built { get; } = new();
+    /// <summary>Called on the build worker before a fake engine is made, with its id: a test holds the build here.</summary>
+    public Action<string>? BeforeBuild { get; set; }
     /// <summary>Engines whose built instances stop being available mid-run (a helper that died): the bank passes their audio through unprocessed.</summary>
     public ConcurrentDictionary<string, bool> Dead { get; } = new();
 
@@ -202,7 +204,7 @@ internal sealed class NoiseFixture : IDisposable
             var row = real.Find(id)!;
             return row with
             {
-                Factory = row.Factory == null ? null : (initial, _) => { Built.Add(id); return new Engine(id, row.Settings, initial, latency, () => !Dead.ContainsKey(id)); },
+                Factory = row.Factory == null ? null : (initial, _) => { BeforeBuild?.Invoke(id); Built.Add(id); return new Engine(id, row.Settings, initial, latency, () => !Dead.ContainsKey(id)); },
                 OfflineFactory = null,
                 Probe = () => Unavailable.TryGetValue(id, out var why) ? why : Unavailability.None,
                 // Never the real one, which looks at this computer: a test says what a look does.

@@ -623,7 +623,7 @@ namespace Radios
             var capture = ExpectedTxCapture(OpusTxSampleRateSetting);
             TxCallbackVerdict verdict = null;
             try { verdict = TxCallbackRate.Store?.Find(capture, TxCallbackRate.Fast); } catch { verdict = null; }
-            var decision = TxCallbackRate.ShouldTry(AudioBuffering.ConfiguredTxCallbacksPerSecond(), TxCallbackRate.HelperFrameCostP99Nanos,
+            var decision = TxCallbackRate.ShouldTry(AudioBuffering.ConfiguredTxCallbacksPerSecond(), TxCallbackRate.FrameCost,
                 verdict, DateTime.UtcNow, _txCallbackRateThisStream, _txTryDone, keyed || TxCaptureKeyPending, busy, channel.Started && !sourceEngaged);
             if (decision.Answer != TxTryAnswer.Try) return;
 

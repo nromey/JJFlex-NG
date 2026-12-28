@@ -55,9 +55,11 @@ public sealed class NvidiaNoiseEngineTests
         private readonly NvidiaNoiseEngine _engine;
         private readonly List<float> _given = new();
         private readonly float[] _out = new float[Frame];
+        private readonly int _memory;
         private int _from;
         public int Answers, Late;
-        public Timeline(NvidiaNoiseEngine engine) => _engine = engine;
+        /// <param name="memory">How much further back the stand-in remembers faintly (<see cref="PretendNvidiaRuntime.Memory"/>).</param>
+        public Timeline(NvidiaNoiseEngine engine, int memory = 0) => (_engine, _memory) = (engine, memory);
         /// <summary>From here on nothing given before may be heard.</summary>
         public void Reset() { _engine.Reset(); _from = _given.Count; }
         public bool Next()
@@ -67,9 +69,10 @@ public sealed class NvidiaNoiseEngineTests
             if (!_engine.ProcessFrame(frame, _out)) { Late++; return false; }
             Answers++;
             int start = _given.Count - Frame - _engine.LatencySamples;
+            float At(int i) => i < _from ? 0 : _given[i];
             for (int i = 0; i < Frame; i++)
             {
-                float expected = start + i < _from ? 0 : _given[start + i];
+                float expected = At(start + i) + (_memory == 0 ? 0 : PretendNvidiaRuntime.Faintness * At(start + i - _memory));
                 if (Math.Abs(expected - _out[i]) > 1e-6) Assert.Fail($"frame {_given.Count / Frame - 1}, sample {i}: {_out[i]}, not {expected}");
             }
             return true;
@@ -89,9 +92,11 @@ public sealed class NvidiaNoiseEngineTests
     [InlineData(700, 1)]
     [InlineData(1234, 1)]
     [InlineData(700, 3)]
-    public void An_answer_is_its_own_frame_processed_at_exactly_the_delay_it_reports(int own, int behind)
+    [InlineData(700, 2, 960)]
+    [InlineData(0, 1, 960)]
+    public void An_answer_is_its_own_frame_processed_at_exactly_the_delay_it_reports(int own, int behind, int memory = 0)
     {
-        _afx.Delay = own;
+        (_afx.Delay, _afx.Memory) = (own, memory);
         using var engine = Make(strength: 1, wait: true, behind: behind);
         Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
         Assert.Equal(behind * Frame + own, engine.LatencySamples);
@@ -101,7 +106,11 @@ public sealed class NvidiaNoiseEngineTests
             Assert.True(engine.ProcessFrame(input.AsSpan(at, Frame), output.AsSpan(at, Frame)), "frame " + at / Frame + " was late");
         int late = engine.LatencySamples;
         for (int i = 0; i < output.Length; i++)
-            Assert.Equal(i < late ? 0 : input[i - late] * 0.5f, output[i], 6);
+        {
+            float remembered = memory == 0 || i < late + memory ? 0 : PretendNvidiaRuntime.Faintness * input[i - late - memory];
+            // Of the speech its delay was measured with nothing is left, not even faintly.
+            Assert.Equal(i < late ? 0 : (input[i - late] + remembered) * 0.5f, output[i], 6);
+        }
     }
 
     [Fact]
@@ -162,23 +171,43 @@ public sealed class NvidiaNoiseEngineTests
         Assert.Equal(1, engine.GetSetting(NvidiaNoiseEngine.StrengthSetting).Number);
     }
 
+    /// <summary>
+    /// The runtime's own reset is never used (it is faulty): silence goes through the
+    /// model instead. Nothing of the sound before is left, not even faintly, and
+    /// the delay is the one there was, however often it is done.
+    /// </summary>
     [Theory]
+    [InlineData(0)]
     [InlineData(480)]
     [InlineData(700)]
     [InlineData(1234)]
-    public void After_a_reset_a_model_with_a_delay_of_its_own_starts_again_from_silence(int own)
+    public void After_each_of_many_resets_it_starts_again_from_silence_at_the_same_delay(int own)
     {
-        _afx.Delay = own;
+        (_afx.Delay, _afx.Memory) = (own, 960);
         using var engine = Make(strength: 0, wait: true);
-        var audio = new Timeline(engine);
-        audio.On(20);
-        audio.Reset();
+        var audio = new Timeline(engine, _afx.Memory);
+        int delay = engine.LatencySamples;
+        for (int i = 0; i < 10; i++)
+        {
+            audio.On(20);
+            audio.Reset();
+        }
         audio.On(20);
         Assert.Equal(0, audio.Late);
+        Assert.Equal(delay, engine.LatencySamples);
     }
 
     [Fact]
-    public void After_a_reset_nothing_from_before_it_comes_out_and_the_runtime_is_reset_before_the_next_frame()
+    public void The_functions_it_may_call_do_not_include_the_runtimes_reset()
+    {
+        Assert.DoesNotContain(typeof(NvidiaAfxApi).GetProperties(), p => p.Name.Contains("Reset", StringComparison.OrdinalIgnoreCase));
+        string source = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf", "NvidiaAfxApi.cs"));
+        Assert.Contains("\"NvAFX_Run\"", source); // positive control: this is where the names are bound
+        Assert.DoesNotContain("\"NvAFX_Reset\"", source);
+    }
+
+    [Fact]
+    public void After_a_reset_nothing_from_before_it_comes_out_and_the_next_frame_has_silence_before_it()
     {
         _afx.Delay = 0;
         using var engine = Make(strength: 0, wait: true);
@@ -187,13 +216,16 @@ public sealed class NvidiaNoiseEngineTests
         var output = new float[Frame];
         for (int i = 0; i < 10; i++) engine.ProcessFrame(loud, output);
         Assert.Equal(0.9f, output[0], 6);                   // positive control: the loud frames were coming out
-        int resets = _afx.Resets;
+        int silences = _afx.Silences;
         engine.Reset();
         Assert.True(engine.ProcessFrame(quiet, output));
         Assert.All(output, v => Assert.Equal(0, v));        // as a new engine: silence first, not the last loud frame
         Assert.True(engine.ProcessFrame(quiet, output));
         Assert.All(output, v => Assert.Equal(0.1f, v, 6));
-        Assert.Equal(resets + 1, _afx.Resets);
+        int once = _afx.Silences - silences;
+        Assert.True(once > 0);
+        for (int i = 0; i < 10; i++) engine.ProcessFrame(quiet, output);
+        Assert.Equal(once, _afx.Silences - silences);       // once, not before every frame
     }
 
     // ── The audio thread ──
@@ -269,20 +301,20 @@ public sealed class NvidiaNoiseEngineTests
         using var engine = Make(strength: 0);
         var audio = new Timeline(engine);
         audio.On(10);
-        int resets = _afx.Resets, hold = _afx.Runs + 1;
+        int silences = _afx.Silences, hold = _afx.Runs + 1;
         _afx.OnRun = n => { if (n >= hold) stuck.Wait(); return 0; };
         int late = audio.Late;
         for (int i = 0; i < 30; i++) audio.Next();
         Assert.True(audio.Late > late + 20);
         stuck.Set();
         audio.On(50);
-        Assert.Equal(resets, _afx.Resets);
+        Assert.Equal(silences, _afx.Silences);
     }
 
     /// <summary>
     /// Held up for longer than there are places: frames are lost, and the model still
-    /// holds sound from before them. It is made to forget, and nothing it says is
-    /// used until it has been filled with frames from after the hole.
+    /// holds sound from before them, and a trace of what was two frames earlier. Nothing
+    /// it says is used until all of that has been pushed out by frames from after the hole.
     /// </summary>
     [Theory]
     [InlineData(0)]
@@ -291,21 +323,22 @@ public sealed class NvidiaNoiseEngineTests
     [InlineData(1234)]
     public void After_a_hole_in_the_frames_no_answer_carries_sound_from_before_it(int own)
     {
-        _afx.Delay = own;
+        (_afx.Delay, _afx.Memory) = (own, 960);
         using var stuck = new ManualResetEventSlim();
         using var engine = Make(strength: 0);
-        var audio = new Timeline(engine);
+        var audio = new Timeline(engine, _afx.Memory);
         int start = _afx.Runs;
         audio.On(10);
         PretendNvidiaRuntime.Until(() => _afx.Runs == start + audio.Answers + audio.Late, "every frame to be run");
-        int built = _afx.Runs, resets = _afx.Resets;
+        int built = _afx.Runs, silences = _afx.Silences;
         _afx.OnRun = n => { if (n > built) stuck.Wait(); return 0; };
         for (int i = 0; i < 100; i++) audio.Next();
         stuck.Set();
         PretendNvidiaRuntime.Until(() => _afx.Runs == built + NvidiaNoiseEngine.Places, "the frames that found a place to be run");
-        Assert.Equal(resets, _afx.Resets);                      // positive control: it does not know of the hole before the next frame
+        int late = audio.Late;
         audio.On(50);
-        Assert.Equal(resets + 1, _afx.Resets);
+        Assert.True(audio.Late >= late + (own + Frame - 1) / Frame + 2, "it was used before it was filled");
+        Assert.Equal(silences, _afx.Silences);                  // the frames after the hole do it, nothing else is run
     }
 
     /// <summary>What is heard over a hole is the plain signal at the delay the engine had, so nothing moves in time and nothing is missing.</summary>
@@ -490,21 +523,44 @@ public sealed class NvidiaNoiseEngineTests
     }
 
     /// <summary>
-    /// The wait ends while the worker is saying why it failed: what is handed over
-    /// says it too, and is not an engine that neither runs nor has given up.
+    /// The engine fails, and writing down why for the whole app is held up for as long
+    /// as the test likes, by whoever holds the runtime's lock. The engine handed over
+    /// says itself that it has given up, and why; it is never one that neither runs
+    /// nor has given up.
     /// </summary>
     [Fact]
-    public void An_engine_that_fails_as_the_wait_for_it_ends_is_handed_over_with_its_reason()
+    public void An_engine_says_that_it_gave_up_and_why_before_anything_that_can_be_held_up()
     {
-        _afx.OnLoad = () => NvidiaAfxApi.CardNotSupported;
-        int told = 0;
-        using var engine = new NvidiaNoiseEngine(_runtime, null, new NvidiaNoiseEngine.Options
+        object gate = typeof(NvidiaRuntime).GetField("_state", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_runtime)!;
+        using var held = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        Task? holder = null;
+        _afx.OnLoad = () =>
         {
-            Limits = new NvidiaLimits(TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(1)),
-            Cost = (_, _) => { if (Interlocked.Increment(ref told) == 1) Thread.Sleep(800); }, // called from the middle of saying it
-        });
-        Assert.True(engine.GaveUp);
-        Assert.Equal(Unavailability.GpuTooOld, engine.Unavailability);
+            holder = Task.Factory.StartNew(() => { lock (gate) { held.Set(); let.Wait(); } }, TaskCreationOptions.LongRunning);
+            held.Wait();
+            return NvidiaAfxApi.CardNotSupported;
+        };
+        try
+        {
+            var made = Task.Factory.StartNew(() => Make(limits: new NvidiaLimits(TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(1))), TaskCreationOptions.LongRunning);
+            Assert.True(made.Wait(20_000), "whoever built it is still waiting");
+            using var engine = made.Result;
+            Assert.True(engine.GaveUp);
+            Assert.False(engine.IsAvailable);
+            Assert.Equal(Unavailability.GpuTooOld, engine.Unavailability);
+            Assert.Contains("status 11", engine.UnavailabilityDetail);
+        }
+        finally { let.Set(); }
+        holder!.Wait();
+        PretendNvidiaRuntime.Until(() => _runtime.Probe() == Unavailability.GpuTooOld, "the reason to be written down");
+    }
+
+    private static string RepoRoot()
+    {
+        var folder = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (folder != null && !System.IO.File.Exists(System.IO.Path.Combine(folder.FullName, "JJFlexRadio.sln"))) folder = folder.Parent;
+        return folder?.FullName ?? throw new System.IO.DirectoryNotFoundException("the repository");
     }
 
     [Fact]

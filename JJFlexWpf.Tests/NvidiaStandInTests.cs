@@ -439,6 +439,105 @@ public sealed class NvidiaStandInTests
         Assert.Empty(r.Said);
     }
 
+    public enum Stage { Building, Waiting, WarmingUp }
+
+    /// <summary>
+    /// The card is back before the stand-in has taken over. Nothing else would ask
+    /// for the engine again: it has to be tried now, or the stand-in stays with the
+    /// card in place.
+    /// </summary>
+    [Theory]
+    [InlineData(Stage.Building, true)]
+    [InlineData(Stage.Waiting, true)]
+    [InlineData(Stage.WarmingUp, true)]
+    [InlineData(Stage.Building, false)]
+    [InlineData(Stage.Waiting, false)]
+    [InlineData(Stage.WarmingUp, false)]
+    public void A_card_that_is_back_before_its_stand_in_is_heard_brings_the_engine_and_not_the_stand_in(Stage stage, bool itRan)
+    {
+        using var r = new Rig();
+        using var building = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        if (itRan)
+        {
+            r.F.Noise.Toggle(Id, "test");
+            r.PlayUntilHeard(Id);
+        }
+        else
+        {
+            r.F.Noise.Toggle("nnr", "test");
+            r.PlayUntilHeard("nnr");
+        }
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        if (stage == Stage.Building) r.F.BeforeBuild = id => { if (id == First) { building.Set(); let.Wait(); } };
+        // Windows no longer lists the card; the engine that runs has noticed nothing.
+        r.Computer.Adapters = new();
+        Assert.Equal(Unavailability.NoSupportedGpu, r.Runtime.Look("the test").Reason);
+        if (itRan) r.Slot.HardwareChanged(Id, Unavailability.NoSupportedGpu);
+        else r.Slot.Select(Id, out _);
+        if (stage == Stage.Building) Assert.True(building.Wait(20_000));
+        else PretendNvidiaRuntime.Until(() => r.Slot.BuildDelivered(Id), "the stand-in to be ready");
+        if (stage == Stage.WarmingUp) r.Play(2);
+        Assert.Equal(itRan ? Id : "nnr", r.Slot.RunningEngineId);       // positive control: it is not heard yet
+        Assert.Contains(First, stage == Stage.Building ? new[] { First } : r.F.Built.ToArray());
+
+        r.PutItBack();
+        Assert.Equal(Unavailability.None, r.Runtime.Look("the test").Reason);
+        r.Slot.HardwareChanged(Id, Unavailability.None);
+        r.Slot.HardwareChanged(Id, Unavailability.None);                // Windows may say it twice
+        let.Set();
+        r.PlayOn();
+        r.PlayUntil(() => r.Slot.ProcessingEngineId == Id && r.Slot.StandInEngineId == "", "the engine itself");
+        r.PlayOn();
+        Assert.Equal((Id, Id, ""), (r.Slot.ChosenEngineId, r.Slot.ProcessingEngineId, r.Slot.StandInEngineId));
+        Assert.DoesNotContain(Started(First), r.Said);
+        Assert.False(r.Slot.RunningGaveUp);
+    }
+
+    /// <summary>The card is back while the engine is being tried without it: that try fails, and another is made.</summary>
+    [Fact]
+    public void A_card_that_is_back_while_the_engine_is_being_tried_without_it_is_not_missed()
+    {
+        using var r = new Rig();
+        using var trying = new ManualResetEventSlim();
+        using var let = new ManualResetEventSlim();
+        r.F.Noise.Toggle("nnr", "test");
+        r.PlayUntilHeard("nnr");
+        r.Card.OnLoad = () => { trying.Set(); let.Wait(); return NvidiaAfxApi.NoSupportedCard; };
+        r.Slot.Select(Id, out _);
+        Assert.True(trying.Wait(20_000));
+        r.Card.OnLoad = () => 0;
+        r.Slot.HardwareChanged(Id, Unavailability.None);
+        let.Set();
+        r.PlayUntil(() => r.Slot.RunningEngineId is Id or First, "an engine");
+        r.PlayOn();
+        Assert.Equal((Id, ""), (r.Slot.ProcessingEngineId, r.Slot.StandInEngineId));
+    }
+
+    /// <summary>The card came back and is gone again before the engine that was tried for it could run, and nothing can stand in: the loss, of which nobody was told, is told.</summary>
+    [Fact]
+    public void A_loss_nobody_was_told_of_is_told_when_the_try_that_followed_it_fails_too()
+    {
+        using var r = new Rig();
+        r.F.Dead[Second] = true;
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        r.Computer.Adapters = new();
+        r.Runtime.Look("the test");
+        r.Slot.HardwareChanged(Id, Unavailability.NoSupportedGpu);
+        PretendNvidiaRuntime.Until(() => r.Slot.BuildDelivered(Id), "the stand-in to be ready");
+        r.F.Dead[First] = true;
+        r.PutItBack();
+        r.TakeTheCardOut();                                             // back for a moment only
+        r.Slot.HardwareChanged(Id, Unavailability.None);
+        r.PlayUntil(() => r.Said.Length > 0, "the reason to be said");
+        r.PlayOn();
+        Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.nosupportedgpu", ("engine", Name(Id))), Assert.Single(r.Said));
+    }
+
     /// <summary>The card goes while the engine is still warming up over another: that one carries on until the stand-in is ready.</summary>
     [Theory]
     [InlineData(true)]

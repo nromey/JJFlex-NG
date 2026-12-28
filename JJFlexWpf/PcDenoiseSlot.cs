@@ -83,6 +83,10 @@ namespace JJFlexWpf
             internal PerChannelDenoiserBank? StandInFor;
             /// <summary>What came of asking: 0 nothing yet, 1 that nothing can run.</summary>
             internal int NoStandIn;
+            /// <summary>Under the slot's lock: the engine could not be built. From then on another is being built, waits, warms up or runs in its place, or none can.</summary>
+            internal bool Replaced;
+            /// <summary>Under the slot's lock: the engine is being tried; and whether its hardware came back during that.</summary>
+            internal bool Trying, CameBack;
             /// <summary>Nobody pressed anything: its hardware is back. A start that fails is not told again, and leaves a stand-in where it is.</summary>
             internal bool Quiet;
         }
@@ -605,8 +609,16 @@ namespace JJFlexWpf
             PerChannelDenoiserBank? bank = null;
             try
             {
+                lock (_control) choice.Trying = true;
                 bank = BuildBank(entry!, out var builtFrom);
                 string id = choice.Id;
+                while (!bank.IsAvailable && CameBackMeanwhile(choice))
+                {
+                    bank.Dispose();
+                    bank = null;
+                    entry.LookAgain?.Invoke(null); // what that try remembered as its reason is out of date
+                    bank = BuildBank(entry, out builtFrom);
+                }
                 if (!bank.IsAvailable)
                 {
                     var (reason, detail) = WhyNot(bank);
@@ -619,6 +631,7 @@ namespace JJFlexWpf
                 }
                 lock (_control)
                 {
+                    choice.Trying = false;
                     if (_closed != 0 || !ReferenceEquals(choice, _choice)) { bank.Dispose(); return; }
                     var previous = Interlocked.Exchange(ref _ready, new Built(choice, bank) { Running = new RunningBuild(id, builtFrom, bank, choice.Id) });
                     bank = null;
@@ -628,11 +641,28 @@ namespace JJFlexWpf
             catch (Exception ex)
             {
                 bank?.Dispose();
+                lock (_control) { choice.Trying = false; choice.Replaced = true; }
                 if (choice.Quiet) Interlocked.Exchange(ref choice.FailureReported, 1);
                 // The bank that stopped is still heard, passing the audio through at its
                 // delay, and stays: its own end is reported, with nothing to follow it.
                 if (RunsChosenEngine && (choice.Quiet || Volatile.Read(ref choice.StandInFor) != null)) Volatile.Write(ref choice.NoStandIn, 1);
                 else Volatile.Write(ref choice.Failure, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// The engine could not be built. True when its hardware came back while it
+        /// was being tried, which that try may have missed: try once more. From
+        /// false on another is built in its place, and a return starts a new choice.
+        /// </summary>
+        private bool CameBackMeanwhile(Choice choice)
+        {
+            lock (_control)
+            {
+                if (choice.CameBack && ReferenceEquals(choice, _choice) && _closed == 0) { choice.CameBack = false; return true; }
+                choice.Trying = false;
+                choice.Replaced = true;
+                return false;
             }
         }
 
@@ -690,8 +720,10 @@ namespace JJFlexWpf
         /// <summary>
         /// Off the audio thread: the hardware of <paramref name="engineId"/> came,
         /// went or changed, and this is what keeps the engine from running now.
-        /// With nothing in its way it is tried again, unless it runs; with its
-        /// hardware gone it is left at once, before it has noticed itself.
+        /// With its hardware gone it is left at once, before it has noticed itself.
+        /// With nothing in its way it is tried again, unless it runs and nothing is
+        /// on its way to replace it: an engine built in its place counts from the
+        /// moment it is begun, through waiting and warming up, until it is heard.
         /// </summary>
         public void HardwareChanged(string engineId, Unavailability reason)
         {
@@ -702,11 +734,29 @@ namespace JJFlexWpf
                 if (_closed != 0 || was.Id != engineId || was.Entry is not { Factory: not null } entry) return;
                 var run = Volatile.Read(ref _runningBuild);
                 bool runs = run != null && run.Id == engineId && run.Bank is { GaveUp: false };
-                // Neither running nor stopped: it is still being built, and finds out itself.
-                bool stopped = run != null && run.Id == engineId ? !runs : StandInOf(run, was) != null || Volatile.Read(ref was.Failure) != null;
-                if (reason == Unavailability.None ? !stopped : !runs || entry.StandInsWhen?.Invoke(reason) == null) return;
-                again = new Choice(was.Generation + 1, was.Id, _direction)
-                { Entry = entry, Quiet = reason == Unavailability.None, StandInFor = reason == Unavailability.None ? null : run!.Bank };
+                if (reason != Unavailability.None)
+                {
+                    if (!runs || entry.StandInsWhen?.Invoke(reason) == null) return;
+                    again = new Choice(was.Generation + 1, was.Id, _direction) { Entry = entry, StandInFor = run!.Bank };
+                }
+                else
+                {
+                    bool held = run != null && run.Id == engineId;
+                    bool stopped = held ? !runs : StandInOf(run, was) != null || Volatile.Read(ref was.Failure) != null;
+                    if (!stopped && !was.Replaced)
+                    {
+                        // It runs, or it is still being tried: if that fails, it is tried once more.
+                        was.CameBack = was.Trying;
+                        return;
+                    }
+                    // Tried unasked, so a failure is not told; but a loss nobody has been told of yet still is.
+                    bool told = !runs && (was.Quiet || Volatile.Read(ref was.FailureReported) != 0 || (stopped && !held));
+                    again = new Choice(was.Generation + 1, was.Id, _direction)
+                    {
+                        Entry = entry, Quiet = told, StandInFor = !told && held ? run!.Bank : null,
+                        Force = runs, // the one that is heard is not the one this brings
+                    };
+                }
                 Volatile.Write(ref _choice, again);
                 Interlocked.Exchange(ref _ready, null)?.Bank.Dispose();
             }
@@ -1111,7 +1161,7 @@ namespace JJFlexWpf
             {
                 // Keyed: the failure waits for the unkey, and the engine that
                 // was running keeps running.
-                if (swap) { StopFailedChoice(choice); return; }
+                if (swap) { StopFailedChoice(choice); CostCounts(null); return; }
             }
             else if (!Serves(Volatile.Read(ref _runningBuild), choice)) RequestBuildFromAudio(choice);
             // Repair round 3: a whole setup's live values are adopted here, on
@@ -1140,6 +1190,7 @@ namespace JJFlexWpf
             var run = Volatile.Read(ref _runningBuild);
             var running = run?.Bank;
             bool active = Enabled && permitted;
+            CostCounts(active && running is { GaveUp: false } ? run : null);
             if (!active || running == null)
             {
                 if (_wasActive) running?.ClearCarry();
@@ -1164,6 +1215,44 @@ namespace JJFlexWpf
             if (choice.Id == run.Id && !choice.Force && _announced != choice.Generation &&
                 late == running.LateFrames && failed == running.FallbackFrames)
             { _announced = choice.Generation; Publish(choice, true); }
+        }
+
+        // ── What a frame costs, for the microphone's callback rate (#768) ──
+        //
+        // The bank that is installed and on, and nobody else, says what a frame
+        // costs: a build that is waiting or was overtaken says nothing and takes
+        // nothing back. The audio thread only says whose cost counts; the writer
+        // off it tells the rate (DenoiseEngineEntry.TellFrameCost).
+
+        private RunningBuild? _costCounts;       // the audio thread's
+        private RunningBuild? _costToldFor;      // the writer's, under _costGate
+        private Action<long?>? _costTakeBack;    // the same
+        private readonly object _costGate = new();
+
+        /// <summary>On the audio thread, once for each transmit buffer: the build whose cost counts now; null for none.</summary>
+        private void CostCounts(RunningBuild? run)
+        {
+            if (ReferenceEquals(_costCounts, run)) return;
+            Volatile.Write(ref _costCounts, run);
+            _events.Signal();
+        }
+
+        /// <summary>Off the audio thread: say what a frame of the engine costs that counts now, or take back what was said. Nothing counts in a slot that is closed.</summary>
+        private void TellCost()
+        {
+            lock (_costGate)
+            {
+                var run = Volatile.Read(ref _closed) != 0 ? null : Volatile.Read(ref _costCounts);
+                if (ReferenceEquals(run, _costToldFor)) return;
+                _costToldFor = run;
+                long? cost = null;
+                var tell = run == null ? null : _catalog.Find(run.Id)?.TellFrameCost;
+                if (tell != null && run!.Bank is { } bank)
+                    for (int ch = 0; ch < bank.Channels; ch++)
+                        if (bank.EngineFor(ch).UnsharedFrameCostNanos is long one && !(cost >= one)) cost = one;
+                if (cost != null) { _costTakeBack = tell; tell!(cost); }
+                else if (_costTakeBack is { } takeBack) { _costTakeBack = null; takeBack(null); }
+            }
         }
 
         /// <summary>Transmit only (item C): the bank the audio thread runs now, for the chain's latch and counts. Read on the audio thread.</summary>
@@ -2291,6 +2380,7 @@ namespace JJFlexWpf
                 if (build?.Entry != null && Volatile.Read(ref _slot._closed) == 0) _slot.QueueBuild(build, build.Entry);
                 var standIn = Interlocked.Exchange(ref _slot._standInFromAudio, null);
                 if (standIn?.Entry != null && Volatile.Read(ref _slot._closed) == 0) _slot.QueueBuild(standIn, standIn.Entry);
+                _slot.TellCost();
                 _slot.DisposeRetired();
                 _slot.RaisePublished();
             }
@@ -2307,6 +2397,7 @@ namespace JJFlexWpf
                 _closed = 1;
                 Interlocked.Exchange(ref _ready, null)?.Bank.Dispose();
             }
+            TellCost();
         }
         internal void DisposeOwned()
         {

@@ -894,7 +894,7 @@ namespace JJFlexWpf
                         "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
                         plan.Family, ran, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
                         bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples)
-                    : plan.Family + " " + ran + (complete ? ": complete (" : ": not complete (") + EngineTimings.Note + ")");
+                    : plan.Family + " " + ran + ": (" + EngineTimings.Note + ")"); // nor whether it kept up
                 if (!complete) verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
             }
             if (latencyMoved && verdict == null)

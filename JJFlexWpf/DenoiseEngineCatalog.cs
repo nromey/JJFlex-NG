@@ -139,6 +139,14 @@ namespace JJFlexWpf
         /// <summary>For the same engine: tell this listener, for as long as it lives, when the hardware comes, goes or changes.</summary>
         internal Action<IDenoiseHardwareListener>? TellHardware { get; init; }
 
+        /// <summary>
+        /// Told, off the audio thread, what a frame of this engine costs while it is
+        /// what the transmit slot runs, and null when it no longer is. Only for an
+        /// engine that measures it itself (<see cref="IDenoiseEngine.UnsharedFrameCostNanos"/>),
+        /// and only in the live catalog.
+        /// </summary>
+        internal Action<long?>? TellFrameCost { get; init; }
+
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
         public Unavailability Availability() => Probe?.Invoke() ?? Unavailability.LibraryMissing;
 
@@ -351,10 +359,7 @@ namespace JJFlexWpf
 
         private static IDenoiseEngine NvidiaLive(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
             new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
-            {
-                FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction),
-                Cost = direction == DenoiseDirection.Transmit ? NvidiaNoiseEngine.PublishTransmitCost : null,
-            });
+            { FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) });
 
         private static IEnumerable<DenoiseEngineEntry> DefaultEntries(WdspHost? host, bool offlineWait)
         {
@@ -411,7 +416,8 @@ namespace JJFlexWpf
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
                 AfterLook = then => NvidiaRuntime.Default.AfterLook(then),
-                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot) };
+                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot),
+                TellFrameCost = offlineWait ? null : nanos => TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

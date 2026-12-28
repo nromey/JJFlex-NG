@@ -569,6 +569,28 @@ namespace JJFlexWpf
         /// <summary>The delay the last buffer went out with, in samples per channel: the two slots' together, 0 when neither processed it.</summary>
         public int AppliedLatencySamples { get; private set; }
 
+        private bool _withheldBuffer, _withheldOver;     // the audio thread's: the last buffer; any of the over's
+        private int _delayWithheld;
+        /// <summary>
+        /// Whether the delay the conditioner gives now may be, or hold, that of an
+        /// engine whose timings stay on this computer (<see cref="EngineTimings"/>),
+        /// so no log line may give it: such an engine took the last buffer, the one
+        /// before it, whose delay the conditioner still gives while this one passes
+        /// through it, or any buffer of the last over. Any thread. Read it before and
+        /// after the delay: the audio thread raises it before that delay is given.
+        /// </summary>
+        internal bool DelayWithheld => Volatile.Read(ref _delayWithheld) != 0;
+
+        /// <summary>On the audio thread, once a buffer's slots have run.</summary>
+        private void WatchDelay(bool keyed)
+        {
+            bool now = Private(SpectralSlot) || Private(NeuralSlot);
+            if (keyed && now) _withheldOver = true;
+            Volatile.Write(ref _delayWithheld, now || _withheldBuffer || _withheldOver ? 1 : 0);
+            _withheldBuffer = now;
+            static bool Private(PcDenoiseSlot slot) => slot.LastBufferProcessed && !EngineTimings.MayBeShared(slot.RunningEngineId);
+        }
+
         /// <summary>
         /// Clean one buffer of interleaved stereo in place, on the audio thread.
         /// <paramref name="keyed"/> is this buffer's key state (the
@@ -637,6 +659,7 @@ namespace JJFlexWpf
             }
             AfterSlot(DenoiseFamily.Spectral, keyed);
             AfterSlot(DenoiseFamily.Neural, keyed);
+            WatchDelay(keyed);
             bool processed = SpectralSlot.LastBufferProcessed || NeuralSlot.LastBufferProcessed;
             if (!processed) return;
             for (int f = 0, i = 0; f < frames; f++, i += 2) { interleaved[i] = mono[f]; interleaved[i + 1] = mono[f]; }
@@ -783,6 +806,7 @@ namespace JJFlexWpf
         {
             _overBuffers = 0; _burst = 0; _maxBurst = 0; _bursts = 0;
             _overStartTicks = _lastBufferTicks = 0;
+            _withheldOver = false;
             Snapshot(DenoiseFamily.Spectral);
             Snapshot(DenoiseFamily.Neural);
         }

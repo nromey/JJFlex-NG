@@ -150,7 +150,6 @@ public sealed class NvidiaRealRuntimeTests
                     return status;
                 },
                 Load = effect => Checked("loading the model", real.Load(effect)),
-                Reset = effect => Checked("a reset", real.Reset(effect)),
                 SetString = (effect, name, value) => Checked("setting " + name, real.SetString(effect, name, value)),
                 SetU32 = (effect, name, value) => Checked("setting " + name, real.SetU32(effect, name, value)),
                 SetFloat = (effect, name, value) => Checked("setting " + name, real.SetFloat(effect, name, value)),
@@ -271,6 +270,13 @@ public sealed class NvidiaRealRuntimeTests
         return xx <= 0 || yy <= 0 ? 0 : xy / Math.Sqrt(xx * yy);
     }
 
+    /// <summary>Every sample a number, and from the second second on no quieter than <paramref name="least"/>.</summary>
+    private static void Audible(string what, float[] output, double least)
+    {
+        Assert.True(output.All(float.IsFinite), what + ": something that is not a number came out");
+        Assert.True(Rms(output.AsSpan(Rate)) > least, what + ": nothing that can be heard came out");
+    }
+
     private static void Healthy(Bench b, params NvidiaNoiseEngine[] engines)
     {
         Assert.All(engines, e => Assert.True(e.IsAvailable && !e.GaveUp, "an engine gave up: " + e.UnavailabilityDetail));
@@ -300,8 +306,9 @@ public sealed class NvidiaRealRuntimeTests
         var modules = process.Modules.Cast<ProcessModule>().Select(m => m.FileName).ToArray();
         foreach (string module in modules.Order(StringComparer.OrdinalIgnoreCase)) b.Note("loaded: " + module);
         Assert.Contains(modules, m => string.Equals(m, Path.Combine(b.RuntimeFolder, NvidiaRuntime.LibraryFileName), StringComparison.OrdinalIgnoreCase));
-        Assert.All(modules.Where(m => NvidiaAfxApi.HelperNames.Contains(Path.GetFileName(m), StringComparer.OrdinalIgnoreCase)),
-            m => Assert.Equal(b.RuntimeFolder, Path.GetDirectoryName(m), ignoreCase: true));
+        var helpers = modules.Where(m => NvidiaAfxApi.HelperNames.Contains(Path.GetFileName(m), StringComparer.OrdinalIgnoreCase)).ToArray();
+        Assert.True(helpers.Length > 0, "none of its helper libraries was found in this process, so where they came from is not known");
+        Assert.All(helpers, m => Assert.Equal(b.RuntimeFolder, Path.GetDirectoryName(m), ignoreCase: true));
     }
 
     [Fact]
@@ -314,12 +321,15 @@ public sealed class NvidiaRealRuntimeTests
             using (var engine = b.Engine(wait: true))
             {
                 int from = b.Computer.Runs;
+                long began = Stopwatch.GetTimestamp();
                 Assert.True(Offline(engine, audio, fast) == 0, name + ": a frame had no answer, though it waited for it");
+                bool faster = Stopwatch.GetElapsedTime(began).TotalSeconds < (double)audio.Length / Rate;
                 Healthy(b, engine);
+                Assert.True(faster, name + ": it was not faster than the recording is long");
                 b.Note(name + ", fast: " + b.Computer.Cost(from));
             }
-            Assert.True(fast.All(float.IsFinite), name + ": something that is not a number came out");
-            Assert.True(Rms(fast) > 0, name + ": nothing came out");
+            // The voice is to be heard; of a recording of noise alone little may be left.
+            Audible(name + ", fast", fast, name == "reference-voice" ? 0.05 * Rms(audio) : 0);
             Write(b, name + "-in", audio);
             Write(b, name + "-out", fast);
 
@@ -332,6 +342,7 @@ public sealed class NvidiaRealRuntimeTests
                 b.Note(name + ", live: " + late + " frames without an answer of " + audio.Length / Frame + "; " + b.Computer.Cost(from));
                 Write(b, name + "-out-live", live);
                 Assert.True(late * 100 <= audio.Length / Frame, name + ": it did not keep up with a live stream");
+                Audible(name + ", live", live, 0.5 * Rms(fast.AsSpan(Rate)));       // the same sound at the same strength
             }
         }
     }
@@ -347,8 +358,11 @@ public sealed class NvidiaRealRuntimeTests
         using var transmit = b.Engine(behind: 2);
         int from = b.Computer.Runs;
         var outputs = new[] { new float[audio.Length], new float[audio.Length], new float[audio.Length] };
-        var receive = Task.Run(() => OnAudioThread(() => Live(new[] { left, right }, audio, 1, new[] { outputs[0], outputs[1] })));
-        var microphone = Task.Run(() => OnAudioThread(() => Live(new[] { transmit }, audio, 2, new[] { outputs[2] })));
+        // Each half waits for the other before its first frame, so it is three at once from beginning to end.
+        using var both = new Barrier(2);
+        int Together(Func<int> live) => OnAudioThread(() => both.SignalAndWait(20_000) ? live() : throw new TimeoutException("the other half never started"));
+        var receive = Task.Factory.StartNew(() => Together(() => Live(new[] { left, right }, audio, 1, new[] { outputs[0], outputs[1] })), TaskCreationOptions.LongRunning);
+        var microphone = Task.Factory.StartNew(() => Together(() => Live(new[] { transmit }, audio, 2, new[] { outputs[2] })), TaskCreationOptions.LongRunning);
         Assert.True(Task.WaitAll(new Task[] { receive, microphone }, TimeSpan.FromMinutes(3)), "the live runs never ended");
         Healthy(b, left, right, transmit);
         b.Note($"receive: {receive.Result} frames without an answer; transmit: {microphone.Result}; of {audio.Length / Frame} each");
@@ -356,6 +370,7 @@ public sealed class NvidiaRealRuntimeTests
         Assert.True(receive.Result * 100 <= 2 * audio.Length / Frame, "receive did not keep up");
         // One late frame sends the plain microphone for the rest of an over.
         Assert.True(microphone.Result == 0, "transmit had a frame without an answer");
+        foreach (var (what, output) in new[] { ("left", outputs[0]), ("right", outputs[1]), ("transmit", outputs[2]) }) Audible(what, output, 0.05 * Rms(audio));
     }
 
     [Fact]
@@ -363,6 +378,10 @@ public sealed class NvidiaRealRuntimeTests
     {
         if (Begin("4-strength") is not { } b) return;
         var audio = Mono48k(ReferenceVoice.FilePath, 12);
+        // A steady noise under the voice: at full strength it is gone from what comes out.
+        double hiss = 0.1 * Rms(audio);
+        var random = new Random(768);
+        for (int i = 0; i < audio.Length; i++) audio[i] += (float)(hiss * Math.Sqrt(12) * (random.NextDouble() - 0.5));
         var output = new float[audio.Length];
         using var engine = b.Engine(wait: true);
         int third = audio.Length / Frame / 3 * Frame, late = 0;
@@ -378,16 +397,38 @@ public sealed class NvidiaRealRuntimeTests
         double at0 = Likeness(audio, output, engine.LatencySamples, third + Rate, third - 2 * Rate);
         b.Note(FormattableString.Invariant($"at strength 0 the output is {at0:F5} like the input"));
         Assert.True(at0 > 0.99, "at strength 0 the audio did not come through as it was");
+        // What it takes out, at full strength before and after, is at least a good part of that noise.
+        double TakenOut(int part)
+        {
+            int from = part * third + Rate, count = third - 2 * Rate;
+            var difference = new float[count];
+            for (int i = 0; i < count; i++) difference[i] = audio[from + i] - output[from + i + engine.LatencySamples];
+            return Rms(difference);
+        }
+        Assert.True(TakenOut(0) > hiss / 2, "at full strength nothing was taken out");
+        Assert.True(TakenOut(2) > hiss / 2, "back at full strength nothing was taken out");
     }
 
     [Fact]
     public void After_a_reset_it_goes_on_and_nothing_from_before_it_is_heard()
     {
         if (Begin("5-reset") is not { } b) return;
-        var audio = Mono48k(ReferenceVoice.FilePath, 6);
+        // The voice, stopped in the loudest tenth of a second of it after the first two seconds.
+        var voice = Mono48k(ReferenceVoice.FilePath, 6);
+        const int Tail = Rate / 10;
+        int end = Enumerable.Range(1, (voice.Length - 2 * Rate) / Tail).Select(i => 2 * Rate + i * Tail).MaxBy(at => Rms(voice.AsSpan(at - Tail, Tail)));
+        var audio = voice.AsSpan(0, end).ToArray();
+        double loud = Rms(audio), tail = Rms(audio.AsSpan(end - Tail));
+        using (var not = b.Engine(wait: true))
+        {
+            // Without a reset the end of the voice is still to come, so there is something to lose.
+            Assert.True(Offline(not, audio, new float[audio.Length]) == 0, "a frame had no answer");
+            var still = new float[Rate];
+            Assert.True(Offline(not, new float[Rate], still) == 0, "a frame had no answer");
+            Assert.True(Rms(still.AsSpan(0, Frame)) > 0.05 * tail, "without a reset nothing from before was left either, so this shows nothing");
+        }
         using var engine = b.Engine(wait: true);
         Assert.True(Offline(engine, audio, new float[audio.Length]) == 0, "a frame had no answer");
-        double loud = Rms(audio);
         // Silence after a reset: whatever comes out was in the model before it.
         engine.Reset();
         var quiet = new float[Rate];
@@ -396,10 +437,19 @@ public sealed class NvidiaRealRuntimeTests
         b.Note(FormattableString.Invariant($"after a reset, silence comes out at {20 * Math.Log10(Math.Max(1e-12, Rms(quiet) / loud)):F1} dB under the speech before it"));
         Write(b, "silence-after-a-reset", quiet);
         Assert.True(Rms(quiet) < loud * 0.001, "sound from before the reset came out after it");
+        // However often it is done, the delay stays: what comes out is as late as the engine says.
+        for (int i = 0; i < 20; i++)
+        {
+            engine.Reset();
+            Assert.True(Offline(engine, voice.AsSpan(0, Rate / 2 / Frame * Frame).ToArray(), new float[Rate / 2 / Frame * Frame]) == 0, "a frame had no answer after a reset");
+        }
         engine.Reset();
-        var again = new float[audio.Length];
-        Assert.True(Offline(engine, audio, again) == 0, "a frame had no answer after the second reset");
-        Assert.True(Rms(again) > 0, "nothing came out after a reset");
+        var again = new float[voice.Length];
+        Assert.True(Offline(engine, voice, again) == 0, "a frame had no answer after the last reset");
+        Healthy(b, engine);
+        Audible("after a reset", again, 0.05 * Rms(voice));
+        Assert.True(EngineDelayFinder.Find(voice.AsSpan(3 * Rate), again.AsSpan(3 * Rate)) is { } heard && Math.Abs(heard - engine.LatencySamples) <= 1,
+            "after many resets what comes out is not as late as the engine says");
     }
 
     [Fact]
@@ -419,7 +469,7 @@ public sealed class NvidiaRealRuntimeTests
             return GC.GetAllocatedBytesForCurrentThread() - before;
         });
         Healthy(b, engine);
-        Assert.Equal(0, bytes);
+        Assert.True(bytes == 0, "the audio thread allocated memory");
     }
 
     [Fact]
@@ -447,8 +497,11 @@ public sealed class NvidiaRealRuntimeTests
 
     /// <summary>
     /// Frames run for a minute while every connection of this process is written
-    /// down, from before the runtime is loaded until after it has gone. The
+    /// down, from before the runtime is loaded until after its effect has gone. The
     /// record is for the operator to judge: a connection is not a failure here.
+    /// Its beginning is what it says only when this test runs alone, in a process
+    /// of its own: beside the others the library is there already, loaded once and
+    /// never let go of. The record then says so.
     /// </summary>
     [Fact]
     public void What_it_connects_to_is_written_down()
@@ -456,7 +509,10 @@ public sealed class NvidiaRealRuntimeTests
         if (Begin("8-connections") is not { } b) return;
         b.Note("process " + Environment.ProcessId);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        string stage = "before anything of NVIDIA's was loaded";
+        using (var process = Process.GetCurrentProcess())
+            if (process.Modules.Cast<ProcessModule>().Any(m => string.Equals(m.ModuleName, NvidiaRuntime.LibraryFileName, StringComparison.OrdinalIgnoreCase)))
+                b.Note("NOT ALONE: another test in this process had already loaded the library, so nothing here is from before it");
+        string stage = "before this test loaded anything of NVIDIA's";
         void Look()
         {
             foreach (string line in Connections(Environment.ProcessId))
@@ -486,6 +542,7 @@ public sealed class NvidiaRealRuntimeTests
                 for (int i = 0; i < 3; i++) OnAudioThread(() => Live(new[] { engine }, audio, 1, new[] { new float[audio.Length] }));
                 Healthy(b, engine);
             }
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref b.Computer.Destroyed) == 1, 20_000), "the effect was not destroyed");
             stage = "after it was destroyed";
             Thread.Sleep(5000);
         }

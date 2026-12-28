@@ -73,6 +73,14 @@ namespace JJFlexWpf
         /// so once, and builds a new instance when the engine is chosen again.
         /// </summary>
         bool GaveUp => false;
+
+        /// <summary>
+        /// What one frame costs, in nanoseconds, for an engine that measures it itself
+        /// and whose figure may not leave this computer (<see cref="EngineTimings"/>).
+        /// The transmit slot tells the microphone's callback rate for as long as the
+        /// engine runs there. Null for every other engine, and until it can run.
+        /// </summary>
+        long? UnsharedFrameCostNanos => null;
         IReadOnlyList<EngineSettingDescriptor> Settings => Array.Empty<EngineSettingDescriptor>();
         EngineSettingValue GetSetting(string name) => throw new ArgumentException("Unknown setting", nameof(name));
         bool TrySetSetting(string name, EngineSettingValue value) => false;

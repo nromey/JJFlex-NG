@@ -1378,7 +1378,7 @@ namespace JJFlexWpf
         }
 
         /// <summary>One trace line per over for the stages after the expander: samples past full scale after the equaliser (it never clips silently), and the de-esser's work. Policy tick only, never the audio thread.</summary>
-        private static void TraceOverStats(JJPortaudio.TxAudioConditioner cond)
+        internal static void TraceOverStats(JJPortaudio.TxAudioConditioner cond)
         {
             TraceDynamicsOverStats(cond);
             TraceClarityOverStats(cond);
@@ -1389,7 +1389,17 @@ namespace JJFlexWpf
             bool wdspMode = ExpanderModes.IsWdsp(ExpanderMode);
             var (hasFloor, floor) = (cond.RoomFloor.HasFloor, RoomFloorInForceDb(cond, wdspMode));
             Trace.WriteLine(FormattableString.Invariant(
-                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {cond.AppliedDelayFrames} frames; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB (" + (wdspMode ? "the room's average, WDSP's mode" : "our detector's reading") + ")" : "not yet measured")}"));
+                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {ChainDelayForLog(cond)}; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB (" + (wdspMode ? "the room's average, WDSP's mode" : "our detector's reading") + ")" : "not yet measured")}"));
+        }
+
+        /// <summary>The chain's delay, for the log: without the figure while an engine whose timings stay on this computer may be part of it.</summary>
+        private static string ChainDelayForLog(JJPortaudio.TxAudioConditioner cond)
+        {
+            var chain = _chain;
+            bool withheld = chain?.DelayWithheld == true;
+            int frames = cond.AppliedDelayFrames;
+            return withheld || chain?.DelayWithheld == true ? "(" + EngineTimings.Note + ")"
+                : frames.ToString(System.Globalization.CultureInfo.InvariantCulture) + " frames";
         }
 
         // ------------------------------------------------------------------

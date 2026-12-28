@@ -112,7 +112,8 @@ public sealed class NvidiaFiguresTests
         Assert.All(counts, c => Assert.Contains(c, Audition(Other), StringComparison.Ordinal));
         string auditioned = Audition(Id);
         Assert.All(counts, c => Assert.DoesNotContain(c, auditioned, StringComparison.Ordinal));
-        Assert.Contains("nvidia_afx: not complete (" + EngineTimings.Note + ")", auditioned, StringComparison.Ordinal);
+        Assert.Contains("nvidia_afx: (" + EngineTimings.Note + ")", auditioned, StringComparison.Ordinal);
+        Assert.DoesNotContain("complete", auditioned, StringComparison.Ordinal);    // this one was not
 
         string Over(string id)
         {

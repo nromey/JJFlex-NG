@@ -108,8 +108,8 @@ namespace Radios.Tests
             var costBefore = TxCallbackRate.HelperFrameCostP99Nanos;
             const long over = 7_654_321, under = 1_234_567;
             const string note = "(what the note says)";
-            TxTryDecision Try(TxCallbackVerdict held) => TxCallbackRate.ShouldTry(null, TxCallbackRate.HelperFrameCostP99Nanos, held, Now, TxCallbackRate.Shipped, false, false, false, true);
-            TxCallbackRate.Decision Next(TxCallbackVerdict held) => TxCallbackRate.Decide(null, TxCallbackRate.HelperFrameCostP99Nanos, held, Now);
+            TxTryDecision Try(TxCallbackVerdict held) => TxCallbackRate.ShouldTry(null, TxCallbackRate.FrameCost, held, Now, TxCallbackRate.Shipped, false, false, false, true);
+            TxCallbackRate.Decision Next(TxCallbackVerdict held) => TxCallbackRate.Decide(null, TxCallbackRate.FrameCost, held, Now);
             try
             {
                 TxCallbackRate.HelperFrameCostP99Nanos = over;
@@ -118,7 +118,8 @@ namespace Radios.Tests
 
                 TxCallbackRate.HelperFrameCostP99Nanos = null;
                 TxCallbackRate.SetUnsharedFrameCost(over, note);
-                Assert.Equal(over, TxCallbackRate.HelperFrameCostP99Nanos);
+                Assert.Equal(over, TxCallbackRate.FrameCost!.Nanos);
+                Assert.Null(TxCallbackRate.HelperFrameCostP99Nanos);
                 Assert.Equal(TxCallbackRate.Shipped, Next(Verdict(true)).CallbacksPerSecond);
                 Assert.Equal(TxTryAnswer.NotNow, Try(null).Answer);
                 string dear = Next(Verdict(true)).Reason, tryDear = Try(null).Reason;
@@ -135,17 +136,46 @@ namespace Radios.Tests
 
                 // The dearest of the two, whichever it is.
                 TxCallbackRate.HelperFrameCostP99Nanos = over;
-                Assert.Equal(over, TxCallbackRate.HelperFrameCostP99Nanos);
+                Assert.Equal(over, TxCallbackRate.FrameCost!.Nanos);
+                Assert.Contains(note, TxCallbackRate.FrameCost.InItsPlace, StringComparison.Ordinal);
                 TxCallbackRate.HelperFrameCostP99Nanos = under - 1;
-                Assert.Equal(under, TxCallbackRate.HelperFrameCostP99Nanos);
+                Assert.Equal(under, TxCallbackRate.FrameCost!.Nanos);
                 TxCallbackRate.SetUnsharedFrameCost(null, "");
-                Assert.Equal(under - 1, TxCallbackRate.HelperFrameCostP99Nanos);
+                Assert.Equal(new TxFrameCost(under - 1), TxCallbackRate.FrameCost);
                 Assert.Contains("fit", Next(Verdict(true)).Reason, StringComparison.Ordinal);
             }
             finally
             {
                 TxCallbackRate.SetUnsharedFrameCost(null, "");
                 TxCallbackRate.HelperFrameCostP99Nanos = costBefore;
+            }
+        }
+
+        /// <summary>
+        /// The cost is read, then its engine stops being transmit's, then the rate is
+        /// decided and the reason worded from what was read: still without the cost.
+        /// </summary>
+        [Fact]
+        public void A_cost_taken_back_between_reading_it_and_deciding_is_still_in_no_reason()
+        {
+            const string note = "(what the note says)";
+            foreach (long cost in new long[] { 7_654_321, 1_234_567 })
+            {
+                TxFrameCost read;
+                try
+                {
+                    TxCallbackRate.SetUnsharedFrameCost(cost, note);
+                    read = TxCallbackRate.FrameCost;
+                }
+                finally { TxCallbackRate.SetUnsharedFrameCost(null, ""); }
+                foreach (string reason in new[]
+                {
+                    TxCallbackRate.Decide(null, read, Verdict(true), Now).Reason,
+                    TxCallbackRate.ShouldTry(null, read, cost > TxCallbackRate.CostBudgetNanos ? null : Verdict(true), Now, TxCallbackRate.Shipped, false, false, false, true).Reason,
+                })
+                    foreach (string giveaway in new[] { "7654", "1234", "microseconds", "budget", "qualify", "fit" })
+                        Assert.DoesNotContain(giveaway, reason, StringComparison.Ordinal);
+                Assert.Contains(note, TxCallbackRate.Decide(null, read, Verdict(true), Now).Reason, StringComparison.Ordinal);
             }
         }
 

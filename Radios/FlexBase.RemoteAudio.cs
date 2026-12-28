@@ -230,7 +230,7 @@ namespace Radios
                 var capture = ExpectedTxCapture(OpusTxSampleRateSetting);
                 var verdict = TxCallbackRate.Store?.Find(capture, TxCallbackRate.Fast);
                 var decision = TxCallbackRate.Decide(JJPortaudio.AudioBuffering.ConfiguredTxCallbacksPerSecond(),
-                    TxCallbackRate.HelperFrameCostP99Nanos, verdict, DateTime.UtcNow);
+                    TxCallbackRate.FrameCost, verdict, DateTime.UtcNow);
                 TxAudioCallbacksPerSecond = decision.CallbacksPerSecond;
                 _txCallbackRateThisStream = TxAudioCallbacksPerSecond;
                 TxCallbackRate.CurrentCapture = capture;

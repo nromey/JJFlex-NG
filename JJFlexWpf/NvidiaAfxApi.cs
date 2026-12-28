@@ -12,6 +12,13 @@ namespace JJFlexWpf
     /// rather than imports, so a test hands the engine a pretend one and never
     /// loads the runtime. Every function returns a status, 0 for success.
     /// </summary>
+    /// <remarks>
+    /// <b>The runtime's own reset, NvAFX_Reset, is left out on purpose, so that
+    /// nobody can call it.</b> In runtime 1.6.1.2 it is faulty (seen on a real card,
+    /// 2026-12-28): each call answers success and makes the effect's delay a frame
+    /// longer for good, and after a few the process dies inside NvAFX_Run. Silence
+    /// through the effect does what a reset should (<see cref="NvidiaNoiseEngine"/>).
+    /// </remarks>
     internal sealed class NvidiaAfxApi
     {
         // Statuses worth telling apart.
@@ -48,7 +55,6 @@ namespace JJFlexWpf
         public required CreateEffect Create { get; init; }
         public required OnEffect Destroy { get; init; }
         public required OnEffect Load { get; init; }
-        public required OnEffect Reset { get; init; }
         public required SetText SetString { get; init; }
         public required SetWhole SetU32 { get; init; }
         public required GetWhole GetU32 { get; init; }
@@ -73,7 +79,6 @@ namespace JJFlexWpf
             Create = e.Bind<CreateEffect>("NvAFX_CreateEffect"),
             Destroy = e.Bind<OnEffect>("NvAFX_DestroyEffect"),
             Load = e.Bind<OnEffect>("NvAFX_Load"),
-            Reset = e.Bind<OnEffect>("NvAFX_Reset"),
             SetString = e.Bind<SetText>("NvAFX_SetString"),
             SetU32 = e.Bind<SetWhole>("NvAFX_SetU32"),
             GetU32 = e.Bind<GetWhole>("NvAFX_GetU32"),
