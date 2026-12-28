@@ -350,7 +350,6 @@ class Panel
             // states its consequence. Each is a sentence a person will want
             // once and hear for years.
             "NAME-IS-LONG SettingsDialog.xaml · Connects in a row before JJ Flexible takes the hint",
-            "NAME-IS-LONG SettingsDialog.xaml · PC audio when this radio connects, saved for this radio",
             "NAME-IS-LONG SettingsDialog.xaml · REM ON remote power jack when connecting to this radio",
             "NAME-IS-PROSE SettingsDialog.xaml · Radio to configure. Choose from known radios or type a seria…",
             "NAME-EXCEEDS-LABEL StaticIpControl.xaml · Apply the address mode and settings to the radio",

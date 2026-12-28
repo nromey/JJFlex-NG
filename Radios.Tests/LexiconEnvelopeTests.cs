@@ -5086,6 +5086,14 @@ namespace Radios.Tests
                 "settings.audio.pc_audio_choose_radio_help",
                 "settings.audio.pc_audio_no_radio",
                 "settings.audio.pc_audio_next_pending",
+                // The connected status line, by outcome (#694 words, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "settings.audio.pc_audio_next_remember_on",
+                "settings.audio.pc_audio_next_remember_off",
+                "settings.audio.pc_audio_next_automatic",
+                "settings.audio.pc_audio_next_every_connect_on",
+                "settings.audio.pc_audio_next_every_connect_off",
+                "settings.audio.pc_audio_next_unavailable",
                 // Repair round 1 (2026-12-18): a PC audio choice on the Audio
                 // tab whose save was refused. DRAFT.
                 "settings.audio.pc_audio_mode_not_saved",

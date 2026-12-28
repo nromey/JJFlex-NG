@@ -235,7 +235,7 @@ public sealed class PcAudioChoiceEditsTests
         string clause = m.SummaryClause(A, back);
         Assert.Equal(Lexicon.Get("settings.profile.describe_pc_audio_on_then_left",
             ("unsaved", Lexicon.Get("settings.profile.describe_pc_audio_not_saved"))), clause);
-        Assert.Contains("on when it connects", clause, StringComparison.Ordinal);
+        Assert.Contains("turn on at the next connection", clause, StringComparison.Ordinal);
         Assert.Contains("not saved yet", clause, StringComparison.Ordinal);
         // As saved: no "not saved yet".
         Assert.Equal(Lexicon.Get("settings.profile.describe_pc_audio_off_then_left", ("unsaved", "")),
@@ -405,7 +405,7 @@ public sealed class PcAudioChoiceEditsTests
         Assert.Null(said.Spoken);
         Assert.StartsWith(Lexicon.Get("settings.commit.some_items_wait_lead"), said.Advisory!, StringComparison.Ordinal);
         Assert.Contains(Note(PcAudioConnectOutcome.OffThenAsLeft), said.Advisory!, StringComparison.Ordinal);
-        Assert.Contains("when it next connects", said.Advisory!, StringComparison.Ordinal);
+        Assert.Contains("at the next connection", said.Advisory!, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -443,8 +443,9 @@ public sealed class PcAudioChoiceEditsTests
         foreach (var o in new[] { PcAudioConnectOutcome.OnThenAsLeft, PcAudioConnectOutcome.OffThenAsLeft,
                      PcAudioConnectOutcome.AlwaysOn, PcAudioConnectOutcome.AlwaysOff })
         {
-            Assert.StartsWith("K5NER FLEX-8600: ", Note(o), StringComparison.Ordinal);
-            Assert.Contains("next connect", Note(o), StringComparison.Ordinal);
+            Assert.Contains("K5NER FLEX-8600", Note(o), StringComparison.Ordinal);
+            bool always = o is PcAudioConnectOutcome.AlwaysOn or PcAudioConnectOutcome.AlwaysOff;
+            Assert.Contains(always ? "at every connection" : "at the next connection", Note(o), StringComparison.Ordinal);
         }
     }
 }

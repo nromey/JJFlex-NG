@@ -442,6 +442,7 @@ Radios.Tests.OwnReleaseInventoryTests : transmit-safety
 Radios.Tests.PaTemperatureSpanTests : alarms-and-meters
 Radios.Tests.PacedSpeechDeliveryTests : speech-and-sounds
 Radios.Tests.PanConfigUnreadableTests : connecting
+Radios.Tests.PcAudioConnectChoiceTests : receive-audio
 Radios.Tests.PcMicHealerOwnershipTests : alone-busy
 Radios.Tests.PendingChoiceTargetTests : takes-and-recordings
 Radios.Tests.PendingOverwriteChoiceTests : takes-and-recordings

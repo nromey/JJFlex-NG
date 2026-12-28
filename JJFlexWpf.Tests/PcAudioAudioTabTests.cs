@@ -185,9 +185,11 @@ public sealed class PcAudioAudioTabTests
     /// said what the saved Always off does, beside a combo saying Always on.
     /// </summary>
     [Theory]
-    [InlineData(PcAudioConnectOutcome.AlwaysOff, PcAudioConnectOutcome.AlwaysOn, "settings.audio.pc_audio_next_always_on", "settings.audio.pc_audio_next_always_off")]
-    [InlineData(PcAudioConnectOutcome.AlwaysOn, PcAudioConnectOutcome.OffThenAsLeft, "settings.audio.pc_audio_next_remember", "settings.audio.pc_audio_next_always_on")]
-    [InlineData(PcAudioConnectOutcome.OnThenAsLeft, PcAudioConnectOutcome.AlwaysOff, "settings.audio.pc_audio_next_always_off", "settings.audio.pc_audio_next_remember")]
+    [InlineData(PcAudioConnectOutcome.AlwaysOff, PcAudioConnectOutcome.AlwaysOn, "settings.audio.pc_audio_next_every_connect_on", "settings.audio.pc_audio_next_every_connect_off")]
+    [InlineData(PcAudioConnectOutcome.AlwaysOn, PcAudioConnectOutcome.OffThenAsLeft, "settings.audio.pc_audio_next_remember_off", "settings.audio.pc_audio_next_every_connect_on")]
+    [InlineData(PcAudioConnectOutcome.OnThenAsLeft, PcAudioConnectOutcome.AlwaysOff, "settings.audio.pc_audio_next_every_connect_off", "settings.audio.pc_audio_next_remember_on")]
+    [InlineData(PcAudioConnectOutcome.OffThenAsLeft, PcAudioConnectOutcome.OnThenAsLeft, "settings.audio.pc_audio_next_remember_on", "settings.audio.pc_audio_next_remember_off")]
+    [InlineData(PcAudioConnectOutcome.NotChosenYet, PcAudioConnectOutcome.OffThenAsLeft, "settings.audio.pc_audio_next_remember_off", "settings.audio.pc_audio_next_automatic")]
     public void The_Audio_status_says_what_the_pending_choice_the_combo_shows_would_do(
         PcAudioConnectOutcome saved, PcAudioConnectOutcome pending, string says, string notSays) => OnSta(() =>
     {
@@ -198,23 +200,82 @@ public sealed class PcAudioAudioTabTests
         tab.PerRadioChoose(pending);
         tab.AudioTabShown();
         Assert.Equal((int)PcAudioConnectChoice.ModeOf(pending), tab.AudioCombo.SelectedIndex);
-        Assert.Contains(Lexicon.Get(says).Trim(), tab.Status.Text);
-        Assert.DoesNotContain(Lexicon.Get(notSays).Trim(), tab.Status.Text);
+        Assert.Contains(Next(says), tab.Status.Text);
+        Assert.DoesNotContain(Next(notSays), tab.Status.Text);
         Assert.Contains(Pending, tab.Status.Text);                                   // and that it is not saved yet
     });
 
-    /// <summary>Control: with nothing pending the status line says what the saved choice
-    /// does, and says nothing about a change.</summary>
+    /// <summary>With nothing pending the status line says what the saved choice will ask
+    /// for at the next connection, whatever PC audio is doing now: a remembered on, a
+    /// remembered off and nothing remembered are three sentences, though the combo shows
+    /// one item for all three. Nothing is said about a change.</summary>
+    [Theory]
+    [InlineData(PcAudioConnectOutcome.OnThenAsLeft, "settings.audio.pc_audio_next_remember_on")]
+    [InlineData(PcAudioConnectOutcome.OffThenAsLeft, "settings.audio.pc_audio_next_remember_off")]
+    [InlineData(PcAudioConnectOutcome.NotChosenYet, "settings.audio.pc_audio_next_automatic")]
+    [InlineData(PcAudioConnectOutcome.AlwaysOn, "settings.audio.pc_audio_next_every_connect_on")]
+    [InlineData(PcAudioConnectOutcome.AlwaysOff, "settings.audio.pc_audio_next_every_connect_off")]
+    public void With_nothing_pending_the_Audio_status_says_what_the_saved_choice_will_ask_for(
+        PcAudioConnectOutcome saved, string says) => OnSta(() =>
+    {
+        foreach (bool on in new[] { false, true })
+        {
+            string a = Serial();
+            Seed(a, saved);
+            var tab = Tab.Open(a, pcAudioOn: on);
+
+            Assert.Equal((int)PcAudioConnectChoice.ModeOf(saved), tab.AudioCombo.SelectedIndex);
+            Assert.StartsWith(Lexicon.Get(on ? "settings.audio.pc_audio_on" : "settings.audio.pc_audio_off"), tab.Status.Text);
+            Assert.EndsWith(Next(says), tab.Status.Text);
+            Assert.DoesNotContain(Pending, tab.Status.Text);
+        }
+    });
+
+    /// <summary>A settings file that cannot be read leaves defaults, which are not a
+    /// saved choice: the status line says the setting is unavailable, until a choice is
+    /// made on Per-radio settings.</summary>
     [Fact]
-    public void Control_with_nothing_pending_the_Audio_status_says_what_the_saved_choice_does() => OnSta(() =>
+    public void An_unreadable_file_is_said_as_unavailable_and_a_pending_choice_as_itself() => OnSta(() =>
     {
         string a = Serial();
-        Seed(a, PcAudioConnectOutcome.AlwaysOff);
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        File.WriteAllText(ConfigFile(a), "not a settings file");
         var tab = Tab.Open(a, pcAudioOn: false);
+        Assert.EndsWith(Next("settings.audio.pc_audio_next_unavailable"), tab.Status.Text);
 
-        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOff, tab.AudioCombo.SelectedIndex);
-        Assert.Contains(Lexicon.Get("settings.audio.pc_audio_next_always_off").Trim(), tab.Status.Text);
-        Assert.DoesNotContain(Pending, tab.Status.Text);
+        tab.PerRadioChoose(PcAudioConnectOutcome.OnThenAsLeft);
+        tab.AudioTabShown();
+        Assert.Contains(Next("settings.audio.pc_audio_next_remember_on"), tab.Status.Text);
+        Assert.Contains(Pending, tab.Status.Text);
+    });
+
+    /// <summary>The radio drops while Settings is open, and the Audio tab is shown again:
+    /// the checkbox and the combo are gone, the button to Per-radio settings is there and
+    /// the status line agrees. The radio comes back and the tab is shown again: the
+    /// checkbox shows what PC audio is doing.</summary>
+    [Fact]
+    public void Shown_again_after_the_radio_dropped_the_section_offers_the_button_and_after_it_returned_the_checkbox() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        var button = Get<Button>(tab.D, "PcAudioForARadioButton");
+        var panel = Get<StackPanel>(tab.D, "PcAudioOnConnectPanel");
+        Assert.Equal((Visibility.Visible, Visibility.Collapsed, Visibility.Visible),
+            (tab.Check.Visibility, button.Visibility, panel.Visibility));
+
+        typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(tab.Rig, false);
+        tab.AudioTabShown();
+        Assert.Equal(Lexicon.Get("settings.audio.pc_audio_no_radio"), tab.Status.Text);
+        Assert.Equal((Visibility.Collapsed, Visibility.Visible, Visibility.Collapsed),
+            (tab.Check.Visibility, button.Visibility, panel.Visibility));
+
+        typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(tab.Rig, true);
+        tab.AudioTabShown();
+        Assert.Equal((Visibility.Visible, Visibility.Collapsed, Visibility.Visible),
+            (tab.Check.Visibility, button.Visibility, panel.Visibility));
+        Assert.True(tab.Check.IsEnabled);
+        Assert.True(tab.Check.IsChecked);
     });
 
     // ---------------------------------------------------------------- repair 4
@@ -440,6 +501,9 @@ public sealed class PcAudioAudioTabTests
     // ---------------------------------------------------------------- helpers
 
     private static string Pending => Lexicon.Get("settings.audio.pc_audio_next_pending").Trim();
+
+    /// <summary>What the status line says the next connection will ask for.</summary>
+    private static string Next(string key) => Lexicon.Get(key).Trim();
 
     private static string ModeNotSaved => Lexicon.Get("settings.audio.pc_audio_mode_not_saved");
 

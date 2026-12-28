@@ -131,15 +131,7 @@ namespace JJFlexWpf.Dialogs
                     FrontSpeakerMuteCheck.IsChecked = rig.FrontSpeakerMute;
                 }
 
-                PcAudioCheck.IsEnabled = connected;
-                PcAudioCheck.IsChecked = connected && rig!.PCAudio;
-
-                // With no radio there is no "this radio" (#694): the checkbox and
-                // the on-connect combo collapse (out of the tab order, house rule),
-                // and the button to Per-radio settings stands in their place.
-                PcAudioCheck.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
-                PcAudioForARadioButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
-
+                ShowPcAudioCheckOrButton();
                 RefreshPcAudioOnConnectCombo();
 
                 // App-level, so refreshed regardless of connection — another
@@ -211,6 +203,21 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
+        /// The live checkbox while a radio is connected; with none there is no "this
+        /// radio" (#694), so it collapses (out of the tab order, house rule) and the
+        /// button to Per-radio settings stands in its place.
+        /// </summary>
+        private void ShowPcAudioCheckOrButton()
+        {
+            var rig = _rig;
+            bool connected = rig != null && rig.IsConnected;
+            PcAudioCheck.IsEnabled = connected;
+            PcAudioCheck.IsChecked = connected && rig!.PCAudio;
+            PcAudioCheck.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+            PcAudioForARadioButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>
         /// The per-radio on-connect mode, for the connected radio only: keyed by
         /// serial, so shown only when a radio is connected. A Per-radio settings
         /// change pending for that radio is shown as its mode, and the status line
@@ -248,9 +255,15 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>The Audio tab is shown again: a Per-radio settings change made
-        /// since is shown here (#694).</summary>
-        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e) =>
+        /// since is shown here (#694), and so is a radio that connected or dropped
+        /// since, checkbox and button included, so the status line never describes a
+        /// connection the controls beside it do not. Nothing here has the focus yet;
+        /// a change of connection while the tab is showing moves nothing.</summary>
+        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e)
+        {
+            ShowPcAudioCheckOrButton();
             RefreshPcAudioOnAudioTab(reload: false);
+        }
 
         /// <summary>
         /// Repaint the Audio tab's PC audio combo and status line, with the combo's
@@ -303,18 +316,22 @@ namespace JJFlexWpf.Dialogs
             // change pending for this radio, said with the note that it is not saved
             // yet, else the saved one. Until then this read the saved mode while the
             // combo showed the pending one, so the two contradicted each other.
+            // The whole outcome, not only the combo's mode: "as I left it" is a
+            // remembered on, a remembered off or nothing remembered, and the checkbox
+            // above shows none of the three. A file that could not be read says
+            // nothing about the next connection; the defaults it left are not a choice.
             var pending = PendingPcAudioFor(_pcAudioRadioSerial);
-            var shown = pending is PcAudioConnectOutcome p
-                ? PcAudioConnectChoice.ModeOf(p)
-                : _pcAudioRadioCfg?.PcAudioOnConnect;
-            string next = shown switch
+            PcAudioConnectOutcome? shown = pending
+                ?? (_pcAudioRadioCfg is { ReadFailure: null } saved ? PcAudioConnectChoice.From(saved) : null);
+            string next = Lexicon.Get(shown switch
             {
-                PcAudioOnConnectModes.AlwaysOn =>
-                    Lexicon.Get("settings.audio.pc_audio_next_always_on"),
-                PcAudioOnConnectModes.AlwaysOff =>
-                    Lexicon.Get("settings.audio.pc_audio_next_always_off"),
-                _ => Lexicon.Get("settings.audio.pc_audio_next_remember"),
-            };
+                PcAudioConnectOutcome.OnThenAsLeft => "settings.audio.pc_audio_next_remember_on",
+                PcAudioConnectOutcome.OffThenAsLeft => "settings.audio.pc_audio_next_remember_off",
+                PcAudioConnectOutcome.NotChosenYet => "settings.audio.pc_audio_next_automatic",
+                PcAudioConnectOutcome.AlwaysOn => "settings.audio.pc_audio_next_every_connect_on",
+                PcAudioConnectOutcome.AlwaysOff => "settings.audio.pc_audio_next_every_connect_off",
+                _ => "settings.audio.pc_audio_next_unavailable",
+            });
             if (pending != null)
                 next += Lexicon.Get("settings.audio.pc_audio_next_pending");
             AudioDevicesDialog.SetStatusLine(PcAudioStatusText, now + next);

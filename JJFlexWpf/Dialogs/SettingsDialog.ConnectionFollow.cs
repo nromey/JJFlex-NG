@@ -38,8 +38,9 @@ namespace JJFlexWpf.Dialogs
     /// port-forward commit or any window this one owns (its confirmation, the
     /// device picker) is open. A deferred change is picked up by the next
     /// look. The Audio tab and the keyer speed are not refreshed here: the
-    /// keyer refresh rewrites the box and its own snapshot, and the Audio tab's
-    /// PC audio section is being rebuilt elsewhere.</para>
+    /// keyer refresh rewrites the box and its own snapshot, and the Audio tab
+    /// would take the control in use out from under the operator. Its PC audio
+    /// section shows the radio now current when the tab is next shown (#694).</para>
     /// </remarks>
     public partial class SettingsDialog
     {

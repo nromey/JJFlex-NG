@@ -217,6 +217,8 @@ JJFlexWpf.Tests.OwedReleaseIdentityTests : transmit-safety
 JJFlexWpf.Tests.OwedReleaseNewestTests : transmit-safety
 JJFlexWpf.Tests.OwnReleaseAtTheBytesTests : transmit-safety
 JJFlexWpf.Tests.ParametricEqualizerSurfaceTests : transmit-audio
+JJFlexWpf.Tests.PcAudioAudioTabTests : facts-and-settings
+JJFlexWpf.Tests.PcAudioChoiceEditsTests : facts-and-settings
 JJFlexWpf.Tests.PcDenoiseSlotTests : noise-engines
 JJFlexWpf.Tests.PendingOverwriteChoiceStoreTests : takes-and-recordings
 JJFlexWpf.Tests.PerChannelDenoiserBankTests : noise-engines
