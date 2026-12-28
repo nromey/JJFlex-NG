@@ -39,7 +39,6 @@ Radios.Tests.ListenbackRoundThreeTests.Start_records_the_confirmed_created_anten
 Radios.Tests.OffAirTakeRestoreOwnerTests.A_take_whose_start_is_rolled_back_holds_no_one_watt_claim : the app's fixed 5 second wait for a stream runs out
 Radios.Tests.PcMicHealerOwnershipTests.A_retry_still_going_after_five_seconds_says_so_once : it holds a lock past the app's fixed limit for it
 Radios.Tests.ReferenceEndSilenceTests.With_no_reference_the_Fixers_spoken_stage_runs_as_before : the app's limit for a key the stand-in radio never confirms runs out; the limit is fixed
-Radios.Tests.SendMonitorPutBackRaceTests.A_new_send_that_holds_while_the_old_put_back_waits_keeps_the_monitor_on_and_puts_it_back_itself : its trace listener holds a thread for 15 seconds that its own next step needs
 Radios.Tests.SliceRecorderSurfaceTests.A_success_reply_without_record_status_does_not_confirm_start : the app's wait for the recorder runs out twice; a test can shorten it
 Radios.Tests.SmartLinkAttemptWiringTests.A_local_auto_connects_Connected_waits_for_its_open_and_is_dropped_when_the_open_fails : the app's 5 second wait for a radio runs out
 Radios.Tests.SmartLinkDialMethodTests.No_handle_ends_the_attempt_and_records_it : the app's wait for a radio's handle runs out; a test can shorten it
