@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using Flex.Smoothlake.FlexLib;
 using JJFlexWpf.Controls;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
@@ -48,6 +49,8 @@ public sealed class SliceReleaseDoorsTests : IDisposable
             typeof(TuningDoorTargetTests.Station).GetMethod("Add", Any)!.Invoke(s, new object[] { 2, false, false, 7.150 });
         typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(s.Rig, rx);
         typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, tx);
+        for (int i = 0; i < s.Slices.Count; i++)   // and the radio agrees which one transmits
+            typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(s.Slices[i], i == tx);
         s.RunQueue();
         lock (s.R.Transport.Written) s.R.Transport.Written.Clear();
         var panel = new ScreenFieldsPanel();
@@ -87,6 +90,128 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         Assert.Equal(new[] { 0 }, Removed(s));
         Assert.Equal(1, s.Rig.RXVFO);
         Assert.Equal(1, s.Rig.TXVFO);
+    });
+
+    // ── never the transmit slice from under a transmission (repair 1) ──
+
+    private const string WhileTransmitting = "settings.slice.release_while_transmitting";
+
+    private static void Keyed(TuningDoorTargetTests.Station s, string how)
+    {
+        switch (how)
+        {
+            case "the radio transmits":
+                typeof(Radio).GetField("_interlockState", Any)!.SetValue(s.R.Radio, InterlockState.Transmitting);
+                break;
+            case "a key just asked for":
+                typeof(FlexBase).GetMethod("NoteTxKeyDownAdmitted", Any)!.Invoke(s.Rig, null);
+                break;
+            case "a tune asked for":
+                typeof(FlexBase).GetField("_tuneOnQueued", Any)!.SetValue(s.Rig, true);
+                break;
+            case "Morse going out":
+                typeof(FlexBase).GetMethod("NoteCwSending", Any)!.Invoke(s.Rig, null);
+                break;
+            default: throw new ArgumentException(how);
+        }
+    }
+
+    private static string[] Written(TuningDoorTargetTests.Station s)
+    {
+        s.RunQueue();
+        lock (s.R.Transport.Written) return s.R.Transport.Written.ToArray();
+    }
+
+    private static List<string> Comma(TuningDoorTargetTests.Station s, string door) =>
+        FrequencyRowRig.Said(() => typeof(FreqOutHandlers).GetMethod(door, Any)!.Invoke(s.Tuning, null));
+
+    [Theory]
+    [InlineData("the radio transmits")]
+    [InlineData("a key just asked for")]
+    [InlineData("a tune asked for")]
+    [InlineData("Morse going out")]
+    public void The_transmit_slice_is_not_released_in_an_over(string how) => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Keyed(s, how);
+        foreach (var said in new[] { Press(button), Comma(s, "ReleaseActiveSliceAndAnnounce") })
+        {
+            Assert.Equal(new[] { Lexicon.Get(WhileTransmitting) }, said);
+            Assert.Empty(Written(s));
+            Assert.Equal((0, 0, 3), (s.Rig.RXVFO, s.Rig.TXVFO, s.Rig.MyNumSlices));
+        }
+    });
+
+    /// <summary>The extras of A are B, which transmits, and C.</summary>
+    [Fact]
+    public void Nor_is_it_released_as_one_of_the_extras() => On(3, rx: 0, tx: 1, (s, _) =>
+    {
+        Keyed(s, "the radio transmits");
+        var panel = new ScreenFieldsPanel();
+        typeof(ScreenFieldsPanel).GetField("_rig", Any)!.SetValue(panel, s.Rig);
+        var all = ((StackPanel)panel.FindName("AudioContent")).Children.OfType<Button>()
+            .Single(b => (string?)b.Content == Lexicon.Get("audio.fields.release_all_button"));
+        foreach (var said in new[] { Press(all), Comma(s, "ReleaseAllExtraSlicesAndAnnounce") })
+        {
+            Assert.Equal(new[] { Lexicon.Get(WhileTransmitting) }, said);
+            Assert.Empty(Written(s));
+            Assert.Equal((0, 1, 3), (s.Rig.RXVFO, s.Rig.TXVFO, s.Rig.MyNumSlices));
+        }
+        Assert.False(s.Rig.ReleaseAllExtraSlices());   // asked inside too, for a door that forgets
+        Assert.Empty(Written(s));
+    });
+
+    /// <summary>In split the slice you listen on is not the one that transmits, and may go while it does.</summary>
+    [Fact]
+    public void The_slice_you_only_listen_on_may_go_in_an_over() => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Keyed(s, "the radio transmits");
+        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, Press(button));
+        Assert.Equal(new[] { 0 }, Removed(s));
+        Assert.Equal(1, s.Rig.TXVFO);
+    });
+
+    /// <summary>
+    /// The key comes after the press: before the radio was told anything, or
+    /// between the move of transmit and the removal. Either way the slice
+    /// stays, and since "released" has been said, so is this.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_key_between_the_press_and_the_radio_keeps_the_slice(bool beforeTransmitMoved) => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Press(button);
+        if (beforeTransmitMoved) Keyed(s, "the radio transmits");
+        else s.R.Transport.AfterWrite = wire => { if (wire.Contains(" tx=1", StringComparison.Ordinal)) Keyed(s, "the radio transmits"); };
+        var said = FrequencyRowRig.Said(() => Written(s));
+        Assert.Equal(new[] { Lexicon.Get(WhileTransmitting) }, said);
+        Assert.Empty(Removed(s));
+        Assert.Equal(beforeTransmitMoved ? 0 : 1, Written(s).Count(w => w.Contains(" tx=1", StringComparison.Ordinal)));
+        Assert.Equal(beforeTransmitMoved ? 0 : 1, s.Rig.TXVFO);   // our record is what the radio was told
+        Assert.Equal(3, s.Rig.MyNumSlices);
+    });
+
+    /// <summary>The queue takes nothing more, so nothing was asked: you are where you were, and transmit too.</summary>
+    [Fact]
+    public void A_release_refused_at_once_puts_receive_and_transmit_back() => On(3, rx: 1, tx: 1, (s, button) =>
+    {
+        object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(s.Rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, false);
+        Assert.Equal(new[] { Lexicon.Get("audio.fields.could_not_release_slice") }, Press(button));
+        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
+        Assert.Equal(new[] { Lexicon.Get("settings.slice.cannot_release") }, Comma(s, "ReleaseActiveSliceAndAnnounce"));
+        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>A connection that cannot transmit has no transmit slice to move.</summary>
+    [Fact]
+    public void With_no_transmit_only_receive_moves() => On(3, rx: 1, tx: 1, (s, button) =>
+    {
+        typeof(FlexBase).GetProperty(nameof(FlexBase.CanTransmit))!.GetSetMethod(true)!.Invoke(s.Rig, new object[] { false });
+        Press(button);
+        Assert.Equal((0, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
+        Assert.DoesNotContain(Written(s), w => w.Contains(" tx=", StringComparison.Ordinal));
+        Assert.Equal(new[] { 1 }, Removed(s));
     });
 
     [Fact]

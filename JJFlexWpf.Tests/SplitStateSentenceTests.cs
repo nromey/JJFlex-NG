@@ -203,7 +203,7 @@ public sealed class SplitStateSentenceTests : IDisposable
     public void Every_release_door_says_the_split_state_through_the_one_helper(string file, int doors)
     {
         string source = File.ReadAllText(Path.Combine(Root(), "JJFlexWpf", file));
-        int releases = Regex.Matches(source, @"ig\.(RemoveSlice|ReleaseAllExtraSlices)\(").Count;
+        int releases = Regex.Matches(source, @"ig\.(ReleaseActiveSlice|ReleaseAllExtraSlices)\(").Count;
         Assert.Equal(doors, releases);
         Assert.Equal(doors, Regex.Matches(source, @"SliceSentence\.Released\(").Count);
     }

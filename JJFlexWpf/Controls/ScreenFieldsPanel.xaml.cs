@@ -741,18 +741,15 @@ public partial class ScreenFieldsPanel : UserControl
             // (#1431); it let go the last one, whichever you were on. The slice
             // goes from our list only when the radio answers, so the count is
             // the one before, less this one.
-            int toRemove = _rig.RXVFO;
-            string letter = _rig.VFOToLetter(toRemove);
             bool wasSplit = _rig.IsSplit;
-            SliceReleasePlan.MoveOffBeforeRelease(_rig, toRemove);
-            if (_rig.RemoveSlice(toRemove))
+            var answer = _rig.ReleaseActiveSlice(out string letter);
+            if (answer == SliceReleaseAnswer.Asked)
                 ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get("settings.slice.released",
                     ("letter", letter), ("count", numSlices - 1)), wasSplit), VerbosityLevel.Terse);
+            else if (answer == SliceReleaseAnswer.WhileTransmitting)
+                FlexBase.SayReleaseRefusedWhileTransmitting();
             else
-            {
-                _rig.RXVFO = toRemove; // refused: you stay where you were, as with the comma key
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
-            }
         };
         AudioContent.Children.Add(_releaseSliceButton);
 
@@ -800,6 +797,11 @@ public partial class ScreenFieldsPanel : UserControl
             if (before <= 1)
             {
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.only_one_slice"), VerbosityLevel.Terse);
+                return;
+            }
+            if (_rig.ReleasingExtrasWouldHitTransmit)
+            {
+                FlexBase.SayReleaseRefusedWhileTransmitting();
                 return;
             }
             bool wasSplit = _rig.IsSplit;

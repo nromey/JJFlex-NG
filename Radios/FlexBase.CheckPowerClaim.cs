@@ -1823,7 +1823,10 @@ public partial class FlexBase
     /// when the queue runs; the pending record is cleared then, unless a newer
     /// one has replaced it.
     /// </summary>
-    private void QueueTransmitDesignation(Slice s, bool transmit, string route)
+    private void QueueTransmitDesignation(Slice s, bool transmit, string route) => QueueTransmitDesignationUnless(s, transmit, route, null);
+
+    /// <param name="refusedAtItsRun">Asked as the queue runs it; true sends nothing.</param>
+    private void QueueTransmitDesignationUnless(Slice s, bool transmit, string route, Func<bool>? refusedAtItsRun)
     {
         var mine = new PendingDesignation(s, transmit);
         Volatile.Write(ref _txDesignationPending, mine);
@@ -1833,7 +1836,7 @@ public partial class FlexBase
         void Clear() => Interlocked.CompareExchange(ref _txDesignationPending, null, mine);
         bool queued = q.Enqueue((FunctionDel)(() =>
         {
-            try { DesignateTransmitSlice(s, transmit, route); }
+            try { if (refusedAtItsRun?.Invoke() != true) DesignateTransmitSlice(s, transmit, route); }
             finally { Clear(); }
         }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice", Clear);
         if (!queued) Clear();

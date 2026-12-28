@@ -1438,6 +1438,8 @@
   "settings.slice.only_one_active": "Only one slice active",
   "settings.slice.owner_suffix": ", {owner}",
   "settings.slice.provisional_change_receipt": "Changes to the radio will not survive disconnect unless you save the profile.",
+  "_note_1431_release_while_transmitting": "WORDING PLACEHOLDER (junk box #1431). Said instead of releasing, at every door that releases a slice (Home's Release Slice and Release All Extra Slices buttons, the Slice and Operations menus, the comma keys), when the release would take away the transmit slice while the radio transmits or tunes, or a key or Morse message of ours is on its way. Nothing was changed. Also said once after 'Slice A released' in the rare case that a key came between the press and the radio being told: the slice is still there.",
+  "settings.slice.release_while_transmitting": { "text": "WORDING PLACEHOLDER: The transmit slice can't be released while the radio is transmitting.", "delivery": null },
   "settings.slice.released": "Slice {letter} released, {count} active",
   "settings.slice.released_extras_many": "Released {removed} extra slices, slice {keptLetter} active",
   "settings.slice.released_extras_one": "Released {removed} extra slice, slice {keptLetter} active",

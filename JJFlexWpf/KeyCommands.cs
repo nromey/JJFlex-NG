@@ -1739,6 +1739,11 @@ public partial class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
             return;
         }
+        if (rig.ReleasingExtrasWouldHitTransmit)
+        {
+            FlexBase.SayReleaseRefusedWhileTransmitting();
+            return;
+        }
         bool wasSplit = rig.IsSplit;
         if (rig.ReleaseAllExtraSlices())
         {

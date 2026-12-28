@@ -1465,6 +1465,12 @@ public partial class NativeMenuBar : IDisposable
         if (Rig == null) { SpeakNoRadio(); return; }
         int before = Rig.MyNumSlices;
         if (before <= 1) { SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.only_one_active")); return; }
+        if (Rig.ReleasingExtrasWouldHitTransmit)
+        {
+            SpeakAfterMenuClose(Radios.FlexBase.ReleaseWhileTransmittingRefusal, Radios.VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.Split);
+            return;
+        }
         bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
@@ -2658,29 +2664,27 @@ public partial class NativeMenuBar : IDisposable
                 AddWired(selSub, "Release Active Slice", () =>
                 {
                     if (Rig == null) { SpeakNoRadio(); return; }
-                    int toRemove = Rig.RXVFO;
                     if (Rig.MyNumSlices <= 1)
                     {
                         SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.cannot_release_last"));
                         return;
                     }
-                    if (SliceReleasePlan.MoveTo(toRemove, Rig.MyNumSlices) is int)
+                    var rig = Rig;
+                    int countBefore = rig.MyNumSlices;
+                    // #1123 (Sprint 49 Track H2, slice-mode round): the active
+                    // slice changes here, so the noise answer is held from the
+                    // click and joined to "Slice B released", as the Selection
+                    // rows do; it was said before that sentence and again after.
+                    var noiseAnswer = _window.Noise.HoldModeAnswer();
+                    bool wasSplit = rig.IsSplit;
+                    var answer = rig.ReleaseActiveSlice(out string removedLetter);
+                    SaySliceAfterMenuClose(answer switch
                     {
-                        var rig = Rig;
-                        string removedLetter = rig.VFOToLetter(toRemove);
-                        int countBefore = rig.MyNumSlices;
-                        // #1123 (Sprint 49 Track H2, slice-mode round): the active
-                        // slice changes here, so the noise answer is held from the
-                        // click and joined to "Slice B released", as the Selection
-                        // rows do; it was said before that sentence and again after.
-                        var noiseAnswer = _window.Noise.HoldModeAnswer();
-                        bool wasSplit = rig.IsSplit;
-                        SliceReleasePlan.MoveOffBeforeRelease(rig, toRemove);
-                        SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                            ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
-                                ("letter", removedLetter), ("count", countBefore - 1)), wasSplit)
-                            : Radios.Lexicon.Get("settings.slice.cannot_release_this"), rig, noiseAnswer);
-                    }
+                        Radios.SliceReleaseAnswer.Asked => SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
+                            ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
+                        Radios.SliceReleaseAnswer.WhileTransmitting => Radios.FlexBase.ReleaseWhileTransmittingRefusal,
+                        _ => Radios.Lexicon.Get("settings.slice.cannot_release_this"),
+                    }, rig, noiseAnswer);
                 });
             }
 

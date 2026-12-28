@@ -10423,30 +10423,34 @@ namespace Radios
         public int TXVFO
         {
             get { return _TXVFO; }
-            set
+            set { SetTransmitVFO(value, null); }
+        }
+
+        /// <param name="forRelease">The release this move is for, which asks again as it is sent (#1431).</param>
+        private void SetTransmitVFO(int value, TransmitMoveForRelease forRelease)
+        {
+            if (_TXVFO != value)
             {
-                if (_TXVFO != value)
+                // While an Audio Check holds the transmitter, moving the
+                // transmit slice is refused before anything records it
+                // (#1444, repair round eight).
+                if (ValidVFO(value) && VFOToSlice(value) is Slice moving
+                    && RefusedWhileCheckHolds("transmit-slice",
+                        new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
+                    return;
+                _TXVFO = value;
+                if (ValidVFO(value))
                 {
-                    // While an Audio Check holds the transmitter, moving the
-                    // transmit slice is refused before anything records it
-                    // (#1444, repair round eight).
-                    if (ValidVFO(value) && VFOToSlice(value) is Slice moving
-                        && RefusedWhileCheckHolds("transmit-slice",
-                            new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
-                        return;
-                    _TXVFO = value;
-                    if (ValidVFO(value))
-                    {
-                        // Capture at set time — see RXVFO. The old raw
-                        // mySlices[value] inside the lambda resolved the
-                        // position at queue-execution time, which could be a
-                        // different slice (or out of range) after churn.
-                        Slice s = VFOToSlice(value);
-                        // Through the one designation path (#1444, repair round
-                        // six): pending from now, noticed as it is sent.
-                        if (s != null) QueueTransmitDesignation(s, true, "the transmit slice designation");
-                        //await(() => { return (_TXVFO == value); }, 1000);
-                    }
+                    // Capture at set time — see RXVFO. The old raw
+                    // mySlices[value] inside the lambda resolved the
+                    // position at queue-execution time, which could be a
+                    // different slice (or out of range) after churn.
+                    Slice s = VFOToSlice(value);
+                    // Through the one designation path (#1444, repair round
+                    // six): pending from now, noticed as it is sent.
+                    if (s != null) QueueTransmitDesignationUnless(s, true, "the transmit slice designation",
+                        forRelease == null ? null : () => TransmitMoveRefusedAtItsRun(forRelease, s));
+                    //await(() => { return (_TXVFO == value); }, 1000);
                 }
             }
         }
@@ -11999,7 +12003,15 @@ namespace Radios
             // If TX is on a different slice from RX, move TX to the kept slice
             // so the old TX slice can be released along with the other extras.
             // The user ends up with a single-slice transceive configuration.
-            if (CanTransmit && (VFOToSlice(TXVFO) != keep)) TXVFO = SliceToVFO(keep);
+            // Never in, or just before, an over (#1431): nothing is changed then.
+            if (ReleasingExtrasWouldHitTransmit) return false;
+            Slice transmits = CanTransmit ? VFOToSlice(TXVFO) : null;
+            TransmitMoveForRelease move = null;
+            if (CanTransmit && transmits != keep)
+            {
+                if (transmits == null) TXVFO = SliceToVFO(keep);
+                else move = MoveTransmitForRelease(transmits, keep);
+            }
 
             // Snapshot the extras, then release each by object so no list
             // shift can retarget a removal.
@@ -12014,7 +12026,7 @@ namespace Radios
             bool released = false;
             foreach (Slice s in extras)
             {
-                if (RemoveSlice(s)) released = true;
+                if (RemoveSlice(s, s == transmits ? move : null)) released = true;
             }
             return released;
         }

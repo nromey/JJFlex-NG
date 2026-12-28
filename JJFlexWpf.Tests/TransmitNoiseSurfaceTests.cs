@@ -1939,7 +1939,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
             string body = menu.Substring(at, 2200);
             int hold = body.IndexOf("_window.Noise.HoldModeAnswer();", StringComparison.Ordinal);
             Assert.True(hold > 0, row + ": no hold");
-            Assert.True(hold < body.IndexOf("RemoveSlice(", StringComparison.Ordinal), row + ": the hold must be taken before the slice goes");
+            Assert.True(hold < body.IndexOf("ReleaseActiveSlice(", StringComparison.Ordinal), row + ": the hold must be taken before the slice goes");
             Assert.Contains("SaySliceAfterMenuClose(", body);
         }
     }

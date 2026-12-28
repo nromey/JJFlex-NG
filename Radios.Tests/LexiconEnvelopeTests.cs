@@ -1164,6 +1164,7 @@ namespace Radios.Tests
                 "settings.systemwide_keys.reset_help",               // Sprint 48 Track E, #307 Item 6
                 "settings.systemwide_keys.left_at_start",            // Junk box batch 38, #1578: placeholders for Codex to word
                 "settings.systemwide_keys.left_at_start_where",
+                "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
 
                 // #726, the capability gate, 2026-10-17. Classified rather
                 // than frozen because they were written here, not inherited

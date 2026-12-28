@@ -3078,7 +3078,6 @@ public class FreqOutHandlers
     private void ReleaseActiveSliceAndAnnounce()
     {
         if (Rig == null) return;
-        int vfo = Rig.RXVFO;
         if (Rig.MyNumSlices <= 1)
         {
             Radios.ScreenReaderOutput.Speak(
@@ -3086,36 +3085,22 @@ public class FreqOutHandlers
             return;
         }
 
-        int toRemove = vfo;
         int countBefore = Rig.MyNumSlices;
-        string removedLetter = Rig.VFOToLetter(toRemove);
-        // Find another slice to switch to
-        int switchTo = -1;
-        for (int i = 0; i < countBefore; i++)
-        {
-            if (i != toRemove)
-            {
-                switchTo = i;
-                break;
-            }
-        }
-        if (switchTo < 0) return;
-
         bool wasSplit = Rig.IsSplit;
-        // Move TX away from the slice being removed if needed
-        if (Rig.CanTransmit && toRemove == Rig.TXVFO)
-            Rig.TXVFO = switchTo;
-        Rig.RXVFO = switchTo;
-        if (Rig.RemoveSlice(toRemove))
+        var answer = Rig.ReleaseActiveSlice(out string removedLetter);
+        if (answer == SliceReleaseAnswer.Asked)
         {
             Radios.ScreenReaderOutput.Speak(
                 SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
                     ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
                 VerbosityLevel.Terse, true);
         }
+        else if (answer == SliceReleaseAnswer.WhileTransmitting)
+        {
+            FlexBase.SayReleaseRefusedWhileTransmitting();
+        }
         else
         {
-            Rig.RXVFO = toRemove; // revert
             Radios.ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, true);
         }
@@ -3131,6 +3116,7 @@ public class FreqOutHandlers
                 Lexicon.Get("settings.slice.only_one_active"), VerbosityLevel.Terse, interrupt: true);
             return;
         }
+        if (Rig.ReleasingExtrasWouldHitTransmit) { FlexBase.SayReleaseRefusedWhileTransmitting(); return; }
         bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
