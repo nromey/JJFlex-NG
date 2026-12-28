@@ -1120,17 +1120,22 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
     public async Task Removing_a_recording_slice_retires_its_state_subscription_and_warning()
     {
         using var c = new RadioCase();
-        typeof(FlexBase).GetProperty("SliceRecordWarningAfter", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(c.F.Rig, TimeSpan.FromMilliseconds(150));
         int warned = 0;
         c.F.Rig.SliceRecordingNearlyFull += _ => System.Threading.Interlocked.Increment(ref warned);
         Assert.True((await c.Pump(c.F.Rig.StartSliceRecordAsync(SliceRecorderTarget.ActiveSlice))).Success);
         var states = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
         var state = states[c.Tx]!;
+        // The warning keeps its ordinary time and is asked to come at once, after the
+        // removal. A short time here raced the start of the recording: on a busy
+        // computer the warning came first, and rightly.
+        var warning = (System.Threading.Timer)state.GetType().GetField("CapWarning", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(state)!;
         c.F.Vendor.Status("slice 1 in_use=0");
-        await Task.Delay(300);
-        Assert.Equal(0, warned);
         Assert.True(await WaitUntil(() => !states.Keys.Cast<object>().Any()));
+        bool stillArmed;
+        try { stillArmed = warning.Change(TimeSpan.Zero, System.Threading.Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { stillArmed = false; }
+        Assert.False(stillArmed);
+        Assert.Equal(0, warned);
         Assert.Empty(states.Keys.Cast<object>());
         Assert.False(c.F.Rig.IsSliceRecording(SliceRecorderTarget.Letter('B')));
         Assert.False(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.Letter('B')));
