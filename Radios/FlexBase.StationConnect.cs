@@ -561,21 +561,31 @@ namespace Radios
         /// differs from it and is raised as a genuine radio report.
         /// </summary>
         private static string SendRadioCommandWithReply(Radio radio, string command, Action<CommandReply> onReply) =>
-            SendRadioCommandWithReplyAs(radio, command, onReply, checksOwn: false);
+            SendRadioCommandWithReplyAs(radio, command, onReply, checksOwn: false, out _);
 
         /// <summary>
-        /// <see cref="SendRadioCommandWithReply"/> for an Audio Check's own write,
-        /// sent under its claim's authority (Sprint 49's merge into main;
-        /// <c>SendOrdinaryPowerWrite</c>): recorded, not noticed. The claim already
-        /// learned the value at the setter, and the noticed send's hold does not read
-        /// the authority the question at the bytes reads, so it refused the check's
-        /// own power before any byte.
+        /// <see cref="SendRadioCommandWithReply"/>, for the writers that need one
+        /// thing more of it: the three that keep a record of a power that may be on
+        /// the radio.
         /// </summary>
-        private static string SendCheckOwnCommandWithReply(Radio radio, string command, Action<CommandReply> onReply) =>
-            SendRadioCommandWithReplyAs(radio, command, onReply, checksOwn: true);
-
-        private static string SendRadioCommandWithReplyAs(Radio radio, string command, Action<CommandReply> onReply, bool checksOwn)
+        /// <param name="checksOwn">
+        /// An Audio Check's own write, sent under its claim's authority (Sprint 49's
+        /// merge into main; <c>SendOrdinaryPowerWrite</c>): recorded, not noticed. The
+        /// claim already learned the value at the setter, and the noticed send's hold
+        /// does not read the authority the question at the bytes reads, so it refused
+        /// the check's own power before any byte.
+        /// </param>
+        /// <param name="mayHaveGone">
+        /// Beside the reason, whether the command may still have reached the radio:
+        /// false when it was refused before any byte, true when sending THREW. A
+        /// throw does not prove that no byte went, so a writer that keeps a record
+        /// of what may be on the radio (the power writes) keeps it then. Every
+        /// other caller reads only the reason, as before.
+        /// </param>
+        private static string SendRadioCommandWithReplyAs(Radio radio, string command, Action<CommandReply> onReply, bool checksOwn,
+            out bool mayHaveGone)
         {
+            mayHaveGone = false;
             if (radio == null) return "no radio";
             if (string.IsNullOrWhiteSpace(command)) return "empty command";
             if (!radio.Connected) return "the radio's command transport is not connected";
@@ -599,6 +609,7 @@ namespace Radios
             }
             catch (Exception ex)
             {
+                mayHaveGone = true;
                 return "sending '" + command + "' threw: " + ex.Message;
             }
             // FlexLib returns 0 without sending when its transport is down; so

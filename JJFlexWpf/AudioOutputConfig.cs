@@ -12,7 +12,7 @@ namespace JJFlexWpf
     /// XML serialized per-operator following the same pattern as FilterPresets.
     /// </summary>
     [XmlRoot("AudioOutputConfig")]
-    public class AudioOutputConfig
+    public partial class AudioOutputConfig
     {
         /// <summary>NAudio device number for earcon output. -1 = Windows default.</summary>
         public int EarconDeviceNumber { get; set; } = -1;
@@ -241,8 +241,6 @@ namespace JJFlexWpf
         /// </summary>
         public Radios.ParametricEqSetup? ReceiveEq { get; set; }
 
-        private bool _radioProcessorOffWithCompressor = true;
-
         /// <summary>
         /// "Turn off the radio's speech processor while the compressor is on"
         /// (Sprint 49 Track CL, #1278; Noel 2026-11-23 20:42: "if we turn on
@@ -253,18 +251,14 @@ namespace JJFlexWpf
         /// handoff's own, per radio.
         /// </summary>
         /// <remarks>
-        /// Setting it (the serializer reading a file that has it, or the
-        /// operator's switch) also writes
-        /// <see cref="RadioProcessorOffWithCompressorInForce"/>, which is what
-        /// the handoff's tick reads. A file from before the setting existed
-        /// does not carry the element, so it never runs this setter and the
-        /// value in force stays at its default, on.
+        /// Setting it changes this config only. The handoff's tick reads
+        /// <see cref="RadioProcessorOffWithCompressorInForce"/>, which is written
+        /// where settings are loaded (<see cref="Load(string)"/>) and by the
+        /// operator's switch, and nowhere else: a save reads the file too, and
+        /// must not put the file's older value in force (#1445). A file from
+        /// before the setting existed reads as the default, on.
         /// </remarks>
-        public bool RadioProcessorOffWithCompressor
-        {
-            get => _radioProcessorOffWithCompressor;
-            set { _radioProcessorOffWithCompressor = value; RadioProcessorOffWithCompressorInForce = value; }
-        }
+        public bool RadioProcessorOffWithCompressor { get; set; } = true;
 
         private static volatile bool _radioProcessorOffInForce = true;
 
@@ -601,7 +595,7 @@ namespace JJFlexWpf
         /// </summary>
         public void TakeOperatorChoicesFrom(AudioOutputConfig root)
         {
-            if (root == null) return;
+            if (root == null || !MayTakeChoicesFrom(root)) return;
             FrequencyKeyReads = root.FrequencyKeyReads;
             TransmitElsewhereNotice = root.TransmitElsewhereNotice;
             FilterWidthUnits = root.FilterWidthUnits;   // #979
@@ -973,7 +967,7 @@ namespace JJFlexWpf
         /// <remarks>
         /// <para>
         /// <b>A string, not the enum, on purpose.</b> XmlSerializer throws on an
-        /// enum name it does not know, <see cref="ReadFrom"/> swallows the
+        /// enum name it does not know, <see cref="LookAt"/> swallows the
         /// exception, and <see cref="Load"/> then hands back a fresh config —
         /// so a preset added by a later build would, on a downgrade, silently
         /// reset every audio setting in this file. A string reaches
@@ -1072,38 +1066,6 @@ namespace JJFlexWpf
             return Path.Combine(canonicalDir, "Radios");
         }
 
-        private static AudioOutputConfig? ReadFrom(string path)
-        {
-            if (!File.Exists(path)) return null;
-            try
-            {
-                var serializer = new XmlSerializer(typeof(AudioOutputConfig));
-                using var stream = File.OpenRead(path);
-                var loaded = (AudioOutputConfig?)serializer.Deserialize(stream);
-
-                // Meter migration happens HERE rather than at the end of Load,
-                // so that the heal-forward path — which copies a legacy file to
-                // the canonical location — writes the migrated shape rather
-                // than immortalising the old one.
-                if (loaded != null)
-                {
-                    // Sprint 49 Track I: the live transmit choices' version 1 upgrade (S7, N1).
-                    loaded.TransmitNoise?.AfterLoad();
-                    MeterConfigMigration.Migrate(loaded);
-                    loaded.UpgradeCountdownDefaults();
-                }
-                return loaded;
-            }
-            catch (Exception ex)
-            {
-                // A corrupt copy must not shadow a good one, so this returns
-                // null and lets the caller fall through to the sibling rather
-                // than handing back defaults that look like real settings.
-                Trace.WriteLine($"AudioOutputConfig.ReadFrom({path}) failed: {ex.Message}");
-                return null;
-            }
-        }
-
         /// <summary>
         /// Read the config, bringing its meter settings forward to the current
         /// model on the way through. Every path out of here — a real file, a
@@ -1111,19 +1073,34 @@ namespace JJFlexWpf
         /// version-stamped, because a config that skipped the migration would
         /// be written back to disk still carrying legacy source keys.
         /// </summary>
-        public static AudioOutputConfig Load(string configDir) => Load(configDir, out _);
+        public static AudioOutputConfig Load(string configDir)
+        {
+            var config = Load(configDir, out bool unreadable, replaceDamaged: true);
+            if (config._readFromFile && !unreadable) RadioProcessorOffWithCompressorInForce = config.RadioProcessorOffWithCompressor;
+            config.PutBackLiveValuesOnceReadable();
+            return config;
+        }
 
         /// <summary>
         /// As <see cref="Load(string)"/>, and says whether a settings file exists that could not be read
-        /// (<paramref name="unreadable"/>): locked, cut short by another instance's write still in progress, or
-        /// corrupt. The config returned then is not what the disk holds (it is the defaults, or an older sibling
+        /// (<paramref name="unreadable"/>): locked, or damaged and not replaceable. A damaged one is dealt
+        /// with here, once, when <paramref name="replaceDamaged"/> says so: kept beside itself, replaced by the settings in use, and these are then ordinary
+        /// (<see cref="TakePlaceOfDamagedFile"/>). The config returned for an unreadable one is not what the disk holds (it is the defaults, or an older sibling
         /// copy), so its favourites are not known to be the list on disk (repair round five, Codex's fourth
         /// recheck: a locked file at Escape was read as an empty list).
         /// </summary>
-        private static AudioOutputConfig Load(string configDir, out bool unreadable)
+        /// <param name="replaceDamaged">False for the writers of one choice (<see cref="UpdateSaved"/>,
+        /// <see cref="WriteNoiseFavourites"/>): they leave a damaged file exactly as it is and say their choice was
+        /// not saved.</param>
+        private static AudioOutputConfig Load(string configDir, out bool unreadable, bool replaceDamaged = false)
         {
-            AudioOutputConfig config = LoadCore(configDir, out unreadable);
-            // Idempotent and version-guarded: ReadFrom has usually done this
+            lock (SavedFileGate) return LoadHoldingTheGate(configDir, out unreadable, replaceDamaged);
+        }
+
+        private static AudioOutputConfig LoadHoldingTheGate(string configDir, out bool unreadable, bool replaceDamaged)
+        {
+            AudioOutputConfig config = LoadCore(configDir, out StandIn? standsIn);
+            // Idempotent and version-guarded: LookAt has usually done this
             // already, and this call is what catches the default-construction
             // paths below.
             MeterConfigMigration.Migrate(config);
@@ -1131,7 +1108,14 @@ namespace JJFlexWpf
             // Last, so a config it saves already carries every migration above
             // (#1019, ruled S3: a saved receive RNNoise 0.8 moves to 0.9 once).
             string canonical = CanonicalDir(configDir);
-            ReceiveNoiseFloorMove.Apply(config, canonical, c =>
+            config._loadedFor = canonical;
+            if (replaceDamaged && standsIn is { Damaged: true } damaged && config.TakePlaceOfDamagedFile(canonical, damaged)) standsIn = null;
+            config._standIn = standsIn;
+            unreadable = standsIn != null;
+            // Not for settings that stand in for a file that could not be read:
+            // the move would save them, and its marker would then keep the
+            // operator's own file from ever being moved.
+            if (!unreadable) ReceiveNoiseFloorMove.Apply(config, canonical, c =>
             {
                 if (!c.WriteTo(canonical)) throw new IOException("the moved config could not be saved");
             });
@@ -1153,14 +1137,14 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The config as the files hold it. <paramref name="unreadable"/> is set when the file the result should
+        /// The config as the files hold it. <paramref name="standsIn"/> is set when the file the result should
         /// have come from exists and could not be read: the canonical copy (when no newer legacy copy was read and
-        /// healed forward), or the only copy. The fallbacks below are unchanged for every caller that does not ask;
-        /// only the favourites' one writer refuses to write over a file it could not read (repair round five).
+        /// healed forward), or the only copy. The result is then the older copy or the defaults, and it remembers
+        /// so: no save may put it over that file, unless <see cref="Load(string)"/> keeps and replaces a damaged one.
         /// </summary>
-        private static AudioOutputConfig LoadCore(string configDir, out bool unreadable)
+        private static AudioOutputConfig LoadCore(string configDir, out StandIn? standsIn)
         {
-            unreadable = false;
+            standsIn = null;
             string canonicalDir = CanonicalDir(configDir);
             string path = Path.Combine(canonicalDir, FileName);
             string? legDir = LegacyDir(canonicalDir);
@@ -1182,42 +1166,31 @@ namespace JJFlexWpf
                 DateTime there = File.GetLastWriteTimeUtc(legPath!);
                 if (there > here)
                 {
-                    var fromLegacy = ReadFrom(legPath!);
-                    if (fromLegacy != null)
+                    if (LookAt(legPath!, out var fromLegacy) == SavedFile.Readable)
                     {
                         Trace.WriteLine("AudioOutputConfig.Load: legacy copy is newer, migrating "
                             + legPath + " forward to " + path);
-                        fromLegacy.WriteTo(canonicalDir);
+                        fromLegacy!.WriteTo(canonicalDir);
                         return fromLegacy;
                     }
-                    var canonical = ReadFrom(path);
-                    unreadable = canonical == null;
-                    return canonical ?? new AudioOutputConfig();
+                    return ReadOrStandIn(path, canonicalDir, null, out standsIn);
                 }
-                var newest = ReadFrom(path);
-                if (newest != null) return newest;
-                unreadable = true;   // an older legacy copy may stand in, but it is not what the canonical file holds
-                return ReadFrom(legPath!) ?? new AudioOutputConfig();
+                // An older legacy copy may stand in, but it is not what the canonical file holds.
+                return ReadOrStandIn(path, canonicalDir, legPath, out standsIn);
             }
 
-            if (canonicalExists)
-            {
-                var only = ReadFrom(path);
-                unreadable = only == null;
-                return only ?? new AudioOutputConfig();
-            }
+            if (canonicalExists) return ReadOrStandIn(path, canonicalDir, null, out standsIn);
 
             if (legacyExists)
             {
-                var fromLegacy = ReadFrom(legPath!);
-                if (fromLegacy != null)
+                var fromLegacy = ReadOrStandIn(legPath!, canonicalDir, null, out standsIn);
+                if (standsIn == null)
                 {
                     Trace.WriteLine("AudioOutputConfig.Load: only the legacy copy exists, migrating "
                         + legPath + " forward to " + path);
                     fromLegacy.WriteTo(canonicalDir);
-                    return fromLegacy;
                 }
-                unreadable = true;
+                return fromLegacy;
             }
             return new AudioOutputConfig();
         }
@@ -1240,9 +1213,23 @@ namespace JJFlexWpf
         /// live and CwNotificationsEnabled is set in time for AS to fire at
         /// connect-start.</para>
         /// </remarks>
-        public static void PersistUserScope(AudioOutputConfig chosen, string rootConfigDir)
+        /// <returns>Whether they were saved. <paramref name="chosen"/> remembers a
+        /// refusal (<see cref="TakeSaveRefused"/>); a save that lands settles an earlier
+        /// one, since this carries every setting Settings edits.</returns>
+        public static bool PersistUserScope(AudioOutputConfig chosen, string rootConfigDir)
         {
-            var rootConfig = Load(rootConfigDir);
+            bool saved = PersistUserScopeCore(chosen, rootConfigDir);
+            chosen._saveRefused = !saved;
+            return saved;
+        }
+
+        private static bool PersistUserScopeCore(AudioOutputConfig chosen, string rootConfigDir)
+        {
+            // Settings that stand in for a file which can be read again are not the
+            // operator's: none of them goes into it, by this road either.
+            if (!chosen.MaySave()) return false;
+            var rootConfig = Load(rootConfigDir, out _, replaceDamaged: true);   // part of a save, so nothing is put in force
+            BetweenReadAndWriteForTests?.Invoke();
             rootConfig.TuningHash = chosen.TuningHash;
             rootConfig.TypingSound = chosen.TypingSound;
             rootConfig.CwNotificationsEnabled = chosen.CwNotificationsEnabled;
@@ -1308,25 +1295,57 @@ namespace JJFlexWpf
             // with went back over one another instance had changed since. They have
             // one writer, and Settings reaches it through CommitSettingsFavourites,
             // only when Settings itself changed the list.
-            rootConfig.Save(rootConfigDir);
+            return rootConfig.Save(rootConfigDir);
         }
 
-        public void Save(string configDir)
+        /// <summary>Save these settings. False when they did not reach the file, which is then as it was.</summary>
+        public bool Save(string configDir)
         {
             // Canonical root only. The legacy Radios\ copy is deliberately
             // NOT refreshed: it exists solely so the previous release still
             // has something to read on a downgrade, and Load ignores it once
             // the canonical copy is newer.
-            WriteTo(CanonicalDir(configDir));
+            bool saved = WriteTo(CanonicalDir(configDir));
+            if (!saved) _saveRefused = true;
+            return saved;
         }
 
-        private bool WriteTo(string configDir, bool writesPendingSliceOverwriteWarning = false, bool writesNoiseFavourites = false)
+        /// <summary>
+        /// Every save of the settings file ends here. The new file is written beside
+        /// the old one and swapped in, so a save cut short leaves the old file whole.
+        /// </summary>
+        /// <remarks>
+        /// Three states of the file on disk, and three answers. It cannot be opened:
+        /// nothing is written. It opened and could not be understood: it is kept beside
+        /// the new one under another name (<see cref="KeepDamagedFile"/>), and then the
+        /// save goes on. It reads, or there is none: an ordinary save. Settings loaded
+        /// while the file could not be read ask first whether they may be saved at all
+        /// (<see cref="MaySave"/>).
+        /// </remarks>
+        /// <param name="onlyOver">Write only while the file is still this; for the load
+        /// that found it damaged, so another program's repair is never written over.</param>
+        private bool WriteTo(string configDir, bool writesPendingSliceOverwriteWarning = false, bool writesNoiseFavourites = false,
+            SavedFile? onlyOver = null)
         {
+            string? kept = null;
             lock (SavedFileGate)   // never between another save's read and its write
             try
             {
                 Directory.CreateDirectory(configDir);
                 string path = Path.Combine(configDir, FileName);
+                if (!MaySave()) return false;
+                var onDisk = LookAt(path, out _);
+                if (onDisk == SavedFile.Locked)
+                {
+                    Trace.WriteLine("AudioOutputConfig: not saved; the settings file could not be opened, so it was left as it is: " + path);
+                    return false;
+                }
+                if (onlyOver is { } expected && onDisk != expected)
+                {
+                    Trace.WriteLine("AudioOutputConfig: not replaced; the settings file changed since it was read: " + path);
+                    return false;
+                }
+                if (onDisk == SavedFile.Damaged) kept = KeepDamagedFile(path);
                 // The waiting overwrite-warning choice has one writer (see the
                 // property). Every other save keeps what the file holds.
                 if (!writesPendingSliceOverwriteWarning && PendingSliceOverwriteWarningOnDisk(path) is var (held, heldFor))
@@ -1353,8 +1372,8 @@ namespace JJFlexWpf
                 var serializer = new XmlSerializer(typeof(AudioOutputConfig));
                 if (keptFavourites == null)
                 {
-                    using var stream = File.Create(path);
-                    serializer.Serialize(stream, this);
+                    Radios.AtomicFile.Write(path, stream => serializer.Serialize(stream, this));
+                    _standIn = null;   // these settings are the file now
                     return true;
                 }
                 var doc = new XDocument();
@@ -1362,11 +1381,14 @@ namespace JJFlexWpf
                 var mine = doc.Root?.Element(nameof(NoiseFavourites));
                 if (mine != null) mine.ReplaceWith(new XElement(keptFavourites));
                 else doc.Root?.Add(new XElement(keptFavourites));
-                doc.Save(path);
+                Radios.AtomicFile.Write(path, stream => doc.Save(stream));
+                _standIn = null;
                 return true;
             }
             catch (Exception ex)
             {
+                // The damaged file is still in its place, so the copy made of it goes.
+                if (kept != null) try { File.Delete(kept); } catch { }
                 Trace.WriteLine($"AudioOutputConfig.Save({configDir}) failed: {ex.Message}");
                 return false;
             }
@@ -1670,7 +1692,7 @@ namespace JJFlexWpf
             else
                 MeterToneEngine.ApplyPreset(MeterPreset ?? "RX Monitor");
 
-            EngineHoldsSavedConfig = true;
+            NoteEngineApplied();
         }
 
         /// <summary>
@@ -1721,6 +1743,7 @@ namespace JJFlexWpf
             // corrupted file falls back to the default rather than opening a
             // stream the codec cannot follow.
             Radios.FlexBase.OpusTxSampleRateSetting = (uint)OpusTxSampleRate;
+            NoteLiveValuesApplied();
         }
 
         /// <summary>
@@ -1861,7 +1884,7 @@ namespace JJFlexWpf
             string dir = CanonicalDir(configDir);
             string path = Path.Combine(dir, FileName);
             if (!File.Exists(path) && LegacyDir(dir) is { } older) path = Path.Combine(older, FileName);
-            if (!File.Exists(path) || ReadFrom(path) != null) return false;
+            if (LookAt(path, out _) is SavedFile.Missing or SavedFile.Readable) return false;
             Trace.WriteLine("AudioOutputConfig: the choice was not saved; the settings file could not be read, so it was left as it is: " + path);
             return true;
         }

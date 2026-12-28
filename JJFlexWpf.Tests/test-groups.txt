@@ -98,6 +98,7 @@ JJFlexWpf.Tests.EngineLatencyTests : noise-engines
 JJFlexWpf.Tests.EngineSpeedDeliveryTests : noise-helper
 JJFlexWpf.Tests.EngineSpeedTestTests : noise-helper
 JJFlexWpf.Tests.EngineSwitchCueTests : noise-engines
+JJFlexWpf.Tests.EqualizerEditorButtonsSpeakTests : needs-a-window
 JJFlexWpf.Tests.EscapeClosingOwnershipTests : keys-and-tuning
 JJFlexWpf.Tests.EscapeKillHeldKeyTests : transmit-safety
 JJFlexWpf.Tests.ExpanderFloorPolicyTests : transmit-audio
@@ -272,6 +273,7 @@ JJFlexWpf.Tests.RxContentClassifierTests : noise-engines
 JJFlexWpf.Tests.RxDuckTimingTests : needs-a-window
 JJFlexWpf.Tests.SafetyStopsDropTheTuneCarrierTests : transmit-safety
 JJFlexWpf.Tests.SameFileStopSaidOnceTests : check-your-audio
+JJFlexWpf.Tests.SavedAudioSettingsFileTests : facts-and-settings
 JJFlexWpf.Tests.SendKeyedAlwaysGetsItsTimerTests : transmit-safety
 JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio

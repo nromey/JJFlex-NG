@@ -5117,6 +5117,13 @@ namespace Radios.Tests
                 // An audio choice that could not be saved (#1380, 2026-12-28).
                 // WORDING PLACEHOLDER.
                 "settings.audio.choice_not_saved",
+                // Settings' OK or Apply could not write them (#1445, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.settings_not_saved",
+                // The audio settings file was damaged at start (#1445, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "connect.startup.audio_settings_damaged_defaults",
+                "connect.startup.audio_settings_damaged_older_copy",
                 // The diagnostic log stopping at a limit (#1471, 2026-12-28).
                 // WORDING PLACEHOLDERS.
                 "logging.recording.health.limit_reason_size",

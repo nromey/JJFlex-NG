@@ -298,14 +298,22 @@ public partial class FlexBase
         string command = write.RestoreCommand;
         string cachedBefore = Listenback.FlexLibRestoreCache.Read(radio, write);
         var ticket = PowerWriteGoingOut(write);
-        string refusal = SendRadioCommandWithReply(radio, command, r =>
+        string refusal = SendRadioCommandWithReplyAs(radio, command, r =>
         {
             if (r.Acknowledged) { NoteRadioTookPower(write, ticket); AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who); }
             else NotePowerWriteAnswered(ticket);
             replies.Observe(command, r, null);
             reply.TrySetResult(r);
-        });
-        if (refusal != null) { NotePowerWriteAnswered(ticket); replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
+        }, checksOwn: false, out bool mayHaveGone);
+        // A send that threw may have reached the radio: its power stays counted as
+        // possibly on it until its own late answer or a newer write. The restore is
+        // told it was not confirmed either way, so a throw is never a restore done.
+        if (refusal != null && !mayHaveGone) NotePowerWriteAnswered(ticket);
+        if (refusal != null)
+        {
+            replies.NotSent(command, refusal, mayHaveGone);
+            replies.Observe(command, null, WriteNotSent(command, refusal, mayHaveGone));
+        }
         else replies.Sent(command, reply.Task);
     }
 
@@ -340,7 +348,7 @@ public partial class FlexBase
         /// the power the backstop reads, where the radio last reported it until
         /// the radio accepts the write. <paramref name="observer"/> is told of each
         /// write's outcome as it happens, on the thread that delivers it: the
-        /// command, then the reply, or null and why it was not sent.
+        /// command, then the reply, or null and <see cref="WriteNotSent"/>'s words.
         /// </summary>
         internal static RestoreWriteReplies OpenForHold(Action<string, StationConnect.CommandReply, string> observer) =>
             new("Transmit hold") { _observer = observer };
@@ -375,7 +383,7 @@ public partial class FlexBase
             try { done?.Invoke(); }
             catch (Exception ex) { Tracing.TraceLine("Check restore: an on-done action threw: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
         }
-        internal void NotSent(string command, string why) { lock (_gate) _notSent ??= "'" + command + "' was not sent: " + why; }
+        internal void NotSent(string command, string why, bool mayHaveGone = false) { lock (_gate) _notSent ??= WriteNotSent(command, why, mayHaveGone); }
 
         /// <summary>Null when every write was sent and the radio acknowledged each; otherwise the first reason it was not.</summary>
         /// <param name="alreadySet">Asked of a reply that is not success (#1444,
@@ -402,6 +410,10 @@ public partial class FlexBase
             return null;
         }
     }
+
+    /// <summary>The trace words for a write that was refused before it went, or whose send threw and may have gone anyway (#1481).</summary>
+    private static string WriteNotSent(string command, string why, bool mayHaveGone) =>
+        "'" + command + (mayHaveGone ? "' may not have been sent: " : "' was not sent: ") + why;
 
     /// <summary>The trace words for a write the radio never answered; shared by the put-back and the check's own restores.</summary>
     private static string WriteNotAnswered(string command) => "'" + command + "' went out and the radio did not answer it";

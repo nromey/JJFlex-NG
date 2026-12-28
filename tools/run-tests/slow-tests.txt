@@ -13,6 +13,7 @@ JJFlexWpf.Tests.CapturedNoiseWolaTests.ItsDelayIs480WithAProfileAndWithout : rea
 JJFlexWpf.Tests.ChainAuditionHostIsolationTests.A_helper_crash_in_the_audition_leaves_the_live_engine_alone_and_on_a_shared_host_it_does_not : real helper processes, started, crashed and started again
 JJFlexWpf.Tests.HelperLifecycleTests.A_slow_reader_under_a_settings_flood_never_brings_the_reply_limit_near : it floods a real second process, and the length is what makes the flood
 JJFlexWpf.Tests.LockSafetyHoldTests.After_five_seconds_the_press_keys_as_normal : it waits the real five seconds, once
+JJFlexWpf.Tests.NoiseFavouritesSharedTests.Escape_puts_back_the_entry_list_exactly_after_every_sequence_of_up_to_four_layer_toggles : real work, thousands of real saves of the settings file, each flushed to the disk
 JJFlexWpf.Tests.PcDenoiseSlotTests.Real_native_engines_survive_repeated_background_swaps_and_disconnect : real work, real noise engines swapped again and again
 JJFlexWpf.Tests.SharedDelayFiguresTests.Every_receive_engine_s_delay_measured_and_the_shared_delay_per_family : real work, it measures every receive engine
 JJFlexWpf.Tests.TxLatchFadeMeasurementTests.The_default_latch_fade_is_the_shortest_that_measures_click_free : real work, it renders and measures many fades; it could be split
