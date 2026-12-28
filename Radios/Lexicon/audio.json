@@ -2901,6 +2901,7 @@
   "audio.clarity_suggest.failed": {"text": "JJ Clarity couldn't finish checking your recording.", "delivery": null},
   "audio.clarity_suggest.refused.no_take": {"text": "JJ Clarity needs an off-air take to suggest settings. Make one in the Check Your Audio tool and ask again.", "delivery": null},
   "audio.clarity_suggest.refused.not_playable": {"text": "JJ Clarity couldn't read your newest off-air take.", "delivery": null},
+  "audio.clarity_suggest.refused.no_clarity_settings": {"text": "WORDING PLACEHOLDER: This off-air take does not include the JJ Clarity settings used when it was recorded. Make a new off-air take in the Check Your Audio tool and ask again.", "delivery": null},
   "audio.clarity_suggest.refused.no_speech_render": {"text": "JJ Clarity couldn't check the speech in your newest off-air take. Make a new take in upper or lower sideband.", "delivery": null},
   "audio.clarity_suggest.refused.too_little_speech": {"text": "JJ Clarity needs more speech to check your voice. Make a longer off-air take in the Check Your Audio tool.", "delivery": null},
   "audio.clarity_suggest.refused.passband_holds_no_band": {"text": "The transmit filter on your newest off-air take was too narrow for JJ Clarity to check your voice.", "delivery": null},

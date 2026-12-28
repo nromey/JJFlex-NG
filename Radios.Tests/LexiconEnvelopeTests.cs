@@ -4673,6 +4673,7 @@ namespace Radios.Tests
                 "audio.clarity_suggest.failed",
                 "audio.clarity_suggest.refused.no_take",
                 "audio.clarity_suggest.refused.not_playable",
+                "audio.clarity_suggest.refused.no_clarity_settings",
                 "audio.clarity_suggest.refused.no_speech_render",
                 "audio.clarity_suggest.refused.too_little_speech",
                 "audio.clarity_suggest.refused.passband_holds_no_band",

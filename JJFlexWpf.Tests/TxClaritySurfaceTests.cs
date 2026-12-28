@@ -1041,6 +1041,14 @@ public sealed class TxClaritySurfaceTests
         Assert.Null(o.Pair);
         Assert.Contains(ClaritySuggestFlow.Report(o), line => line.Contains("new", StringComparison.OrdinalIgnoreCase)
             && line.Contains("take", StringComparison.OrdinalIgnoreCase));
+        // #1539: the take was read and its speech measured, so the reason is its own, in the
+        // report and in More details, and never the one for a take that cannot be read.
+        Assert.Equal(ClaritySuggestRefusal.NoClaritySettings, o.Result.Refusal);
+        string why = Lexicon.Get("audio.clarity_suggest.refused.no_clarity_settings");
+        Assert.Equal(new[] { why, Lexicon.Get("audio.clarity_suggest.changes_nothing") }, ClaritySuggestFlow.Report(o));
+        Assert.Equal(new[] { why }, ClaritySuggestFlow.Details(o));
+        Assert.NotEqual(Lexicon.Get("audio.clarity_suggest.refused.not_playable"), why);
+        Assert.NotEqual(Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"), why);
     }
 
     [Fact]
