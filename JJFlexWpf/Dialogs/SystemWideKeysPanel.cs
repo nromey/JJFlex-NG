@@ -469,7 +469,7 @@ namespace JJFlexWpf.Dialogs
             // from this panel, but Sanitize is the authority); apply what was
             // actually written.
             var applied = _config.ToKeySet();
-            SystemWideKeys.Apply(SystemWideKeys.WithoutKeysLeftAtStart(applied));
+            SystemWideKeys.ApplyChosen(applied);
             _draft = applied;
             foreach (var role in SystemWideKeySet.AllRoles) RefreshRoleLabel(role);
 

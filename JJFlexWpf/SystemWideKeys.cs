@@ -301,7 +301,10 @@ namespace JJFlexWpf
 
         /// <summary>The keys left to another program at this start, for this run only. Never saved.</summary>
         private static volatile SystemWideRole[] _leftAtStart = Array.Empty<SystemWideRole>();
-        private static string? _leftNotice;
+
+        /// <summary>The same keys, less any the operator has changed or switched off since: what there is to tell.</summary>
+        private static volatile SystemWideRole[] _leftToTell = Array.Empty<SystemWideRole>();
+        private static int _leftNoticeTaken;
 
         /// <summary>
         /// At start, once: a key still at its default that another program has
@@ -316,7 +319,6 @@ namespace JJFlexWpf
         internal static SystemWideKeySet LeaveTakenKeys(SystemWideKeySet set, AskOwner ask)
         {
             var left = new List<SystemWideRole>();
-            var said = new List<string>();
             foreach (var role in SystemWideKeySet.AllRoles)
             {
                 var chord = set.For(role);
@@ -337,13 +339,10 @@ namespace JJFlexWpf
                 if (!taken) continue;
 
                 left.Add(role);
-                said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start",
-                    ("chord", KeyManifest.FormatKey(chord)), ("role", RoleName(role))));
             }
-            if (left.Count > 0) said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start_where"));
 
-            _leftAtStart = left.ToArray();
-            System.Threading.Volatile.Write(ref _leftNotice, left.Count > 0 ? string.Join(" ", said) : null);
+            _leftAtStart = _leftToTell = left.ToArray();
+            System.Threading.Volatile.Write(ref _leftNoticeTaken, 0);
             return WithoutKeysLeftAtStart(set);
         }
 
@@ -359,8 +358,33 @@ namespace JJFlexWpf
             return set;
         }
 
-        /// <summary>What to tell the operator about the keys left at start. Given once, then null.</summary>
-        internal static string? TakeLeftNotice() => System.Threading.Interlocked.Exchange(ref _leftNotice, null);
+        /// <summary>
+        /// Put the operator's own choice in force, from Settings: a key left at
+        /// start and still at its default stays left, and one they have changed
+        /// or switched off is no longer told of.
+        /// </summary>
+        internal static void ApplyChosen(SystemWideKeySet set)
+        {
+            _leftToTell = Array.FindAll(_leftToTell, role => set.IsOn(role) && set.For(role) == SystemWideKeySet.Defaults.For(role));
+            Apply(WithoutKeysLeftAtStart(set));
+        }
+
+        /// <summary>What to tell the operator about the keys left at start, as it stands now. Null when there is nothing.</summary>
+        internal static string? LeftNotice()
+        {
+            var roles = _leftToTell;
+            if (roles.Length == 0) return null;
+            var said = new List<string>();
+            foreach (var role in roles)
+                said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start",
+                    ("chord", KeyManifest.FormatKey(SystemWideKeySet.Defaults.For(role))), ("role", RoleName(role))));
+            said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start_where"));
+            return string.Join(" ", said);
+        }
+
+        /// <summary><see cref="LeftNotice"/>, handed over once a launch, then null.</summary>
+        internal static string? TakeLeftNotice() =>
+            LeftNotice() is { } notice && System.Threading.Interlocked.Exchange(ref _leftNoticeTaken, 1) == 0 ? notice : null;
 
         /// <summary>
         /// Put a new set of chords in force. Live, from the dialog's OK; a

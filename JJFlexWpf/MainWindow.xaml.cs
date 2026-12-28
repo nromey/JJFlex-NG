@@ -767,30 +767,32 @@ public partial class MainWindow : UserControl
     private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
         // Read again when it is said: the recording may have ended or begun by then.
-        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn)) return false;
+        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn))
+        {
+            NoteSystemWideKeysLeft();   // waits with it, and outlives it if it is never said (#1578)
+            return false;
+        }
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
         NoteSystemWideKeysLeft();
         return admitted;
     }
 
-    private static void NoteInstrumentationOnReturn()
-    {
-        NoteRunningInstrumentation(ReadRunningNotice());
-        NoteSystemWideKeysLeft();
-    }
+    private static void NoteInstrumentationOnReturn() => NoteRunningInstrumentation(ReadRunningNotice());
 
     /// <summary>
     /// A system-wide key left to another program at start is said behind
     /// Home's arrival, once a launch (#1578). Critical, because the key will
-    /// do nothing for us and nothing else would say so.
+    /// do nothing for us and nothing else would say so. It belongs to the
+    /// program, so a connect that fails or another radio chosen does not lose
+    /// it, and it is not said for a key the operator has changed by then.
     /// </summary>
     private static void NoteSystemWideKeysLeft()
     {
         if (SystemWideKeys.TakeLeftNotice() is not { } left) return;
         Radios.ConnectBriefing.Current.Note(new Radios.ConnectFact(
             Radios.ConnectFactKind.SystemWideKeyLeft, left, left,
-            Radios.VerbosityLevel.Critical, Radios.Speech.SpeechSubject.SystemWideKeyLeft));
+            Radios.VerbosityLevel.Critical, Radios.Speech.SpeechSubject.SystemWideKeyLeft) { OfTheProgram = SystemWideKeys.LeftNotice });
     }
 
     private static string? ReadRunningNotice()

@@ -183,6 +183,127 @@ public sealed class SystemWideKeysAtStartTests : IDisposable
         finally { try { Directory.Delete(folder, true); } catch { } }
     });
 
+    // ── the notice outlives the radio (repair 1) ──
+
+    private static readonly ConnectBriefing Briefing = ConnectBriefing.Current;
+    private static string JjLeft => Left(Jj, SystemWideRole.Leader) + " " + Where;
+
+    /// <summary>
+    /// A radio is chosen at start and Home is ready before it has connected, so
+    /// the notice waits for the settle. The radio goes away instead.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_connect_that_fails_before_it_was_said_does_not_lose_it(bool anotherRadioInBetween)
+    {
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;   // so that Home's arrival is heard ahead of it
+        _taken.Add(Jj);
+        Start(SystemWideKeySet.Defaults);
+        try
+        {
+            Briefing.RadioChosen();
+            Assert.DoesNotContain(JjLeft, Welcome());
+            if (anotherRadioInBetween) Briefing.RadioChosen();
+            Briefing.RadioGone();
+            Assert.Equal(new[] { Lexicon.Get("connect.home.arrival"), JjLeft }, FrequencyRowRig.Said(Briefing.FlowEndedWithoutRadio));
+            // Once: the next connect does not say it again.
+            Briefing.RadioChosen();
+            Assert.Equal(new[] { "Connected." }, FrequencyRowRig.Said(() => Briefing.Settle("Connected.", null)));
+        }
+        finally { Quiet(); }
+    }
+
+    [Fact]
+    public void Another_radio_chosen_first_says_it_when_that_one_connects()
+    {
+        _taken.Add(Jj);
+        Start(SystemWideKeySet.Defaults);
+        try
+        {
+            Briefing.RadioChosen();
+            Welcome();
+            Briefing.RadioGone();
+            Briefing.RadioChosen();
+            Assert.Contains(JjLeft, FrequencyRowRig.Said(() => Briefing.Settle("Connected.", null)));
+        }
+        finally { Quiet(); }
+    }
+
+    /// <summary>Two keys left, and the operator changes one, switches it off, or clears it before the sentence comes.</summary>
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("switched off")]
+    [InlineData("cleared")]
+    public void A_key_changed_meanwhile_is_not_told_of(string how)
+    {
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+        _taken.UnionWith(new[] { Jj, Ptt });
+        Start(SystemWideKeySet.Defaults);
+        var mine = how switch
+        {
+            "changed" => SystemWideKeySet.Defaults with { Leader = Keys.K | Keys.Control | Keys.Alt },
+            "cleared" => SystemWideKeySet.Defaults with { Leader = Keys.None },
+            _ => SystemWideKeySet.Defaults with { LeaderEnabled = false },
+        };
+        try
+        {
+            Briefing.RadioChosen();
+            Welcome();
+            SystemWideKeys.ApplyChosen(mine);
+            Briefing.RadioGone();
+            Assert.Equal(Left(Ptt, SystemWideRole.PushToTalk) + " " + Where, FrequencyRowRig.Said(Briefing.FlowEndedWithoutRadio)[^1]);
+
+            Start(SystemWideKeySet.Defaults);
+            Briefing.RadioChosen();
+            Welcome();
+            SystemWideKeys.ApplyChosen(SystemWideKeySet.Off);
+            Briefing.RadioGone();
+            Assert.Equal(new[] { Lexicon.Get("connect.home.arrival") }, FrequencyRowRig.Said(Briefing.FlowEndedWithoutRadio));
+        }
+        finally { Quiet(); }
+    }
+
+    /// <summary>
+    /// A cancelled connect's sentence waits for the operator to come back from
+    /// another program, and the notice waits behind it. A new connect drops
+    /// that sentence, and not the notice.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void It_waits_with_a_cancelled_connects_sentence_and_outlives_it(bool aNewConnect)
+    {
+        _taken.Add(Jj);
+        Start(SystemWideKeySet.Defaults);
+        object attempt = new();
+        try
+        {
+            Briefing.BeginAttempt(attempt);
+            Briefing.CarryToLanding(attempt, "Cancelled", VerbosityLevel.Critical, Radios.Speech.SpeechSubject.ConnectCancelled);
+            Assert.Empty(FrequencyRowRig.Said(() => typeof(MainWindow).GetMethod("NoteSystemWideKeysLeft", Any)!.Invoke(null, null)));
+            if (!aNewConnect)
+            {
+                Briefing.ConnectingWindowGone(attempt);
+                Assert.Equal(new[] { "Cancelled", JjLeft }, FrequencyRowRig.Said(() => Briefing.SayCarriedAtLanding("test")));
+                return;
+            }
+            Briefing.DropCarried("test");
+            Briefing.RadioChosen();
+            Assert.Contains(JjLeft, FrequencyRowRig.Said(() => Briefing.Settle("Connected.", null)));
+        }
+        finally { Quiet(); }
+    }
+
+    /// <summary>Leave the process's briefing as it was found: no flight, nothing waiting.</summary>
+    private static void Quiet()
+    {
+        Briefing.DropCarried("test over");
+        Briefing.RadioGone();
+        Briefing.FlowEndedWithoutRadio();
+        Briefing.RadioGone();
+    }
+
     /// <summary>The window asks Windows before the hook takes a key, with the probe that asks and gives back at once.</summary>
     [Fact]
     public void The_window_installs_the_checked_keys()
