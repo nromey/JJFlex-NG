@@ -2509,6 +2509,13 @@ namespace Radios
             => reusedAndAlreadyRegistered ? reusedSessionListWaitMs : FreshSessionListWaitMs;
 
         /// <summary>
+        /// Tests only, null in the app: stands in for the clock of the wait for a
+        /// radio list. Given the question the wait asks and how long it may ask,
+        /// in milliseconds; answers whether the list came in that time.
+        /// </summary>
+        internal Func<Func<bool>, int, bool> RadioListWaitForTest;
+
+        /// <summary>
         /// The first medicine for a SmartLink connect that failed (moved here
         /// out of setupRemote for #1405, unchanged, so the startup auto-connect
         /// takes the same one): cycle the WAN session, refresh the sign-in
@@ -2775,7 +2782,8 @@ namespace Radios
                 // re-validates it as one step, and may take it back (#619).
                 // A list whose intake is still running when the window ends
                 // is settled by one read that waits for the intake to finish.
-                bool listArrived = await(() => LatchReceived(latch) || session.Status == Radios.SmartLink.SessionStatus.AuthorizationExpired, listWaitMs);
+                Func<bool> answered = () => LatchReceived(latch) || session.Status == Radios.SmartLink.SessionStatus.AuthorizationExpired;
+                bool listArrived = RadioListWaitForTest?.Invoke(answered, listWaitMs) ?? await(() => answered(), listWaitMs);
                 if (!listArrived)
                 {
                     lock (_wanIntakeLock) listArrived = latch.Received;

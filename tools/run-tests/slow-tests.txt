@@ -42,8 +42,6 @@ Radios.Tests.ReferenceEndSilenceTests.With_no_reference_the_Fixers_spoken_stage_
 Radios.Tests.SliceRecorderSurfaceTests.A_success_reply_without_record_status_does_not_confirm_start : the app's wait for the recorder runs out twice; a test can shorten it
 Radios.Tests.SmartLinkAttemptWiringTests.A_local_auto_connects_Connected_waits_for_its_open_and_is_dropped_when_the_open_fails : the app's 5 second wait for a radio runs out
 Radios.Tests.SmartLinkDialMethodTests.No_handle_ends_the_attempt_and_records_it : the app's wait for a radio's handle runs out; a test can shorten it
-Radios.Tests.SmartLinkSignInPlanTests.A_fresh_session_that_stays_quiet_too_is_not_live_while_its_transport_is_up : the app's fixed 2 and 10 second waits for the list of radios run out
-Radios.Tests.SmartLinkSignInPlanTests.When_the_cycled_session_stays_quiet_too_the_auto_connect_fails_as_session_setup : the app's fixed 2 and 10 second waits for the list of radios run out
 Radios.Tests.StationProfileOwnershipExecutionTests.AnImmediateSaveWhoseCommandNeverLeavesTheQueueIsFailedNotDone : the app's fixed 3 second wait runs out twice
 Radios.Tests.TuningReceiptTests.An_old_removal_attempts_late_error_does_not_clear_a_newer_attempts_mark : the app's 4 second wait for the radio's answer runs out twice; a test can shorten it
 Radios.Tests.TxJoinRepairThreeTests.Review_abandoned_worker_must_not_open_a_second_rate_after_teardown_returns : the app's fixed wait for a worker to finish runs out
