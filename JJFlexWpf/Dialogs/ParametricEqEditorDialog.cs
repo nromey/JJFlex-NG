@@ -423,7 +423,7 @@ namespace JJFlexWpf
         private void SayAloud(string sentence)
         {
             Say(sentence);
-            ScreenReaderOutput.Speak(sentence, SpeechIntent.Latest, subject: NoiseController.EqSubject(_model.Side));
+            ScreenReaderOutput.Speak(sentence, SpeechIntent.Interrupt, subject: NoiseController.EqSubject(_model.Side));
         }
 
         private void Say(string sentence)
