@@ -25,7 +25,7 @@ namespace Radios.Tests
         {
             var n = Notice(detailedCapture: true, tailUncertain: false);
             string text = n.Explanation;
-            Assert.Contains("was lost while JJ Flexible Access was recording a capture", text, StringComparison.Ordinal);
+            Assert.Contains("was lost while JJ Flexible was recording a capture", text, StringComparison.Ordinal);
             Assert.Contains("You made it to describe a problem you were experiencing", text, StringComparison.Ordinal);
             Assert.DoesNotContain("failed part way through", text, StringComparison.Ordinal);
             Assert.DoesNotContain("even if it is incomplete", text, StringComparison.Ordinal);
@@ -49,7 +49,7 @@ namespace Radios.Tests
 
             // Unnamed radio too.
             var plain = new CaptureArchiveNotice("", PathZ, true, Guid.NewGuid(), false, false, () => true, detailedCapture: false);
-            Assert.Equal("Connection to the radio was lost while JJ Flexible Access was keeping its diagnostic log.", plain.WhatHappened);
+            Assert.Equal("Connection to the radio was lost while JJ Flexible was keeping its diagnostic log.", plain.WhatHappened);
         }
 
         [Fact]

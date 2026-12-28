@@ -2055,7 +2055,7 @@ namespace Radios
             var sb = new StringBuilder();
             var radio = rig.theRadio;
 
-            sb.AppendLine("JJ Flexible Radio Settings Export");
+            sb.AppendLine("JJ Flexible Settings Export");
             sb.AppendLine("=================================");
             sb.AppendLine();
             sb.AppendLine("What this file is: a plain-text record of everything JJ Flexible");

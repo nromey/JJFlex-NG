@@ -1034,7 +1034,6 @@ connect.briefing.slice_one	1d2a337f8a8edbb3
 connect.briefing.slices	85ea687713f7621e
 connect.client.connected	cb00bd941fc614d2
 connect.client.disconnected	2df3a0dffe455cd8
-connect.client.info_unavailable	e524cefda36f9323
 connect.client.may_have_left	6814526d31d1ce18
 connect.client.not_yet_confirmed	a71fb8664bde0547
 connect.client.not_yet_confirmed_no_station	f2fb9d50e29c339d
@@ -1084,7 +1083,6 @@ connect.dialog.keyboard_reclaimed_from	79c62dd4ebbaeee3
 connect.dialog.message_header	a16cfd85cfd1227e
 connect.dialog.message_label	a16cfd85cfd1227e
 connect.dialog.ok	55aa997e9cbd7e65
-connect.disconnect.announcement	a6fbd4c90f560fcf
 connect.disconnected_from	b3aeb9d61d2f9b5d
 connect.disconnected_plain	ff015d574c138244
 connect.disconnecting_from	5dab6ae33b18c8b1
@@ -1174,7 +1172,6 @@ connect.multiflex.disconnected	326d34093b266e7a
 connect.multiflex.many_clients	d6298e4a961f45c1
 connect.multiflex.one_client	b24563ab7ac2681f
 connect.multiflex.slices_suffix	05cee64031ee7c46
-connect.multiflex.some_unconfirmed	28e7f400faa221e4
 connect.multiflex.station_suffix	8afc633d4ac1a4d7
 connect.multiflex.this_client_tag	9c514e1b08b4079c
 connect.network.already_automatic_report	9ca825b704823dc2
@@ -1424,9 +1421,7 @@ connect.selector.via_smartlink	59198e06778c01aa
 connect.selector.via_smartlink_as	40e4e2f1cc050f80
 connect.selector.went_offline	0041dd004525d95f
 connect.session.feature_no_longer_supported	0bdb9bd42f8625a7
-connect.session.greeting	6a5072d65e8f5a69
 connect.session.greeting_terse	2e992f8bee9c08d9
-connect.session.greeting_with_version	2d5f78b35ced5be5
 connect.session.internal_error_prefix	1cd42cbc754238ec
 connect.session.menus_not_available	df0628ff2179b1e4
 connect.session.not_supported_for_radio	90641bf3adaf3462
@@ -1534,11 +1529,9 @@ connect.smartlink.login.too_many_attempts	1df37f9ff44c7d5c
 connect.smartlink.login.wrong_credentials	39432ba8c11be120
 connect.smartlink.login_cancelled	294274a37b0ccff4
 connect.smartlink.no_radios	a8bbd0914cd01bd2
-connect.smartlink.not_in_list_body	d1cfe40b28ad96e4
 connect.smartlink.opening_login	6ace3453749263a6
 connect.smartlink.other_accounts_note	8c80a6635f0bdb7c
 connect.smartlink.other_accounts_note_switch	e50eaf0181d54ce6
-connect.smartlink.reach_from_away_body	99b38dd7182f07e6
 connect.smartlink.reach_from_away_title	ad2762700f9c420b
 connect.smartlink.setup_title	69b66d520c9fd293
 connect.smartlink.sign_in_cancelled	8da4d7e99124a0d8
@@ -1577,7 +1570,6 @@ connect.start.slow_retrying	84b5f0d837731ea6
 connect.start.station_from_local_network	44814fd1e677a9ba
 connect.start.station_from_smartlink	9828fd71dc7106f4
 connect.startup.filter_presets_corrupt	a2f6fde9a6919e7b
-connect.startup.first_run_license	9d70516be542db02
 connect.startup.operators_not_loaded	8afcdf9bc32a5778
 connect.startup.require_operator_body	fcb97b513d9d7ab2
 connect.startup.require_operator_title	30a442881df3d8e7
@@ -1586,7 +1578,6 @@ connect.status.atu_manual	60613d85460e26d4
 connect.status.atu_unavailable	bd1955f176b0aa26
 connect.status.clipboard_generated	2616fae0c46741f3
 connect.status.clipboard_network_section	3d8c0dca2a1050a6
-connect.status.clipboard_title	51f54837e3fa3196
 connect.status.connect_hint	9f70d045619cde99
 connect.status.copied	ac13c495badbf0c9
 connect.status.copy_failed	3563ce36d74d0540
@@ -1718,14 +1709,12 @@ leader.help.layer_title	09d8160632c04a37
 leader.help.list_title	e7883816e0756fd4
 leader.help.row	f80debd31fa5b574
 leader.help.spoken	62c97fb83ad6884b
-leader.systemwide.layer_needs_window	128debc01d76f493
 leader.unknown_key	aee6e1dee006cc42
 leader.windows.desktop	93b264f795c68105
 leader.windows.help	7216ad547d4939e1
 leader.windows.last_theft	fb326d76ef450f2d
 leader.windows.list_name	225d5126c71159f5
 leader.windows.none	d8a0f052611fecb7
-leader.windows.program.ours	2dbbfc97b440216b
 leader.windows.program.unknown	a44d4d8c6862b48e
 leader.windows.refresh_button	2b9bd3a3baa0d41c
 leader.windows.refreshed	6e1051c97f058aed
@@ -1838,7 +1827,6 @@ logging.crash.manifest_parts	5fe590266bf942d3
 logging.crash.manifest_parts_note	fab8fcf139706148
 logging.crash.manifest_path	4418cb916e684ff0
 logging.crash.manifest_saved_at	056fdd9acc0ea800
-logging.crash.manifest_title	76f8e17ec19c680e
 logging.crash.manifest_upload_ask	33512583b236617a
 logging.crash.manifest_upload_copy	c195fcca322d52a0
 logging.crash.manifest_upload_where	f785e3e5174f5b62
@@ -1851,18 +1839,15 @@ logging.crash.prepare_failed	ca4c182b89817333
 logging.crash.prompt_contains	0ea630453d503b71
 logging.crash.prompt_endpoint	01aa7f4132424f54
 logging.crash.prompt_failed	480ee82d62c669fd
-logging.crash.prompt_intro	e70dc8a79c98458a
 logging.crash.prompt_not_included	7e68a9d98b7af570
 logging.crash.prompt_oversize	0297e6869d0d55a4
 logging.crash.prompt_saved_to	fa5deee25f7a9c06
 logging.crash.prompt_send_question	7e9a2ffac4adc9d8
-logging.crash.prompt_title	bd1e631b75b48701
 logging.crash.reports_count_failed	152ca265612ac234
 logging.crash.reports_head_many	170f53582697ef2b
 logging.crash.reports_head_one	1e584260f7ce1c25
 logging.crash.reports_none	b1f227b633739d18
 logging.crash.reports_tail	4a253bc07437108a
-logging.crash.saved_speech	1f293e7cd3909b28
 logging.crash.size_unknown	c20381a071707a55
 logging.crash.truncate_notice	30c78dbf606d384b
 logging.crash.upload_failed	635fee47e30cdcff
@@ -2643,8 +2628,6 @@ settings.ptt.final_warning_not_a_number	81b98b6979183632
 settings.ptt.local_already_on	c2a57893bc1b2e1b
 settings.ptt.local_on	c5be9bd9c5f2662e
 settings.ptt.receiving	abc5efd0cb7a65fc
-settings.ptt.reflected_cut_help	4943e34851d6e7a4
-settings.ptt.reflected_cut_off_spoken	a597b11338378750
 settings.ptt.timeout_out_of_range	ed339cae22a54277
 settings.ptt.warning1_not_a_number	5d297f740f68a708
 settings.ptt.warning2_not_a_number	77401f7f25f2e4b2

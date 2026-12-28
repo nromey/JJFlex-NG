@@ -125,7 +125,7 @@ namespace Radios.Tests
         {
             var parsed = Lexicon.Parse(
                 "{ \"a.plain\": \"Connected\"," +
-                "  \"a.ladder\": { \"chatty\": \"JJ Flexible Access disconnected from radio\"," +
+                "  \"a.ladder\": { \"chatty\": \"JJ Flexible disconnected from radio\"," +
                 "                  \"terse\": \"JJ Flexible disconnected\"," +
                 "                  \"critical\": \"Disconnected\" } }");
 
@@ -331,11 +331,11 @@ namespace Radios.Tests
             LexiconEntry entry = LexiconEntry.Ladder(
                 critical: "Disconnected",
                 terse: "JJ Flexible disconnected",
-                chatty: "JJ Flexible Access disconnected from radio");
+                chatty: "JJ Flexible disconnected from radio");
 
             Assert.Equal("Disconnected", entry.Resolve(VerbosityLevel.Critical));
             Assert.Equal("JJ Flexible disconnected", entry.Resolve(VerbosityLevel.Terse));
-            Assert.Equal("JJ Flexible Access disconnected from radio", entry.Resolve(VerbosityLevel.Chatty));
+            Assert.Equal("JJ Flexible disconnected from radio", entry.Resolve(VerbosityLevel.Chatty));
         }
 
         [Fact]

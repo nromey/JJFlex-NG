@@ -958,7 +958,7 @@ namespace Radios.Fixer
                         + "you. If it "
                         + "does, say so in your message. A fault that shows up in the "
                         + "manufacturer's own "
-                        + "software as well as in JJ Flexible Radio Access points at the "
+                        + "software as well as in JJ Flexible points at the "
                         + "radio or the station rather than at either program, and saying "
                         + "that up front will save you an exchange of emails.</p>");
             sb.AppendLine("<p><button type=\"button\" data-action=\"copy\">"

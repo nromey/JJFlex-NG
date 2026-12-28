@@ -57,7 +57,7 @@ namespace Radios.Tests
             // counts from the earlier press (#1020, N1). The sentence now says
             // what the watch knows: the limit was reached and the key released.
             string said = Lexicon.Get("audio.ptt.systemwide_held_too_long");
-            Assert.Equal("The push to talk time limit was reached. JJ Flexible Radio Access released its transmit key. "
+            Assert.Equal("The push to talk time limit was reached. JJ Flexible released its transmit key. "
                          + "Let go of the key before pressing it again.", said);
             Assert.DoesNotContain("was held for", said);
             Assert.DoesNotContain("not seen", said);

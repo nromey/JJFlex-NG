@@ -838,12 +838,12 @@
                                          GroupName="ConnectionMode"
                                          Margin="0,4,0,4"
                                          AutomationProperties.Name="Tier 1 + 2 — Manual + UPnP"
-                                         local:JJFlexHelp.Text="Allow SmartLink connections through manually forwarded ports and the ports the radio reports opening on its own router through Universal Plug and Play (UPnP). Automatic puts manually forwarded ports before UPnP ports in the connection order. JJ Flexible Radio Access does not create router mappings or enable UPnP."
+                                         local:JJFlexHelp.Text="Allow SmartLink connections through manually forwarded ports and the ports the radio reports opening on its own router through Universal Plug and Play (UPnP). Automatic puts manually forwarded ports before UPnP ports in the connection order. JJ Flexible does not create router mappings or enable UPnP."
                                          Checked="ConnectionModeRadio_Checked">
                                 <StackPanel>
                                     <TextBlock Text="Tier 1 + 2 — Manual + UPnP" FontWeight="SemiBold"/>
                                     <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Text="Allow SmartLink connections through manually forwarded ports and the ports the radio reports opening on its own router through Universal Plug and Play (UPnP). Automatic puts manually forwarded ports before UPnP ports in the connection order. JJ Flexible Radio Access does not create router mappings or enable UPnP."/>
+                                               Text="Allow SmartLink connections through manually forwarded ports and the ports the radio reports opening on its own router through Universal Plug and Play (UPnP). Automatic puts manually forwarded ports before UPnP ports in the connection order. JJ Flexible does not create router mappings or enable UPnP."/>
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="Tier3Radio"
@@ -880,7 +880,7 @@
                               AutomationProperties.Name="Hole-punch Port">
                         <StackPanel Margin="4">
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="The hole-punch port is set for each radio in Settings, under Per-radio settings, with or without a radio connected. A blank value lets JJ Flexible Radio Access choose a port automatically for each hole-punch attempt. A port saved at account level by an older version is no longer used for hole punching."/>
+                                       Text="The hole-punch port is set for each radio in Settings, under Per-radio settings, with or without a radio connected. A blank value lets JJ Flexible choose a port automatically for each hole-punch attempt. A port saved at account level by an older version is no longer used for hole punching."/>
                         </StackPanel>
                     </GroupBox>
 
@@ -1099,7 +1099,7 @@
                               AutomationProperties.Name="Whose radio is this">
                         <StackPanel Margin="4">
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="Some settings live on the radio itself and are shared by every program connected to it. Telling JJ Flexible Radio Access which radios are yours is what lets it set those up for you — and what keeps it from changing a friend's radio while you are borrowing it."/>
+                                       Text="Some settings live on the radio itself and are shared by every program connected to it. Telling JJ Flexible which radios are yours is what lets it set those up for you — and what keeps it from changing a friend's radio while you are borrowing it."/>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                                 <controls:DecorativeText Text="This radio is:"
                                            VerticalAlignment="Center"
@@ -1107,7 +1107,7 @@
                                 <ComboBox x:Name="RadioProfileOwnershipCombo" MinWidth="260"
                                           Style="{StaticResource DialogComboBox}"
                                           AutomationProperties.Name="Whose radio this is"
-                   local:JJFlexHelp.Text="Marking a radio as yours lets JJ Flexible Radio Access create settings on the radio itself without stopping to ask each time — a mic profile, for instance. On any other radio it will still apply everything that lives on this computer, and will ask before creating anything on the radio. This is your word for it: JJ Flexible Radio Access does not check and cannot. It is here so you do not change a friend's radio by accident, not to stop you doing anything deliberately."
+                   local:JJFlexHelp.Text="Marking a radio as yours lets JJ Flexible create settings on the radio itself without stopping to ask each time — a mic profile, for instance. On any other radio it will still apply everything that lives on this computer, and will ask before creating anything on the radio. This is your word for it: JJ Flexible does not check and cannot. It is here so you do not change a friend's radio by accident, not to stop you doing anything deliberately."
                                           SelectionChanged="RadioProfileOwnershipCombo_SelectionChanged">
                                     <ComboBoxItem Content="Ask me when it comes up"/>
                                     <ComboBoxItem Content="Mine"/>
@@ -1116,7 +1116,7 @@
                             </StackPanel>
                             <TextBlock TextWrapping="Wrap" Margin="20,0,0,4"
                                        Style="{StaticResource DialogLabel}"
-                                       Text="Being able to reach a radio is not the same as owning it — you can be signed in with its owner's account and still be a guest, and a radio on your own network may have no account behind it at all. So JJ Flexible Radio Access asks instead of guessing. Settings you have already bound to a radio keep working whichever answer you give; this only decides whether new things may be created on it."/>
+                                       Text="Being able to reach a radio is not the same as owning it — you can be signed in with its owner's account and still be a guest, and a radio on your own network may have no account behind it at all. So JJ Flexible asks instead of guessing. Settings you have already bound to a radio keep working whichever answer you give; this only decides whether new things may be created on it."/>
                         </StackPanel>
                     </GroupBox>
                     <!-- #403: the change-nothing hold. Sits directly under the
@@ -1134,12 +1134,12 @@
                                       Checked="RadioProfileChangeNothing_Toggled"
                                       Unchecked="RadioProfileChangeNothing_Toggled"
                                       AutomationProperties.Name="Protect this radio's setup"
-                   local:JJFlexHelp.Text="While this is on, JJ Flexible Radio Access connects and operates as usual but leaves this radio's own setup alone: no profiles created or loaded, no settings applied at connect, no changes to its name, network, registration, or firmware. It says so at each connect, and names this setting whenever it declines something. Turn it on before connecting to a radio that has to stay exactly as it is — after a factory reset, or while someone else's setup is under test.">
+                   local:JJFlexHelp.Text="While this is on, JJ Flexible connects and operates as usual but leaves this radio's own setup alone: no profiles created or loaded, no settings applied at connect, no changes to its name, network, registration, or firmware. It says so at each connect, and names this setting whenever it declines something. Turn it on before connecting to a radio that has to stay exactly as it is — after a factory reset, or while someone else's setup is under test.">
                                 <TextBlock Text="Protect this radio's setup" TextWrapping="Wrap"/>
                             </CheckBox>
                             <TextBlock TextWrapping="Wrap" Margin="20,0,0,4"
                                        Style="{StaticResource DialogLabel}"
-                                       Text="Everything still works — connecting, listening, tuning, the everyday controls. What stops is JJ Flexible Radio Access touching the radio's own setup: profiles, settings applied at connect, its name, network, registration, and firmware. You hear about it at each connect, and whenever something is declined because of it, so a setting that will not stick never has to be a mystery."/>
+                                       Text="Everything still works — connecting, listening, tuning, the everyday controls. What stops is JJ Flexible touching the radio's own setup: profiles, settings applied at connect, its name, network, registration, and firmware. You hear about it at each connect, and whenever something is declined because of it, so a setting that will not stick never has to be a mystery."/>
                         </StackPanel>
                     </GroupBox>
                     <!-- Sprint 38 Track C (#337): what unit this radio's
@@ -1209,7 +1209,7 @@
                               AutomationProperties.Name="Connection over SmartLink">
                         <StackPanel Margin="4">
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="These settings choose how JJ Flexible Radio Access tries to reach this radio over SmartLink. Each radio has its own choice, limited by the tier of the account used for that connection."/>
+                                       Text="These settings choose how JJ Flexible tries to reach this radio over SmartLink. Each radio has its own choice, limited by the tier of the account used for that connection."/>
                             <!-- The three mode radios are their own arrow-navigation
                                  group. Without this they shared the outer StackPanel
                                  with the hole-punch port field, so arrowing past the
@@ -1222,32 +1222,32 @@
                                         KeyboardNavigation.TabNavigation="Once">
                             <RadioButton x:Name="RadioProfileAutoRadio" GroupName="RadioProfileMode" Margin="0,4,0,4"
                                          AutomationProperties.Name="Automatic (recommended)"
-                                         local:JJFlexHelp.Text="JJ Flexible Radio Access chooses among the radio's usable port pairs in this order: manually forwarded ports, then UPnP ports, as permitted by the SmartLink account tier. Automatic uses hole punching at Tier 3 only when no permitted usable port pair is advertised. Automatic does not switch to hole punching after a port connection fails."
+                                         local:JJFlexHelp.Text="JJ Flexible chooses among the radio's usable port pairs in this order: manually forwarded ports, then UPnP ports, as permitted by the SmartLink account tier. Automatic uses hole punching at Tier 3 only when no permitted usable port pair is advertised. Automatic does not switch to hole punching after a port connection fails."
                                          Checked="RadioProfileMode_Checked">
                                 <StackPanel>
                                     <TextBlock Text="Automatic (recommended)" FontWeight="SemiBold"/>
                                     <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Text="JJ Flexible Radio Access chooses among the radio's usable port pairs in this order: manually forwarded ports, then UPnP ports, as permitted by the SmartLink account tier. Automatic uses hole punching at Tier 3 only when no permitted usable port pair is advertised. Automatic does not switch to hole punching after a port connection fails."/>
+                                               Text="JJ Flexible chooses among the radio's usable port pairs in this order: manually forwarded ports, then UPnP ports, as permitted by the SmartLink account tier. Automatic uses hole punching at Tier 3 only when no permitted usable port pair is advertised. Automatic does not switch to hole punching after a port connection fails."/>
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="RadioProfileForwardRadio" GroupName="RadioProfileMode" Margin="0,4,0,4"
                                          AutomationProperties.Name="Forwarded ports only, never hole punch"
-                                         local:JJFlexHelp.Text="Restrict SmartLink connections to the radio's usable advertised ports within the account tier. JJ Flexible Radio Access tries manually forwarded ports first, then UPnP ports if the tier permits them. Hole punching is never attempted."
+                                         local:JJFlexHelp.Text="Restrict SmartLink connections to the radio's usable advertised ports within the account tier. JJ Flexible tries manually forwarded ports first, then UPnP ports if the tier permits them. Hole punching is never attempted."
                                          Checked="RadioProfileMode_Checked">
                                 <StackPanel>
                                     <TextBlock Text="Forwarded ports only" FontWeight="SemiBold"/>
                                     <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Text="Restrict SmartLink connections to the radio's usable advertised ports within the account tier. JJ Flexible Radio Access tries manually forwarded ports first, then UPnP ports if the tier permits them. Hole punching is never attempted."/>
+                                               Text="Restrict SmartLink connections to the radio's usable advertised ports within the account tier. JJ Flexible tries manually forwarded ports first, then UPnP ports if the tier permits them. Hole punching is never attempted."/>
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton x:Name="RadioProfilePunchRadio" GroupName="RadioProfileMode" Margin="0,4,0,4"
                                          AutomationProperties.Name="Hole punch always, never use forwarded ports"
-                                         local:JJFlexHelp.Text="Request SmartLink hole punching even when the radio advertises usable ports. The SmartLink account must permit hole punching at Tier 3, or the request is refused. JJ Flexible Radio Access does not try port connections if hole punching fails."
+                                         local:JJFlexHelp.Text="Request SmartLink hole punching even when the radio advertises usable ports. The SmartLink account must permit hole punching at Tier 3, or the request is refused. JJ Flexible does not try port connections if hole punching fails."
                                          Checked="RadioProfileMode_Checked">
                                 <StackPanel>
                                     <TextBlock Text="Hole punch always" FontWeight="SemiBold"/>
                                     <TextBlock TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Text="Request SmartLink hole punching even when the radio advertises usable ports. The SmartLink account must permit hole punching at Tier 3, or the request is refused. JJ Flexible Radio Access does not try port connections if hole punching fails."/>
+                                               Text="Request SmartLink hole punching even when the radio advertises usable ports. The SmartLink account must permit hole punching at Tier 3, or the request is refused. JJ Flexible does not try port connections if hole punching fails."/>
                                 </StackPanel>
                             </RadioButton>
                             </StackPanel>
@@ -1691,7 +1691,7 @@
                                 <CheckBox x:Name="EarconTransmitCheck"
                                           Content="Transmit sounds" Margin="0,0,0,4"
                                           AutomationProperties.Name="Transmit sounds"
-                           local:JJFlexHelp.Text="When selected, this checkbox enables the function that plays transmission-related sound events from within JJ Flexible Radio Access. These sounds indicate the status of the transmitter and your transmission. For example, they play when you key and unkey the transmitter, warn you during a long transmission, mark the tune carrier turning on and off, report the antenna tuner's progress and result, and count you in and out while you are performing audio diagnostic functions. Unlike warning sounds, these go quiet when alert sounds are turned off."/>
+                           local:JJFlexHelp.Text="When selected, this checkbox enables the function that plays transmission-related sound events from within JJ Flexible. These sounds indicate the status of the transmitter and your transmission. For example, they play when you key and unkey the transmitter, warn you during a long transmission, mark the tune carrier turning on and off, report the antenna tuner's progress and result, and count you in and out while you are performing audio diagnostic functions. Unlike warning sounds, these go quiet when alert sounds are turned off."/>
                                 <CheckBox x:Name="EarconDialogsCheck"
                                           Content="Dialog and panel sounds" Margin="0,0,0,4"
                                           AutomationProperties.Name="Dialog and panel sounds"
@@ -1973,7 +1973,7 @@
                                       Content="Speak connection progress while connecting to a radio"
                                       Margin="0,0,0,8"
                                       AutomationProperties.Name="Speak connection progress"
-                           local:JJFlexHelp.Text="When checked, JJ Flexible Radio Access announces each connection phase and plays a counting tone (1, 2, then 3 tones) as the connect proceeds. Critical messages (errors, cancel, timeout) always speak regardless of this setting."/>
+                           local:JJFlexHelp.Text="When checked, JJ Flexible announces each connection phase and plays a counting tone (1, 2, then 3 tones) as the connect proceeds. Critical messages (errors, cancel, timeout) always speak regardless of this setting."/>
                         </StackPanel>
                     </GroupBox>
 
@@ -1999,7 +1999,7 @@
                                       Content="Offer to save my setup to the radio when I disconnect"
                                       Margin="0,0,0,8"
                                       AutomationProperties.Name="Offer to save my setup to the radio when I disconnect"
-                           local:JJFlexHelp.Text="Slices you add or release live only in the current session — the radio restores its own stored setup the next time you connect. When checked, JJ Flexible Radio Access asks on the way out whether to save your setup into the radio, so it comes back the way you left it. It only ever asks; it never saves on its own. It stays quiet when you changed nothing, when another operator is connected to the same radio, and on any radio you have not marked as yours under Per-radio settings. You can save at any time without this, from Save Station Setup to Radio on the Slice menu."/>
+                           local:JJFlexHelp.Text="Slices you add or release live only in the current session — the radio restores its own stored setup the next time you connect. When checked, JJ Flexible asks on the way out whether to save your setup into the radio, so it comes back the way you left it. It only ever asks; it never saves on its own. It stays quiet when you changed nothing, when another operator is connected to the same radio, and on any radio you have not marked as yours under Per-radio settings. You can save at any time without this, from Save Station Setup to Radio on the Slice menu."/>
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
                                        Style="{StaticResource DialogLabel}"
                                        Text="What gets saved is the radio's global profile, which is the whole station — every slice, its frequency and its mode — and it is shared with everyone who connects to that radio, not just you."/>
@@ -2049,7 +2049,7 @@
                               AutomationProperties.Name="Input Timing">
                         <StackPanel Margin="4">
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="Double-tap tolerance controls how quickly you need to press a key twice for JJ Flexible Radio Access to recognize the second press as part of a double-tap. This affects Escape-Escape to collapse all field groups. Pick a setting that matches your typing cadence — faster if you tap quickly, slower if you verify speech between presses."/>
+                                       Text="Double-tap tolerance controls how quickly you need to press a key twice for JJ Flexible to recognize the second press as part of a double-tap. This affects Escape-Escape to collapse all field groups. Pick a setting that matches your typing cadence — faster if you tap quickly, slower if you verify speech between presses."/>
 
                             <GroupBox Header="Double-tap tolerance" Margin="0,0,0,8"
                                       AutomationProperties.Name="Double-tap tolerance">
@@ -2162,7 +2162,7 @@
                               AutomationProperties.Name="If another program takes your keyboard">
                         <StackPanel Margin="4">
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="Windows lets any program take the keyboard once you have been idle for a few minutes. When that happens while one of this program's dialogs is waiting on you, JJ Flexible Radio Access notices within a few seconds, takes the keyboard back, and tells you what happened. It only does this when you were idle — if you went somewhere on purpose, it leaves you there — and it never takes the keyboard from a password, security or permission prompt. Turn this off if a window ever comes to the front when you did not ask for it."/>
+                                       Text="Windows lets any program take the keyboard once you have been idle for a few minutes. When that happens while one of this program's dialogs is waiting on you, JJ Flexible notices within a few seconds, takes the keyboard back, and tells you what happened. It only does this when you were idle — if you went somewhere on purpose, it leaves you there — and it never takes the keyboard from a password, security or permission prompt. Turn this off if a window ever comes to the front when you did not ask for it."/>
 
                             <CheckBox x:Name="ReclaimForegroundCheckbox"
                                       Content="Take the keyboard back if another program takes it while you are idle"
@@ -2235,13 +2235,13 @@
                             </GroupBox>
 
                             <CheckBox x:Name="UpdateAutoCheckCheckbox"
-                                      Content="Check for updates when JJ Flexible Radio Access starts"
+                                      Content="Check for updates when JJ Flexible starts"
                                       Margin="0,0,0,4"
-                                      AutomationProperties.Name="Check for updates when JJ Flexible Radio Access starts"/>
+                                      AutomationProperties.Name="Check for updates when JJ Flexible starts"/>
                             <CheckBox x:Name="UpdatePeriodicCheckCheckbox"
-                                      Content="Check every two hours while JJ Flexible Radio Access is running"
+                                      Content="Check every two hours while JJ Flexible is running"
                                       Margin="0,0,0,12"
-                                      AutomationProperties.Name="Check every two hours while JJ Flexible Radio Access is running"/>
+                                      AutomationProperties.Name="Check every two hours while JJ Flexible is running"/>
 
                             <TextBlock x:Name="UpdateLastCheckText"
                                        Text="Last check: never"
@@ -2310,10 +2310,10 @@
                                     Content="Show recorded problems..."
                                     HorizontalAlignment="Left" Padding="12,4" Margin="0,0,0,6"
                                     AutomationProperties.Name="Show recorded problems"
-                   local:JJFlexHelp.Text="Opens the list of everything that has gone wrong since JJ Flexible Radio Access started, newest first, with the time and what each one means. Control J then Alt R opens the same list from anywhere. The list empties when you close JJ Flexible Radio Access; the diagnostic log is the record that keeps."
+                   local:JJFlexHelp.Text="Opens the list of everything that has gone wrong since JJ Flexible started, newest first, with the time and what each one means. Control J then Alt R opens the same list from anywhere. The list empties when you close JJ Flexible; the diagnostic log is the record that keeps."
                                     Click="DiagShowProblemsButton_Click"/>
                             <TextBlock TextWrapping="Wrap"
-                                       Text="When something fails, JJ Flexible Radio Access plays a short sound and says so once, without opening anything or taking you away from what you were doing. It is recorded either way, so missing that announcement costs you nothing — press Control J then Alt R whenever you want to read what happened."/>
+                                       Text="When something fails, JJ Flexible plays a short sound and says so once, without opening anything or taking you away from what you were doing. It is recorded either way, so missing that announcement costs you nothing — press Control J then Alt R whenever you want to read what happened."/>
                         </StackPanel>
                     </GroupBox>
 

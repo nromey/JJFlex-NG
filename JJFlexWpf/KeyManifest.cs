@@ -158,7 +158,7 @@ public static class KeyManifest
     public static string ToMarkdown(List<Row> rows)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# JJ Flexible Radio Access — Key Manifest");
+        sb.AppendLine("# JJ Flexible — Key Manifest");
         sb.AppendLine();
         sb.AppendLine($"Generated {DateTime.Now:yyyy-MM-dd HH:mm} from the live key registry.");
         sb.AppendLine("Rebindable commands can be changed in Tools, Hotkey Editor.");

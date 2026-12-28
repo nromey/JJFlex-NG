@@ -2036,7 +2036,7 @@ namespace Radios
             }
             Tracing.TraceLine(
                 "ChangeNothing: " + (active
-                    ? "armed — JJ Flexible Radio Access will not change anything this radio keeps"
+                    ? "armed — JJ Flexible will not change anything this radio keeps"
                     : "lifted — this radio may be changed normally"),
                 TraceLevel.Warning);
         }

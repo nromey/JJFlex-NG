@@ -122,7 +122,7 @@ namespace JJTrace
         /// keeps that phrase for the opening only, so a search for the notes
         /// finds the notes and not the guide nine times over.
         /// </remarks>
-        public const string Marker = "JJ Flexible Access Capture Note:";
+        public const string Marker = "JJ Flexible Capture Note:";
 
         /// <summary>The words the reading guide tells the reader to search
         /// for. Part of <see cref="Marker"/>, so the search finds every
@@ -184,7 +184,7 @@ namespace JJTrace
             // itself fails: a closed sink refuses the closing line
             // (RotatingTraceListener.WriteTerminalLine), so the file that
             // most needs the reason is the one that cannot carry it.
-            OpeningMarker + " this is a JJ Flexible Radio Access diagnostic recording. It is plain text, oldest"
+            OpeningMarker + " this is a JJ Flexible diagnostic recording. It is plain text, oldest"
                    + " first. Most lines begin with the number of milliseconds since the PROGRAM started — not"
                    + " since this capture started — and, in square brackets, the thread that wrote it. Kinds of"
                    + " measurement introduce themselves the first time they appear, on a line beginning \"" + Marker.TrimEnd(':')
