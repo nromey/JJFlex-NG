@@ -425,6 +425,7 @@ Radios.Tests.OffAirSetupPowerTicketTests : check-your-audio
 Radios.Tests.OffAirTakeRestoreOwnerTests : check-your-audio
 Radios.Tests.OffAirTakeRestoreTransmitTests : check-your-audio
 Radios.Tests.OffAudioWriterTests : receive-audio
+Radios.Tests.OldCopyInstallerTests : facts-and-settings
 Radios.Tests.OldOperatorFileTuningModeTests : keys-and-tuning
 Radios.Tests.OneTuningModelSweepTests : keys-and-tuning
 Radios.Tests.OpenAntennaPortRuleTests : tune-and-power
@@ -884,5 +885,6 @@ Radios.Tests.WanSessionOwnerTests : smartlink
 Radios.Tests.WarningDuckDeadlineTests : speech-and-sounds
 Radios.Tests.WarningDuckScopeTests : speech-and-sounds
 Radios.Tests.WavWriterTests : takes-and-recordings
+Radios.Tests.WdspHelperPackagingTests : facts-and-settings
 Radios.Tests.WithheldNoticeCloseDeliveryTests : speech-and-sounds
 Radios.Tests.ZeroBeatPickTests : receive-audio
