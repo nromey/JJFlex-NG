@@ -17,17 +17,23 @@ namespace Radios.Tests
     /// </summary>
     public sealed class RadiosTestsRunGuardTests
     {
-        private static XDocument Project()
+        private static XDocument Project(string project = "Radios.Tests/Radios.Tests.csproj")
         {
-            string path = Path.Combine(FieldKeyMapScan.RepoRoot(), "Radios.Tests", "Radios.Tests.csproj");
-            Assert.True(File.Exists(path), "Radios.Tests.csproj not found at " + path);
+            string path = Path.Combine(FieldKeyMapScan.RepoRoot(), project.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(path), project + " not found at " + path);
             return XDocument.Load(path);
         }
 
-        [Fact]
-        public void A_run_that_discovers_no_tests_is_treated_as_an_error()
+        /// <summary>In every project whose tests are run by name: a filter that
+        /// matches nothing exited 0 in the last three until #1512.</summary>
+        [Theory]
+        [InlineData("Radios.Tests/Radios.Tests.csproj")]
+        [InlineData("JJFlexWpf.Tests/JJFlexWpf.Tests.csproj")]
+        [InlineData("tools/prose/Prose.Tests/Prose.Tests.csproj")]
+        [InlineData("tools/record-index/RecordIndex.Tests/RecordIndex.Tests.csproj")]
+        public void A_run_that_discovers_no_tests_is_treated_as_an_error(string project)
         {
-            var settings = Project().Descendants()
+            var settings = Project(project).Descendants()
                 .Where(e => e.Name.LocalName == "VSTestCLIRunSettings")
                 .Select(e => e.Value.Replace(" ", ""))
                 .ToList();

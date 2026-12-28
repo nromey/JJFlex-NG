@@ -322,6 +322,7 @@ Radios.Tests.KeyRepeatTimingTests : keys-and-tuning
 Radios.Tests.KeyerSpeedSettingTests : keys-and-tuning
 Radios.Tests.KillDisarmsSourcesTests : transmit-safety
 Radios.Tests.KillSwitchBlockedTraceTests : transmit-safety
+Radios.Tests.KillSwitchDeskRefusalTests : transmit-safety
 Radios.Tests.KillSwitchWarningSpeechTests : transmit-safety
 Radios.Tests.KnownRadioRosterTests : connecting
 Radios.Tests.LastConnectedRadioTests : connecting
@@ -668,6 +669,7 @@ Radios.Tests.SpeechDeliveryTests : speech-and-sounds
 Radios.Tests.SpeechDeliveryTraceLevelTests : speech-and-sounds
 Radios.Tests.SpeechFailureAlertTests : speech-and-sounds
 Radios.Tests.SpeechHistoryWalkTests : speech-and-sounds
+Radios.Tests.SpeechLibraryNotLoadedTests : speech-and-sounds
 Radios.Tests.SpeechOutcomeTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthHarnessTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthRuleTests : speech-and-sounds

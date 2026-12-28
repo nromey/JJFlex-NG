@@ -30,6 +30,7 @@ namespace Radios.Tests
     /// </remarks>
     // The suite runs sequentially by assembly policy (TestParallelism.cs),
     // which is what makes the process-wide coordinator safe to drive here.
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class TraceCoordinatorTests : IDisposable
     {
         private readonly string _dir;
