@@ -253,6 +253,72 @@ public sealed class ModeLayerTests : IDisposable
         Assert.Empty(Asked());
     }
 
+    /// <summary>
+    /// The rows checked in the Slice menu's Mode submenu as it opens: the menu's
+    /// own rows, its own refresh, and Windows' own mark. The menu is never shown.
+    /// </summary>
+    private List<string> CheckedModeRows()
+    {
+        var menu = new NativeMenuBar(_station.Main);
+        IntPtr slice = CreatePopupMenu();
+        Assert.NotEqual(IntPtr.Zero, slice);
+        try
+        {
+            typeof(NativeMenuBar).GetMethod("BuildModeItems", Any)!.Invoke(menu, new object[] { slice });
+            IntPtr modes = GetSubMenu(slice, 0);
+            menu.HandleInitMenuPopup(modes);
+            var rows = new List<(string Text, bool Checked)>();
+            for (uint at = 0; at < GetMenuItemCount(modes); at++)
+            {
+                var text = new System.Text.StringBuilder(256);
+                GetMenuStringW(modes, at, text, text.Capacity, ByPosition);
+                rows.Add((text.ToString().Split('\t')[0], (GetMenuState(modes, at, ByPosition) & Checked) != 0));
+            }
+            Assert.Contains("USB", rows.Select(r => r.Text));
+            Assert.Contains("LSB", rows.Select(r => r.Text));
+            return rows.Where(r => r.Checked).Select(r => r.Text).ToList();
+        }
+        finally { DestroyMenu(slice); }
+    }
+
+    private const uint ByPosition = 0x400, Checked = 8;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr CreatePopupMenu();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetSubMenu(IntPtr menu, int position);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int GetMenuItemCount(IntPtr menu);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int count, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyMenu(IntPtr menu);
+
+    [Fact]
+    public void The_Slice_menu_checks_the_mode_of_the_slice_you_are_on()
+    {
+        Assert.Equal(new[] { "USB" }, CheckedModeRows());   // no split, receiving
+        SplitTransmitting();
+        Assert.Equal(new[] { "USB" }, CheckedModeRows());
+        Remove(0);                                          // the transmit slice, in LSB, is the one left
+        Assert.Equal(new[] { "LSB" }, CheckedModeRows());
+        Remove(1);
+        SetRig("_Transmit", false);
+        Assert.Equal(0, _station.Rig.MyNumSlices);
+        Assert.Equal("USB", _station.Rig.Mode);             // the control: the old mode is still there to be read
+        Assert.Empty(CheckedModeRows());
+    }
+
+    [Fact]
+    public void The_logging_pane_shows_the_mode_of_the_slice_whose_frequency_it_shows()
+    {
+        SplitTransmitting();
+        var pane = _station.Pane();
+        Assert.Equal(14_100_000UL, pane.GetRXFrequency!());
+        Assert.Equal("USB", pane.GetMode!());
+    }
+
     [Fact]
     public void Escape_goes_back_to_the_mode_the_layer_opened_in()
     {

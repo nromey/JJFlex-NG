@@ -5264,7 +5264,7 @@ public partial class MainWindow : UserControl
         ModeControl.UpdateDisplayFunction = () =>
         {
             RefreshModeComboList();
-            return RigControl.Mode;
+            return RigControl.ReceiveSliceMode;   // the slice a choice here changes (#1568)
         };
         ModeControl.UpdateRigFunction = (v) =>
         {
@@ -5734,9 +5734,9 @@ public partial class MainWindow : UserControl
             // announced when arrow up/down adjusts it, not on focus landing.
             FreqOut.SetFieldLabel("SliceOps", $"Slice operations: slice {RigControl.ActiveSliceLetter} controls");
 
-            // Mode — the active slice's mode (#753). The title bar below says
-            // it too; this is the field an operator arrows to.
-            FreqOut.Write("Mode", RigControl.Mode ?? "");
+            // Mode — the active slice's mode (#753), on split while
+            // transmitting too (#1568). This is the field an operator arrows to.
+            FreqOut.Write("Mode", RigControl.ReceiveSliceMode ?? "");
 
             // Mute — current active slice mute state (GetVFOAudio true = audio on = not muted)
             FreqOut.Write("Mute", RigControl.GetVFOAudio(RigControl.RXVFO) ? " " : "M");
@@ -7854,7 +7854,7 @@ public partial class MainWindow : UserControl
         pane.IsRadioPowered = () => RigControl is { IsConnected: true } rig && rig.Power;
         pane.GetRXFrequency = () => RigControl?.RXFrequency ?? 0UL;
         pane.GetTXFrequency = () => RigControl?.TXFrequency ?? 0UL;
-        pane.GetMode = () => RigControl?.Mode;
+        pane.GetMode = () => RigControl?.ReceiveSliceMode;
         pane.GetBandName = hz => HamBands.Bands.Query(hz)?.Name;
         pane.FormatFrequency = hz =>
             OpenParms?.FormatFreq?.Invoke(hz) ?? (hz / 1_000_000.0).ToString("F6", invariant);

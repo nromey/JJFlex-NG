@@ -1586,6 +1586,47 @@ public partial class NativeMenuBar : IDisposable
         => Dialogs.AudioWorkshopDialog.ShowOrFocus(Rig, 0);
 
     /// <summary>
+    /// The Slice menu's Mode submenu: a row for each mode, the one your slice is
+    /// in checked, then Next and Previous Mode.
+    /// </summary>
+    private void BuildModeItems(IntPtr slice)
+    {
+        // Mode. The radio's own list (ModeCycle.KnownModes, the one
+        // definition the cycle and the direct keys use), so the menu
+        // offers DSB where the radio has it and nothing it does not;
+        // with no list reported yet, FlexLib's documented set. Rebuilt
+        // with the rest of the menu on connect and on a slice change.
+        // A list that arrives after the last rebuild leaves these rows on
+        // the documented set, so the click asks the radio's list again
+        // before it writes, as SetMode does: a mode the radio has not
+        // listed is refused and said so, never written.
+        var modeSub = AddSubmenu(slice, "Mode");
+        foreach (string modeName in Radios.ModeCycle.KnownModes(Rig?.RadioModeList))
+        {
+            string m = modeName;
+            var command = ModeCommand(m);
+            string accel = command.HasValue ? ModeShortcut(_window.KeyCommandsRef, command.Value) : "";
+            // Marked, so the menu can answer "what mode am I in?" (#311).
+            // It went in through AddWired for eighteen sprints, which takes
+            // no state getter — so no mode row could ever carry MF_CHECKED
+            // and a screen reader had nothing to announce. The operator had
+            // to leave the menu to find out, then come back.
+            // In words, as every announcement says it (#942): "Digital USB", not "DIGU".
+            AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () => ChooseModeFromMenu(m),
+                // The slice you are on, as the mode layer's Space reads it: with no slice, no row is checked (#1568).
+                () => string.Equals(Rig?.ReceiveSliceMode, m, StringComparison.OrdinalIgnoreCase));
+            if (command.HasValue)
+                _modeShortcuts.Add((modeSub, _checkItems[^1].id, Radios.ModeWords.Spoken(m), command.Value));
+        }
+        AddSep(modeSub);
+        // Asked for at the click; said once the menu has closed (#1117, repair round 1).
+        AddWired(modeSub, "Next Mode", () => CycleModeFromMenu(1));
+        _modeShortcuts.Add((modeSub, _nextId - 1, "Next Mode", CommandValues.ModeNext));
+        AddWired(modeSub, "Previous Mode", () => CycleModeFromMenu(-1));
+        _modeShortcuts.Add((modeSub, _nextId - 1, "Previous Mode", CommandValues.ModePrev));
+    }
+
+    /// <summary>
     /// Slice, Recorder (#787): a record row and a play row for EACH of our
     /// slices, so a slice you are not listening to can be recorded from the
     /// menu as well as from Home (Noel, 2026-10-21 11:00). Checked rows, so the
@@ -2751,38 +2792,7 @@ public partial class NativeMenuBar : IDisposable
                     () => Rig?.HasTransmitSlice == false);
             }
 
-            // Mode. The radio's own list (ModeCycle.KnownModes, the one
-            // definition the cycle and the direct keys use), so the menu
-            // offers DSB where the radio has it and nothing it does not;
-            // with no list reported yet, FlexLib's documented set. Rebuilt
-            // with the rest of the menu on connect and on a slice change.
-            // A list that arrives after the last rebuild leaves these rows on
-            // the documented set, so the click asks the radio's list again
-            // before it writes, as SetMode does: a mode the radio has not
-            // listed is refused and said so, never written.
-            var modeSub = AddSubmenu(slice, "Mode");
-            foreach (string modeName in Radios.ModeCycle.KnownModes(Rig?.RadioModeList))
-            {
-                string m = modeName;
-                var command = ModeCommand(m);
-                string accel = command.HasValue ? ModeShortcut(_window.KeyCommandsRef, command.Value) : "";
-                // Marked, so the menu can answer "what mode am I in?" (#311).
-                // It went in through AddWired for eighteen sprints, which takes
-                // no state getter — so no mode row could ever carry MF_CHECKED
-                // and a screen reader had nothing to announce. The operator had
-                // to leave the menu to find out, then come back.
-                // In words, as every announcement says it (#942): "Digital USB", not "DIGU".
-                AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () => ChooseModeFromMenu(m),
-                () => string.Equals(Rig?.Mode, m, StringComparison.OrdinalIgnoreCase));
-                if (command.HasValue)
-                    _modeShortcuts.Add((modeSub, _checkItems[^1].id, Radios.ModeWords.Spoken(m), command.Value));
-            }
-            AddSep(modeSub);
-            // Asked for at the click; said once the menu has closed (#1117, repair round 1).
-            AddWired(modeSub, "Next Mode", () => CycleModeFromMenu(1));
-            _modeShortcuts.Add((modeSub, _nextId - 1, "Next Mode", CommandValues.ModeNext));
-            AddWired(modeSub, "Previous Mode", () => CycleModeFromMenu(-1));
-            _modeShortcuts.Add((modeSub, _nextId - 1, "Previous Mode", CommandValues.ModePrev));
+            BuildModeItems(slice);
 
             // Audio
             var audioSub = AddSubmenu(slice, "Audio");
