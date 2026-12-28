@@ -70,7 +70,10 @@ namespace Radios.Tests
             try { File.Delete(_path); } catch { }
         }
 
-        private static string Sentence => Lexicon.Get("connect.disconnect.announcement", VerbosityLevel.Chatty);
+        // connect.disconnect.announcement, chatty. Spelled out because reading it through
+        // the lexicon resolves the settings root, which another collection owns. If the
+        // words change, the tests that expect the sentence fail and say so.
+        private const string Sentence = "JJ Flexible disconnected from radio";
 
         private int TimesAnnounced()
         {
