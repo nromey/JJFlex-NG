@@ -15,6 +15,8 @@ JJFlexWpf.Tests.HelperLifecycleTests.A_slow_reader_under_a_settings_flood_never_
 JJFlexWpf.Tests.LockSafetyHoldTests.After_five_seconds_the_press_keys_as_normal : it waits the real five seconds, once
 JJFlexWpf.Tests.NvidiaFiguresTests.After_it_has_run_the_other_engines_lines_have_their_figures_again_once_nothing_is_held_to_its_delay : real work, the receive slot through many whole changes of delay
 JJFlexWpf.Tests.NvidiaSurfaceTests.An_engine_that_is_always_a_little_late_does_not_warm_up_for_ever_and_is_warned_about : a warm-up runs out and then the keep-up rule's own time; that rule reads the computer's clock
+JJFlexWpf.Tests.NvidiaSurfaceTests.Answers_that_come_too_late_raise_the_cannot_keep_up_warning_though_the_call_returns_at_once : the keep-up rule's own time; that rule reads the computer's clock
+JJFlexWpf.Tests.NvidiaSurfaceTests.The_speed_test_times_it_in_its_waiting_form : real work, a whole speed test of one engine
 JJFlexWpf.Tests.PcDenoiseSlotTests.Real_native_engines_survive_repeated_background_swaps_and_disconnect : real work, real noise engines swapped again and again
 JJFlexWpf.Tests.SharedDelayFiguresTests.Every_receive_engine_s_delay_measured_and_the_shared_delay_per_family : real work, it measures every receive engine
 JJFlexWpf.Tests.TxLatchFadeMeasurementTests.The_default_latch_fade_is_the_shortest_that_measures_click_free : real work, it renders and measures many fades; it could be split
