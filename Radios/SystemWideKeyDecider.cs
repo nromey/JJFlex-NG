@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Radios
@@ -15,6 +16,13 @@ namespace Radios
 
         /// <summary>Escape while the layer was waiting: close it.</summary>
         LeaderCancelled,
+
+        /// <summary>
+        /// Escape before a layer asked for from another program had its window:
+        /// it does not open, and a transmission stops, in this event's place
+        /// among the others. <see cref="SystemWideDecision.Request"/> is the layer's.
+        /// </summary>
+        LayerCalledOff,
 
         /// <summary>The key after the JJ key, with its modifiers, in <see cref="SystemWideDecision.Key"/>.</summary>
         LeaderKey,
@@ -264,6 +272,18 @@ namespace Radios
 
         public SystemWideLayerRequest? PendingRequest => _bridge.Pending;
 
+        /// <inheritdoc cref="SystemWideKeyBridge.WindowLostTheKeyboard"/>
+        /// <remarks>
+        /// A key this class already has the edges of is left out: above all a
+        /// push to talk still held, whose up must be seen here as its release.
+        /// </remarks>
+        public void LayerWindowLostTheKeyboard(SystemWideLayerRequest request, IEnumerable<uint> stillDown, long nowMs) =>
+            _bridge.WindowLostTheKeyboard(request, stillDown.Where(vk => !SystemWideChord.IsModifierVirtualKey(vk)
+                && !(_pttHeld && vk == SystemWideChord.VirtualKeyOf(_set.PushToTalk))
+                && !(_lockDown && vk == SystemWideChord.VirtualKeyOf(_set.TransmitLock))
+                && !(_leaderDown && vk == SystemWideChord.VirtualKeyOf(_set.Leader))
+                && vk != _secondKeyVk), nowMs);
+
         /// <summary>
         /// A window of ours got a Space: is it still the one the bridge held?
         /// While the hook lives it never is, because the hook eats that one.
@@ -309,9 +329,14 @@ namespace Radios
 
             if (!isDown) return DecideUp(vk, set);
             var decision = DecideDown(vk, held, set);
-            if (decision.Action == SystemWideAction.LeaderCancelled) _bridge.Drop();
-            return decision;
+            // The JJ key again and then Escape: that Escape is for the layer too.
+            return decision.Action == SystemWideAction.LeaderCancelled && _bridge.IsOpenAt(_nowMs)
+                ? CallOffTheLayer(helpLetGo: false)
+                : decision;
         }
+
+        private SystemWideDecision CallOffTheLayer(bool helpLetGo) =>
+            new(true, SystemWideAction.LayerCalledOff, helpLetGo: helpLetGo) { Request = _bridge.CallOff(VK_ESCAPE, _nowMs) };
 
         private SystemWideDecision DecideUp(uint vk, SystemWideKeySet set)
         {
@@ -431,7 +456,9 @@ namespace Radios
 
             // Nothing above wanted it. While a layer window is on its way, it
             // is the layer's (#749), unless it was down before: that press
-            // belongs to the program that got it.
+            // belongs to the program that got it. Escape is not held: it ends
+            // the waiting.
+            if (vk == VK_ESCAPE && !_alreadyDown && _bridge.IsOpenAt(_nowMs)) return CallOffTheLayer(helpLetGo);
             if (!_alreadyDown && _bridge.TakesDown(vk, (Keys)vk | held.Flags, _shiftSide, _nowMs))
                 return new SystemWideDecision(true, SystemWideAction.None, helpLetGo: helpLetGo);
 

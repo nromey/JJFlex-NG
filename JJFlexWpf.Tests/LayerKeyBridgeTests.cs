@@ -21,8 +21,8 @@ namespace JJFlexWpf.Tests;
 /// <see cref="HookCallbackTraceTests"/>, with function keys no keyboard here
 /// has. The callback does read the real keyboard's Ctrl, Alt and Shift, and
 /// whether a key held by the bridge was down already, which some tests ask of
-/// Space. So each test waits until the operator at the desk has none of the
-/// four down.
+/// Space or Escape. So each test waits until the operator at the desk has
+/// none of the five down.
 /// </remarks>
 public sealed class LayerKeyBridgeTests : IDisposable
 {
@@ -42,7 +42,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
         NoiseReductionPerChannelTests.AssertWindowless();
         Assert.False(SystemWideKeys.Installed, "precondition: no hook is installed in the test process");
         Assert.True(SpinWait.SpinUntil(NoKeyThatMattersIsDown, TimeSpan.FromSeconds(30)),
-            "precondition: a Ctrl, Alt, Shift or Space key was held down at the desk for thirty seconds");
+            "precondition: a Ctrl, Alt, Shift, Space or Escape key was held down at the desk for thirty seconds");
         Decider.Reset();
         SystemWideKeys.Apply(new SystemWideKeySet(true, true, Keys.F23, Keys.F24, Keys.None));
         Decider.LayerDoors = new HashSet<Keys> { Keys.F22 };
@@ -53,6 +53,106 @@ public sealed class LayerKeyBridgeTests : IDisposable
         Decider.LayerDoors = new HashSet<Keys>();
         Decider.Reset();
         SystemWideKeys.Apply(_keysWere);
+        SpeechStateReset.Now();
+    }
+
+    /// <summary>
+    /// The hook's callback with a real queue behind it, on a thread of its own:
+    /// nothing posted runs until <paramref name="body"/> lets it. The
+    /// transmitter is a pretend one. Returned is whether it is on at the end.
+    /// </summary>
+    private bool WithAQueue(Action<Action> body, List<string> ran)
+    {
+        var ui = typeof(SystemWideKeys).GetField("_ui", Any)!;
+        var (uiWas, ptt, leader, off) = (ui.GetValue(null), SystemWideKeys.PttEdge, SystemWideKeys.LeaderKey, SystemWideKeys.LayerCalledOff);
+        var (unkey, owns) = (DialogTransmitKeys.EscapeUnkey, DialogTransmitKeys.SessionOwnsTransmitter);
+        bool on = false;
+        Exception? failed = null;
+        var thread = new Thread(() =>
+        {
+            var queue = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            try
+            {
+                ui.SetValue(null, queue);
+                SystemWideKeys.PttEdge = down => { on = down; ran.Add("PTT " + down); };
+                SystemWideKeys.LeaderKey = (_, _, _) => ran.Add("door");
+                SystemWideKeys.LayerCalledOff = r => ran.Add(ReferenceEquals(r, _request) ? "called off" : "the wrong layer called off");
+                DialogTransmitKeys.SessionOwnsTransmitter = null;
+                DialogTransmitKeys.EscapeUnkey = () => { bool was = on; on = false; ran.Add("stop"); return was; };
+                body(() => queue.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle));
+            }
+            catch (Exception ex) { failed = ex; }
+            finally
+            {
+                ui.SetValue(null, uiWas);
+                (SystemWideKeys.PttEdge, SystemWideKeys.LeaderKey, SystemWideKeys.LayerCalledOff) = (ptt, leader, off);
+                (DialogTransmitKeys.EscapeUnkey, DialogTransmitKeys.SessionOwnsTransmitter) = (unkey, owns);
+                queue.InvokeShutdown();
+            }
+        });
+        thread.Start();
+        thread.Join();
+        if (failed != null) throw new InvalidOperationException("in the queue's thread", failed);
+        return on;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Escape_stops_what_was_keyed_before_it_and_nothing_keyed_after_it(bool doorAlreadyDealtWith)
+    {
+        var ran = new List<string>();
+        Assert.False(WithAQueue(runWhatWasPosted =>
+        {
+            Door();
+            if (doorAlreadyDealtWith) runWhatWasPosted();
+            Assert.True(Press(VkF24));              // push to talk, and the window's thread is busy
+            Assert.True(Press((uint)Keys.Escape));
+            runWhatWasPosted();
+            Assert.True(Lift((uint)Keys.Escape));
+            Assert.True(Lift(VkF24));
+        }, ran));
+        Assert.Equal(doorAlreadyDealtWith
+            ? new[] { "door", "PTT True", "stop", "called off" }
+            : new[] { "PTT True", "stop", "called off" }, ran);
+
+        ran.Clear();
+        Assert.True(WithAQueue(runWhatWasPosted =>
+        {
+            Door();
+            if (doorAlreadyDealtWith) runWhatWasPosted();
+            Assert.True(Press((uint)Keys.Escape));
+            Assert.True(Press(VkF24));
+            runWhatWasPosted();
+            Assert.True(Lift((uint)Keys.Escape));
+            Assert.True(Lift(VkF24));
+        }, ran));
+        Assert.Equal(new[] { "stop", "called off", "PTT True" }, ran.TakeLast(3));
+    }
+
+    [Fact]
+    public void Escape_stops_a_check_that_is_keying_on_the_busy_window_thread()
+    {
+        var alarm = TransmitKillSwitch.Alarm;
+        TransmitKillSwitch.Alarm = null;
+        using var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+        try
+        {
+            var ran = new List<string>();
+            WithAQueue(_ =>
+            {
+                using (TransmitKillSwitch.Arm(rig, "a pretend check"))
+                {
+                    Door();
+                    Assert.False(TransmitKillSwitch.KillRequested);
+                    Assert.True(Press((uint)Keys.Escape));   // and nothing posted ever runs
+                    Assert.True(SpinWait.SpinUntil(() => TransmitKillSwitch.KillRequested, TimeSpan.FromSeconds(5)));
+                }
+                Assert.True(Lift((uint)Keys.Escape));
+            }, ran);
+            Assert.Empty(ran);
+        }
+        finally { TransmitKillSwitch.Alarm = alarm; }
     }
 
     [Fact]
@@ -80,16 +180,15 @@ public sealed class LayerKeyBridgeTests : IDisposable
     }
 
     [Fact]
-    public void Until_the_layer_window_is_wired_the_hook_holds_nothing()
+    public void The_main_window_switches_the_bridge_on_once_the_door_key_has_somewhere_to_go()
     {
-        // Nobody in the application calls the switch yet, so an operator's
-        // keys after a refused layer still reach the program they are in.
-        string root = Infrastructure.RepoPaths.RequireRoot();
-        var callers = System.IO.Directory.EnumerateFiles(System.IO.Path.Combine(root, "JJFlexWpf"), "*.cs", System.IO.SearchOption.AllDirectories)
-            .Where(f => !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar))
-            .Where(f => System.IO.File.ReadAllText(f).Contains("HoldKeysForLayerWindow(", StringComparison.Ordinal))
-            .Select(System.IO.Path.GetFileName).ToList();
-        Assert.Equal(new[] { "SystemWideKeys.cs" }, callers);
+        // Held keys that no window takes are lost, so the order matters. No
+        // test can run the main window's own constructor here.
+        string main = System.IO.File.ReadAllText(System.IO.Path.Combine(
+            Infrastructure.RepoPaths.RequireRoot(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        int wired = main.IndexOf("SystemWideKeys.LeaderKey = KeyCommands.SystemWideLeaderKey;", StringComparison.Ordinal);
+        int on = main.IndexOf("SystemWideKeys.HoldKeysForLayerWindow();", StringComparison.Ordinal);
+        Assert.True(wired > 0 && on > wired);
     }
 
     [Fact]
@@ -159,15 +258,18 @@ public sealed class LayerKeyBridgeTests : IDisposable
     [Fact]
     public void The_hook_records_the_window_in_front_as_the_one_to_go_back_to()
     {
-        // The real window in front at the desk, which may change under us:
-        // only a door with the same one before and after it proves anything.
-        Assert.True(SpinWait.SpinUntil(() =>
+        var was = SystemWideKeys.ForegroundNow;
+        try
         {
-            Decider.Reset();
-            IntPtr front = GetForegroundWindow();
+            SystemWideKeys.ForegroundNow = () => (nint)111;
             Door();
-            return front != IntPtr.Zero && front == GetForegroundWindow() && _request.ReturnWindow == front;
-        }, TimeSpan.FromSeconds(10)), "the request never held the window in front");
+            Assert.Equal((nint)111, _request.ReturnWindow);
+            SystemWideKeys.DropHeldKeys(_request);
+            SystemWideKeys.ForegroundNow = () => (nint)222;
+            Door();
+            Assert.Equal((nint)222, _request.ReturnWindow);
+        }
+        finally { SystemWideKeys.ForegroundNow = was; }
     }
 
     [Fact]
@@ -178,12 +280,12 @@ public sealed class LayerKeyBridgeTests : IDisposable
         var seen = new List<(Keys, bool)>();
         try
         {
-            SystemWideKeys.LeaderKey = (key, outside) => seen.Add((key, outside));
+            SystemWideKeys.LeaderKey = (key, outside, _) => seen.Add((key, outside));
             SystemWideDecision DoorAt(int window)
             {
                 Decider.Decide(VkF23, true, default);
                 Decider.Decide(VkF23, false, default);
-                Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None, window);
+                Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), true, ShiftSide.None, window);
                 var decision = Decider.Decide(VkF22, true, default);
                 Decider.Decide(VkF22, false, default);
                 Assert.NotNull(decision.Request);
@@ -192,7 +294,7 @@ public sealed class LayerKeyBridgeTests : IDisposable
             var old = DoorAt(111);
             SystemWideKeys.DropHeldKeys(old.Request!);
             var current = DoorAt(222);
-            Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None, 333);
+            Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), false, ShiftSide.None, 333);
             Assert.True(Decider.Decide(VkF21, true, default).Swallow);
             dispatch.Invoke(null, new object[] { old });
             Assert.Empty(seen);
@@ -217,10 +319,10 @@ public sealed class LayerKeyBridgeTests : IDisposable
         {
             Door();
             HoldSpace();
-            Assert.True(Decider.HoldingAt(Environment.TickCount64));
+            Assert.True(Decider.HoldingAt(SystemWideKeys.BridgeClockMs()));
             var args = path == "Fault" ? new object[] { new InvalidOperationException("test") } : null;
             typeof(SystemWideKeys).GetMethod(path, Any)!.Invoke(null, args);
-            Assert.False(Decider.HoldingAt(Environment.TickCount64));
+            Assert.False(Decider.HoldingAt(SystemWideKeys.BridgeClockMs()));
             Assert.Null(Take());
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: true));
             Assert.True(SystemWideKeys.RetainedSpaceAfterHookLoss(down: false));
@@ -272,24 +374,21 @@ public sealed class LayerKeyBridgeTests : IDisposable
     /// <summary>Straight to the decider: the callback would ask about the Space at the desk.</summary>
     private static void HoldSpace()
     {
-        Decider.NoteMoment(Environment.TickCount64, true, ShiftSide.None);
+        Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), true, ShiftSide.None);
         Assert.True(Decider.Decide((uint)Keys.Space, true, default).Swallow);
     }
 
     private static void LetSpaceGo()
     {
-        Decider.NoteMoment(Environment.TickCount64, false, ShiftSide.None);
+        Decider.NoteMoment(SystemWideKeys.BridgeClockMs(), false, ShiftSide.None);
         Decider.Decide((uint)Keys.Space, false, default);
     }
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
     private static bool NoKeyThatMattersIsDown() =>
-        ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12) | GetAsyncKeyState(0x20)) & 0x8000) == 0;
+        ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12) | GetAsyncKeyState(0x20) | GetAsyncKeyState(0x1B)) & 0x8000) == 0;
 
     private void Door()
     {

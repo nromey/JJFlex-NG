@@ -255,6 +255,55 @@ namespace Radios.Tests
             h.AssertPasses(VK_A);
         }
 
+        [Fact]
+        public void A_key_still_down_when_the_window_goes_is_eaten_until_it_comes_up_and_Windows_sees_that()
+        {
+            var h = Live().Open();
+            h.Take();
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_X));   // in the window
+            Assert.Equal(SystemWideAction.LeaderArmed, h.Down(VK_J, CtrlShift).Action);
+            h.D.LayerWindowLostTheKeyboard(h.Request!, new uint[] { VK_X, VK_SPACE, VK_J, VK_LSHIFT }, h.Now);
+            Assert.True(h.Down(VK_X).Swallow);
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlAlt));   // and no push to talk
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_LSHIFT, ShiftOnly));
+            // The JJ key's own edges stay with the JJ key: its up is eaten, as ever.
+            Assert.True(h.Up(VK_J).Swallow);
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_X));
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_SPACE));
+            h.D.ExpireWaiting();
+            h.AssertPasses(VK_X);
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+        }
+
+        [Fact]
+        public void Escape_is_never_held_it_ends_the_request_there_and_then()
+        {
+            const uint escape = (uint)Keys.Escape;
+            var h = Live().Open();
+            h.Down(VK_X);
+            h.Up(VK_X);
+            var d = h.Down(escape);
+            Assert.Equal((true, SystemWideAction.LayerCalledOff), (d.Swallow, d.Action));
+            Assert.Same(h.Request, d.Request);
+            Assert.True(d.Request!.CalledOff);
+            Assert.Null(h.Take());
+            h.AssertPasses(VK_X);
+            Assert.Equal(SystemWideDecision.Eat, h.Down(escape));   // its repeat: one stop for one press
+            Assert.Equal(SystemWideDecision.Eat, h.Up(escape));
+            h.AssertPasses(escape);
+
+            // Not ours: down since before the layer was asked for, or pressed
+            // when the layer already has its window or its time is over.
+            h.Open();
+            Assert.Equal(SystemWideDecision.Pass, h.Feed(escape, true, Nothing, ShiftSide.None, alreadyDown: true));
+            h.Take();
+            h.AssertPasses(escape);
+            h.Open();
+            h.Now += SystemWideKeyBridge.BridgeMs;
+            h.AssertPasses(escape);
+            Assert.False(h.Request!.CalledOff);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -268,7 +317,11 @@ namespace Radios.Tests
                 h.Down(VK_J, CtrlShift);
                 h.Up(VK_J);
             }
-            Assert.Equal(SystemWideAction.LeaderCancelled, h.Down((uint)Keys.Escape).Action);
+            var request = h.Request!;
+            var escape = h.Down((uint)Keys.Escape);
+            Assert.Equal(SystemWideAction.LayerCalledOff, escape.Action);   // not just the JJ key: the layer too
+            Assert.Same(request, escape.Request);
+            Assert.False(h.D.Waiting);
             Assert.False(h.D.HoldingAt(h.Now));
             h.AssertPasses(VK_X);
             Assert.True(h.Up(VK_A).Swallow);
@@ -433,7 +486,7 @@ namespace Radios.Tests
                 (VK_SPACE, true, AltShift), (VK_SPACE, true, AltShift), (VK_SPACE, false, Nothing),
                 (VK_J, true, CtrlShift), (VK_J, true, CtrlShift), (VK_J, false, Nothing),
                 (VK_7, true, Nothing), (VK_7, true, Nothing), (VK_7, false, Nothing),
-                (VK_J, true, CtrlShift), (VK_J, false, Nothing), (0x1B, true, Nothing),
+                (VK_J, true, CtrlShift), (VK_J, false, Nothing),
             };
             var with = Live().Open();
             var without = new Hook().Open();
@@ -451,9 +504,8 @@ namespace Radios.Tests
             {
                 SystemWideAction.PttDown, SystemWideAction.PttUp, SystemWideAction.PttDown, SystemWideAction.PttUp,
                 SystemWideAction.LockToggle, SystemWideAction.LeaderArmed, SystemWideAction.LeaderKey,
-                SystemWideAction.LeaderArmed, SystemWideAction.LeaderCancelled,
+                SystemWideAction.LeaderArmed,
             }, seen);
-            Assert.Null(with.Take());   // the last key was Escape, which cancels the layer
         }
 
         [Fact]

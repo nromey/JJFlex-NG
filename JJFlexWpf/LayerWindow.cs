@@ -27,9 +27,11 @@ namespace JJFlexWpf;
 /// back.
 /// </para>
 /// </remarks>
-internal sealed class LayerWindow : Window, ILayerSurface
+internal sealed class LayerWindow : Window, ILayerWindow
 {
     private static bool _warm;
+    private static nint _onScreen;
+    private bool _shown, _closing;
 
     private readonly TextBlock _sentence;
 
@@ -39,6 +41,7 @@ internal sealed class LayerWindow : Window, ILayerSurface
         Width = 460;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
+        ShowActivated = false;   // it comes forward in a step of its own, if it is still wanted by then
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         _sentence = new TextBlock { Focusable = true, Margin = new Thickness(16), TextWrapping = TextWrapping.Wrap };
         Content = _sentence;
@@ -47,7 +50,7 @@ internal sealed class LayerWindow : Window, ILayerSurface
     }
 
     /// <summary>The layer this window is for now, by its own entry sentence.</summary>
-    internal void ShowLayer(string entrySentence)
+    public void ShowLayer(string entrySentence)
     {
         _sentence.Text = entrySentence;
         AutomationProperties.SetName(_sentence, entrySentence);
@@ -57,8 +60,10 @@ internal sealed class LayerWindow : Window, ILayerSurface
     /// Show it, able to receive keys: the main loop is WinForms, which passes
     /// no key to a WPF window shown beside it without the interop call.
     /// </summary>
-    internal void ShowForKeys()
+    public void ShowForKeys()
     {
+        _shown = true;
+        System.Threading.Volatile.Write(ref _onScreen, new WindowInteropHelper(this).EnsureHandle());
         Show();
         System.Windows.Forms.Integration.ElementHost.EnableModelessKeyboardInterop(this);
     }
@@ -76,6 +81,38 @@ internal sealed class LayerWindow : Window, ILayerSurface
         new WindowInteropHelper(window).EnsureHandle();
         window.Close();
     }
+
+    /// <summary>
+    /// The layer window on screen now, zero for none. Our dialogs' watchdog must
+    /// not count it as ours, and a key list opened from it is owned by it.
+    /// </summary>
+    internal static nint OnScreen => System.Threading.Volatile.Read(ref _onScreen);
+
+    /// <inheritdoc/>
+    public event EventHandler? ClosedByOperator;
+
+    void ILayerWindow.Close()
+    {
+        _closing = true;
+        Close();
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel || _closing) return;
+        _closing = true;
+        ClosedByOperator?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (_shown) System.Threading.Volatile.Write(ref _onScreen, 0);
+        base.OnClosed(e);
+    }
+
+    /// <summary>A check runs in its own window, never in this one.</summary>
+    bool DialogTransmitKeys.IHoldWindow.HandlesAudioCheckEscape => false;
 
     IntPtr ILayerSurface.Handle => new WindowInteropHelper(this).Handle;
 

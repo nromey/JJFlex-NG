@@ -572,6 +572,20 @@ namespace Radios
         // ── Host hooks ──
 
         /// <summary>
+        /// Offered the entry sentence before it is spoken; true means the host
+        /// says it. A layer opened from another program (#749) has it read out
+        /// by the screen reader, as the name of what lands in its window.
+        /// </summary>
+        public Func<string, bool>? TakeEntrySentence;
+
+        /// <summary>
+        /// Offered the sentence Enter or Escape closes with; true means the
+        /// host says it, later: a screen reader drops what it is saying when
+        /// the foreground goes back to another program (#749).
+        /// </summary>
+        public Func<string, bool>? TakeClosingSentence;
+
+        /// <summary>
         /// Which Shift is physically down right now. Required by ByModifier;
         /// the host reads it at the instant of the press and never tracks a
         /// hold (the JAWS held-key divergence).
@@ -1193,9 +1207,14 @@ namespace Radios
                 + (_group != null ? " group " + _group : ""), TraceLevel.Info);
             _def.Cues.Entered?.Invoke();
             if (_def.DescribeLayerEntry != null)
-                EmitSay(_def.DescribeLayerEntry(this));
+                SayEntry(_def.DescribeLayerEntry(this));
             else if (_def.DescribeEntry != null && _current != null)
-                EmitSay(_def.DescribeEntry(_current.Shadow, _current.Entry));
+                SayEntry(_def.DescribeEntry(_current.Shadow, _current.Entry));
+
+            void SayEntry(string text)
+            {
+                if (_def.TakeEntrySentence?.Invoke(text) != true) EmitSay(text);
+            }
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -2032,9 +2051,14 @@ namespace Radios
             if (speak)
             {
                 _def.Cues.Closed?.Invoke();
-                EmitSay(_def.DescribeClosed!());
+                SayClosing(_def.DescribeClosed!());
             }
             _def.Exited?.Invoke(ValueLayerExit.Confirmed);
+        }
+
+        private void SayClosing(string text)
+        {
+            if (_def.TakeClosingSentence?.Invoke(text) != true) EmitSay(text);
         }
 
         /// <summary>
@@ -2077,7 +2101,7 @@ namespace Radios
                     text = _def.DescribeRestored(_current.Entry);
                 else
                     text = _def.DescribeClosed!();
-                EmitSay(text);
+                SayClosing(text);
             }
             _def.Exited?.Invoke(ValueLayerExit.Cancelled);
         }

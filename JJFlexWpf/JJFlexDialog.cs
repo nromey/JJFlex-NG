@@ -711,7 +711,7 @@ namespace JJFlexWpf
                 return Radios.StrandedFocusSentinel.Observation.NoForegroundAnywhere;
 
             uint tid = NativeFocusProbe.GetWindowThreadProcessId(fg, out uint pid);
-            if (pid != (uint)System.Environment.ProcessId)
+            if (!IsOurs(fg, pid))
                 return Radios.StrandedFocusSentinel.Observation.ForeignForeground;
 
             var info = NativeFocusProbe.GuiThreadInfo.Create();
@@ -721,6 +721,15 @@ namespace JJFlexWpf
 
             return Radios.StrandedFocusSentinel.Observation.Healthy;
         }
+
+        /// <summary>
+        /// Is the window in front one of ours? The layer window is not (#749):
+        /// it stands in for the other program the operator is working in, and
+        /// gives the foreground back there. Counted as ours, that hand-back
+        /// would read as a thief taking the keyboard from an idle operator.
+        /// </summary>
+        internal static bool IsOurs(nint window, uint processId) =>
+            processId == (uint)System.Environment.ProcessId && window != LayerWindow.OnScreen;
 
         private static class NativeFocusProbe
         {

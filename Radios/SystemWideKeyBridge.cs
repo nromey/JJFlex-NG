@@ -28,6 +28,12 @@ namespace Radios
         public long DeadlineMs { get; }
         internal readonly List<SystemWideHeldKey> Held = new();
         internal bool Taken;
+
+        /// <summary>
+        /// Escape was pressed before the layer had its window: never mind. The
+        /// layer does not open, and nothing is said about that.
+        /// </summary>
+        public bool CalledOff { get; internal set; }
     }
 
     /// <summary>
@@ -45,6 +51,12 @@ namespace Radios
     /// <para>
     /// <b>Half a second, hard.</b> The keyboard hook asks with its own time on
     /// every press, so the holding ends even if our window thread is stuck.
+    /// </para>
+    /// <para>
+    /// <b>Escape is never held.</b> It means never mind, at the moment it is
+    /// pressed: the request is over, and the host stops a transmission there
+    /// and then. Acted on later, it could stop one begun after it, or miss one
+    /// begun before it.
     /// </para>
     /// <para>
     /// <b>Dropped, never given back.</b> When nobody took the keys in time
@@ -65,6 +77,14 @@ namespace Radios
     /// separate presses.
     /// </para>
     /// <para>
+    /// <b>So is a key still down when the layer window gives the keyboard
+    /// up</b>, with one difference: Windows saw that one go down, so Windows
+    /// must see it come up. Its repeats are eaten and its up goes through. An
+    /// up eaten here would leave Windows saying that Escape or Space is down
+    /// until it is next pressed, and the transmit kill switch and the push to
+    /// talk filter both ask Windows exactly that.
+    /// </para>
+    /// <para>
     /// Pure and not thread-safe: <see cref="SystemWideKeyDecider"/> owns it,
     /// and the host's one lock is around both.
     /// </para>
@@ -76,7 +96,7 @@ namespace Radios
 
         private const uint VK_SPACE = 0x20;
 
-        private readonly Dictionary<uint, (SystemWideLayerRequest Owner, long LastMs)> _down = new();
+        private readonly Dictionary<uint, (SystemWideLayerRequest Owner, long LastMs, bool WindowsSawIt)> _down = new();
         internal SystemWideLayerRequest? Pending { get; private set; }
 
         /// <summary>
@@ -106,9 +126,10 @@ namespace Radios
             if (!_down.TryGetValue(vk, out var press)) return null;
             bool space = vk == VK_SPACE;
             bool expired = nowMs - press.LastMs >= PttHoldSpan.ContinuesWithinMs;
-            if (!expired && (isDown || (madeUp && TransmitKeys.Contains(vk)))) _down[vk] = (press.Owner, nowMs);
+            if (!expired && (isDown || (madeUp && TransmitKeys.Contains(vk)))) _down[vk] = press with { LastMs = nowMs };
             else _down.Remove(vk);
             if (expired && isDown) return null;
+            if (!isDown && press.WindowsSawIt) return false;
             return space || !press.Owner.Taken || transmitChord;
         }
 
@@ -117,8 +138,18 @@ namespace Radios
         {
             if (!IsOpenAt(nowMs)) return false;
             Pending!.Held.Add(new SystemWideHeldKey(chord, shift));
-            _down[vk] = (Pending, nowMs);
+            _down[vk] = (Pending, nowMs, false);
             return true;
+        }
+
+        /// <summary>Escape went down while the bridge is open. The key itself is ours until it comes up.</summary>
+        internal SystemWideLayerRequest CallOff(uint escape, long nowMs)
+        {
+            var request = Pending!;
+            request.CalledOff = true;
+            _down[escape] = (request, nowMs, false);
+            Drop();
+            return request;
         }
 
         internal IReadOnlyList<SystemWideHeldKey>? Take(SystemWideLayerRequest request, long nowMs)
@@ -132,6 +163,18 @@ namespace Radios
             Pending = null;
             request.Taken = true;
             return request.Held;
+        }
+
+        /// <summary>
+        /// The layer window has lost the keyboard, or is about to give it back.
+        /// Repeats of a key held here, or pressed in the window and still down,
+        /// are eaten until it comes up, or they would run into the program the
+        /// operator is in now.
+        /// </summary>
+        internal void WindowLostTheKeyboard(SystemWideLayerRequest request, IEnumerable<uint> stillDown, long nowMs)
+        {
+            request.Taken = false;
+            foreach (uint vk in stillDown) _down[vk] = (request, nowMs, true);
         }
 
         internal void Drop()

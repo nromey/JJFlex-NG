@@ -678,11 +678,17 @@ namespace Radios.Speech
 
         /// <summary>
         /// The system-wide JJ key was asked to open a layer from another
-        /// program, and the layer needs this window. One sentence, true until
-        /// the operator presses the JJ key again; the next JJ key press
-        /// covers it.
+        /// program, and it did not open. One sentence, true until the operator
+        /// presses the JJ key again; the next JJ key press covers it.
         /// </summary>
         public const string SystemWideLeaderRefusal = "system-wide-leader-refusal";
+
+        /// <summary>
+        /// What the last key pressed in the layer window said (#749), said
+        /// again in the program the operator has just gone back to, because
+        /// the screen reader dropped it on the way. A newer one covers it.
+        /// </summary>
+        public const string LayerWindowAnswer = "layer-window-answer";
 
         /// <summary>
         /// The fail-safe behind the system-wide push to talk ended a transmit

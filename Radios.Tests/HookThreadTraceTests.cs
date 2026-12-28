@@ -48,9 +48,9 @@ namespace Radios.Tests
         public void Positive_control_the_callback_still_traces_each_key_it_acts_on_deferred()
         {
             string body = Code(MethodBody(Keys(), "private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)"));
-            Assert.Equal(5, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
+            Assert.Equal(6, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
             foreach (string line in new[] { "push to talk DOWN from ", "push to talk UP", "transmit lock toggled from ",
-                                            "JJ key from ", "second key " })
+                                            "JJ key from ", "second key ", "it is called off" })
                 Assert.Contains(line, body, StringComparison.Ordinal);
             Assert.Contains("Fault(ex)", body, StringComparison.Ordinal);
             Assert.Contains("Post(", body, StringComparison.Ordinal);

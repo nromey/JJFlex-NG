@@ -3081,7 +3081,12 @@ namespace Radios.Tests
 
             Assert.Contains("internal void EnterFilterLayer()", source);
             Assert.Contains("Selection = Radios.ValueLayerSelection.ByModifier", source);
-            Assert.Contains("ShiftSideNow = PhysicalKeys.ShiftSideNow", source);
+            // Which Shift is asked of the keyboard, except for a key that was held while
+            // the layer window was coming: that one brings the side it was typed with (#749).
+            Assert.Contains("ShiftSideNow = () => _heldShift ?? PhysicalKeys.ShiftSideNow()", source);
+            string held = ReadSource("JJFlexWpf/KeyCommands.LayerWindow.cs");
+            Assert.Contains("_keys._heldShift = press.Shift;", held);
+            Assert.Matches(@"finally\s*\{[^}]*_keys\._heldShift = null;", held);
             Assert.Contains("SpeakKey = Keys.S", source);
             Assert.Contains("[Keys.R] = \"receive\"", source);
             Assert.Contains("[Keys.T] = \"transmit\"", source);
