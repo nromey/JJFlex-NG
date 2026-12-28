@@ -51,7 +51,7 @@ public sealed class ReceiveOffAudioWriterTests
     }
 
     private static DenoiseEngineEntry Row(Engines engines, string id, DenoiseDirection direction) =>
-        new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { direction }, (_, _) => engines.Make(id), () => Unavailability.None);
+        new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { direction }, (_, _) => engines.Make(id), _ => Unavailability.None);
 
     private static void Until(Func<bool> condition, string what)
     {
@@ -81,7 +81,7 @@ public sealed class ReceiveOffAudioWriterTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         DenoiseEngineEntry Row480() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None);
         var writer = new ManualOffAudioScheduler();
         var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row480() }), scheduler: writer);
         var lines = new ConcurrentQueue<string>();
@@ -254,7 +254,7 @@ public sealed class ReceiveOffAudioWriterTests
 
     private static DenoiseEngineEntry KeepUpRow(string id, DenoiseFamily family) =>
         new(id, DenoiseSide.Pc, family, "audio.denoise." + id, new[] { DenoiseDirection.Receive },
-            (_, _) => new EngineKeepUpPipelineTests.Engine(id), () => Unavailability.None);
+            (_, _) => new EngineKeepUpPipelineTests.Engine(id), _ => Unavailability.None);
 
     /// <summary>
     /// The pipeline's Process publishes keep-up changes and tallies and only sets the
@@ -396,7 +396,7 @@ public sealed class ReceiveOffAudioWriterTests
     // ── Repair 3: the events writer, and every keep-up change kept ──
 
     private static DenoiseEngineEntry BurstRow(string id, Func<IDenoiseEngine> make) =>
-        new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Receive }, (_, _) => make(), () => Unavailability.None);
+        new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Receive }, (_, _) => make(), _ => Unavailability.None);
 
     /// <summary>
     /// A burst of keep-up changes made faster than the writer drains them is

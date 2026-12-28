@@ -42,6 +42,8 @@ REM   9  NAS archive incomplete — this version has no bisectable copy
 REM  10  a helper script under scripts\ is missing — see PREFLIGHT below
 REM  11  the compiled help (JJFlexRadio.chm) is missing or stale — nothing was
 REM      zipped, archived or published. Run docs\help\build-help.bat.
+REM  12  the WDSP helper could not be staged, or is not in the build - nothing
+REM      was zipped, archived or published. See scripts\stage-wdsp-helper.ps1.
 REM
 REM NOTES FILE
 REM   If debug-notes.txt exists at the repo root, its contents are used as the
@@ -130,7 +132,7 @@ REM consequence is the same and slightly worse, since a negative code also
 REM defeats a `neq 0` written the obvious way. One check up front, naming the
 REM file, costs nothing and closes all of them at once.
 set "HELPER_MISSING="
-for %%H in (build-debug-zip.ps1 build-debug-notes.ps1 archive-debug-to-nas.ps1 publish-debug-to-dropbox.ps1) do (
+for %%H in (build-debug-zip.ps1 build-debug-notes.ps1 archive-debug-to-nas.ps1 publish-debug-to-dropbox.ps1 stage-wdsp-helper.ps1) do (
     if not exist "%~dp0scripts\%%H" (
         echo ERROR: helper script missing: %~dp0scripts\%%H
         set "HELPER_MISSING=1"
@@ -217,6 +219,19 @@ if errorlevel 1 (
     echo          is not installed. Carrying on for now, but the help check
     echo          after the build will refuse to zip a stale or missing CHM,
     echo          so this WILL stop the run before anything reaches a tester.
+)
+echo.
+
+REM ---------------------------------------------------------------------------
+REM WDSP helper (#1522): staged before the build, so the build copies it out.
+REM Fatal, unlike the help step: the check after the build would refuse anyway.
+REM ---------------------------------------------------------------------------
+echo [WDSP helper] Staging the pinned build...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" || (
+    echo.
+    echo REFUSING TO BUILD A PACKAGE: the WDSP helper was not staged. Nothing was
+    echo   archived and nothing was published.
+    exit /b 12
 )
 echo.
 
@@ -318,6 +333,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0docs\help\help-stamp.p
     echo   Nothing was archived and nothing was published. Testers keep the
     echo   build they already have.
     exit /b 11
+)
+echo.
+
+REM ---------------------------------------------------------------------------
+REM WDSP HELPER GUARD (#1522), in the shape of the help guard above and called
+REM with `||` for the reason given there.
+REM
+REM The helper is GPL and never committed, so a tree can build without it; the
+REM app then says NR2, NNR and WDSP's expander are missing. The check also
+REM refuses a helper staged for another commit than the pin, or swapped since,
+REM because what ships must be the source we have made public.
+REM ---------------------------------------------------------------------------
+echo Checking the WDSP helper...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" -Mode Check -OutputDir "%CD%\%BIN_DIR%" || (
+    echo.
+    echo REFUSING TO ZIP: the WDSP helper did not pass the check above.
+    echo   Nothing was archived and nothing was published.
+    exit /b 12
 )
 echo.
 

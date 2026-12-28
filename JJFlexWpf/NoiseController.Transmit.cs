@@ -440,7 +440,7 @@ namespace JJFlexWpf
                 string? chosen = SlotFor(e, DenoiseDirection.Transmit) is { } slot ? slot.GetSetting(e.Id, "model").Choice : model.Default.Choice;
                 if (model.Options.FirstOrDefault(o => o.Name == chosen)?.Probe is { } probe) return SafeProbe(probe, e.Id + "." + chosen + " (transmit)");
             }
-            try { return e.Availability(); }
+            try { return e.Availability(DenoiseDirection.Transmit); }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine("NoiseController: transmit probe for " + e.Id + " threw " + ex.Message); return Unavailability.InitFailed; }
         }
 

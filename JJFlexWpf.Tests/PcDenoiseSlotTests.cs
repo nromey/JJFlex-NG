@@ -101,7 +101,7 @@ public sealed class PcDenoiseSlotTests
     }
     private static DenoiseEngineEntry Row(string id, DenoiseFamily family, Func<IReadOnlyDictionary<string, EngineSettingValue>, IDenoiseEngine>? factory) =>
         new(id, DenoiseSide.Pc, family, "label", new[] { DenoiseDirection.Receive },
-            factory == null ? null : (initial, _) => factory(initial), () => Unavailability.None, SettingDescriptors: Engine.Descriptors);
+            factory == null ? null : (initial, _) => factory(initial), _ => Unavailability.None, SettingDescriptors: Engine.Descriptors);
     private static float[] Audio() => Enumerable.Repeat(0.1f, 960).ToArray();
     private static void Until(Func<bool> predicate, Action? step = null)
     {

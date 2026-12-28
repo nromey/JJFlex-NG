@@ -166,15 +166,19 @@ namespace JJFlexWpf
             return DefaultHelperPath();
         }
 
+        /// <summary>A direction as the helper's pipe carries it.</summary>
+        internal static byte WireDirection(DenoiseDirection direction) =>
+            direction == DenoiseDirection.Transmit ? WdspProtocol.Transmit : WdspProtocol.Receive;
+
         /// <summary>
-        /// The catalog's probe. Never starts a process and never opens the pipe,
+        /// The catalog's probe, for the direction the engine is used in. Never starts a process and never opens the pipe,
         /// the same rule as building a menu never loading a native library: it
         /// answers from the file being there and what the host last knew.
         /// </summary>
-        public static Unavailability Probe(string engineId)
+        public static Unavailability Probe(string engineId, DenoiseDirection direction)
         {
             var host = WdspHost.DefaultIfCreated;
-            if (host != null) return host.Probe(engineId);
+            if (host != null) return host.Probe(engineId, direction);
             return File.Exists(LocateHelper()) ? Unavailability.None : Unavailability.HelperMissing;
         }
 
@@ -284,7 +288,7 @@ namespace JJFlexWpf
         {
             Host = host;
             Id = engineId;
-            Direction = direction == DenoiseDirection.Transmit ? WdspProtocol.Transmit : WdspProtocol.Receive;
+            Direction = WireDirection(direction);
             string? model = starting != null && starting.TryGetValue(ModelSetting, out var m) ? m.Choice : null;
             PipelineDepth = Math.Max(1, pipelineDepth ?? WdspPipelineDepth.For(engineId, model, direction));
             OfflineWait = offlineWait;

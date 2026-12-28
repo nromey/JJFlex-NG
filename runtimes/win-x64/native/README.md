@@ -1271,6 +1271,14 @@ against the binding (field order of the parameter block above all), rebuild
 with the recipe, replace all three files here, update every hash and the SHA
 here, and run `SpecbleachEngineTests`.
 
+### The WDSP helper (jjflex-wdsp-helper.exe) — GPL, never committed, staged at build time
+
+WORDING PLACEHOLDER: explain that the helper is a separate GPL program from its own public repository, that this repository never holds it, that `scripts/stage-wdsp-helper.ps1` copies the pinned build and its notices into this folder (git ignores them), what that script refuses and why (its header lists the exit codes), how to move the pin (push the helper's main, rebuild its x64 Release, change the pin, run the script), and that a build without the helper works but warns, while packaging refuses.
+
+- The pin: `wdsp-helper-pin.txt` in this folder.
+- The files staged: `jjflex-wdsp-helper.exe`, `.SOURCE.txt` (the exact public commit and the exe's SHA-256), `.COPYING.txt`, `.WDSP-NOTICE.txt` (WDSP's copyright and the LibriSpeech credit its voice models carry), `.FFTW-COPYRIGHT.txt` and `.FFTW-AUTHORS.txt`.
+- Imports, read from the exe on 2026-12-24: `KERNEL32.dll` and `AVRT.dll` only. FFTW is linked in, so there is no FFTW DLL.
+
 ## Where the build trees live
 
 `build-native/` at the repo root holds working clones of both projects.

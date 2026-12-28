@@ -92,7 +92,7 @@ public sealed class ChainAuditionTwinTests
         return new DenoiseEngineCatalog(DenoiseEngineCatalog.ForOfflineRender(host).Entries.Select(e => e.Id != "nr4" ? e : e with
         {
             Factory = (initial, _) => new SpecbleachEngine(initial, nr4, estimator: SpecbleachEngine.EstimatorFrom(initial)),
-            Probe = () => SpecbleachEngine.ProbeAt(nr4),
+            Probe = _ => SpecbleachEngine.ProbeAt(nr4),
         }));
     }
 
@@ -101,9 +101,9 @@ public sealed class ChainAuditionTwinTests
         Unavailability neuralProbe = Unavailability.None) => new(new[]
     {
         new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", new[] { DenoiseDirection.Transmit },
-            (_, _) => spectral(), () => Unavailability.None),
+            (_, _) => spectral(), _ => Unavailability.None),
         new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise", new[] { DenoiseDirection.Transmit },
-            (_, _) => neural(), () => neuralProbe),
+            (_, _) => neural(), _ => neuralProbe),
     });
 
     /// <summary>A fake engine: halves its input, at no delay. Late from frame <c>LateAt</c> on, or throws there.</summary>
@@ -165,8 +165,8 @@ public sealed class ChainAuditionTwinTests
         var catalog = RealCatalog(rig.Host);
         // 64-bit only since 4.3 (#1260): RNNoise always loads, so the control
         // always runs the neural slot too.
-        Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability());
-        Assert.Equal(Unavailability.None, catalog.Find("nr4")!.Availability());
+        Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability(DenoiseDirection.Receive));
+        Assert.Equal(Unavailability.None, catalog.Find("nr4")!.Availability(DenoiseDirection.Receive));
         var setup = Setup(spectral: "nr4", neural: "rnnoise", gate: true, margin: 8f);
         var take = Take(8);
 
@@ -537,7 +537,7 @@ public sealed class ChainAuditionTwinTests
         if (take == "native")
         {
             // 64-bit only since 4.3 (#1260): RNNoise must load.
-            Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability());
+            Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability(DenoiseDirection.Receive));
             raw = NativeClampTake();
             setup = Setup(neural: "rnnoise", gate: true, margin: 8f);
             setup.Neural.Engines.Add(new DenoiseEngineSettings { EngineId = "rnnoise", Direction = DenoiseDirection.Transmit, Strength = 1f });

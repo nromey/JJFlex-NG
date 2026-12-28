@@ -316,9 +316,9 @@ public sealed class SharedDelayPlanChangeTests
             var catalog = new DenoiseEngineCatalog(new[]
             {
                 new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None),
+                    (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None),
                 new DenoiseEngineEntry("b", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new LateEngine("b", delayB, lateFrames), () => Unavailability.None),
+                    (_, _) => new LateEngine("b", delayB, lateFrames), _ => Unavailability.None),
             });
             P = new RxAudioPipeline(catalog: catalog);
             Slot.SharedPlan = plan;
@@ -546,7 +546,7 @@ public sealed class SharedDelayPlanChangeTests
                         lock (made) made.Add(e);
                         return e;
                     },
-                    () => Unavailability.None);
+                    _ => Unavailability.None);
             P = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", 480, A), Row("b", 960, B) }));
             Slot.MuteOverrideForTest = false;
             Slot.ShifterOverrideForTest = shifter;

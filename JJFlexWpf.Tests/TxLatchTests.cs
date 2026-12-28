@@ -131,11 +131,11 @@ public sealed class TxLatchTests
             Catalog = new DenoiseEngineCatalog(new[]
             {
                 new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4",
-                    new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => new DelayEngine("nr4", 1f, 0), () => Unavailability.None),
+                    new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => new DelayEngine("nr4", 1f, 0), _ => Unavailability.None),
                 new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise",
                     new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit },
                     (_, _) => { var e = new DelayEngine("rnnoise", 2f, 0) { Dead = Kill }; Made.Enqueue(e); return e; },
-                    () => Unavailability.None),
+                    _ => Unavailability.None),
             });
         }
     }
@@ -311,9 +311,9 @@ public sealed class TxLatchTests
         var catalog = new DenoiseEngineCatalog(new[]
         {
             new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4",
-                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => spectral = new DelayEngine("nr4", 1f, 0), () => Unavailability.None),
+                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => spectral = new DelayEngine("nr4", 1f, 0), _ => Unavailability.None),
             new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise",
-                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => neural = new DelayEngine("rnnoise", 2f, 0), () => Unavailability.None),
+                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => neural = new DelayEngine("rnnoise", 2f, 0), _ => Unavailability.None),
         });
         var chain = new TxNoiseChain(catalog);
         chain.SetStrength("nr4", 1f);
@@ -348,9 +348,9 @@ public sealed class TxLatchTests
         var catalog = new DenoiseEngineCatalog(new[]
         {
             new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4",
-                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => spectral = new DelayEngine("nr4", 1f, 0), () => Unavailability.None),
+                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => spectral = new DelayEngine("nr4", 1f, 0), _ => Unavailability.None),
             new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise",
-                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => neural = new DelayEngine("rnnoise", 2f, 0), () => Unavailability.None),
+                new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit }, (_, _) => neural = new DelayEngine("rnnoise", 2f, 0), _ => Unavailability.None),
         });
         var chain = new TxNoiseChain(catalog);
         chain.SetStrength("nr4", 1f);

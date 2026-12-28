@@ -120,6 +120,18 @@ if errorlevel 1 (
 echo.
 
 REM ---------------------------------------------------------------------------
+REM WDSP HELPER - staged BEFORE the build, so the build copies it out (#1522).
+REM Fatal: install.bat refuses a build without it.
+REM ---------------------------------------------------------------------------
+echo [WDSP helper] Staging the pinned build...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" || (
+    echo.
+    echo ERROR: the WDSP helper was not staged. No installer was built.
+    exit /b 5
+)
+echo.
+
+REM ---------------------------------------------------------------------------
 REM DISPATCH
 REM ---------------------------------------------------------------------------
 set "BUILD_X64=0"
