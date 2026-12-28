@@ -239,7 +239,7 @@ public sealed class LayerWindowSessionTests : IDisposable
     public void A_held_key_that_closes_the_layer_ends_it_and_the_rest_are_dropped()
     {
         // Let on, the last two would open the layer again behind the operator's back.
-        OpenAudioLayer(Keys.X, Keys.Escape, Keys.J | Keys.Control, Keys.A);
+        OpenAudioLayer(Keys.X, Keys.Enter, Keys.J | Keys.Control, Keys.A);
         AssertOver("show", "raise", "back to 20", "close");
     }
 
@@ -265,19 +265,104 @@ public sealed class LayerWindowSessionTests : IDisposable
     {
         // Ctrl+Space is push to talk in every window of ours, this one included,
         // but only as a press the window sees.
-        OpenAudioLayer(Keys.Space | Keys.Control, Keys.Space | Keys.Shift, Keys.Space, Keys.Escape, Keys.Space | Keys.Control);
+        OpenAudioLayer(Keys.Space | Keys.Control, Keys.Space | Keys.Shift, Keys.Space, Keys.Space | Keys.Control);
         Assert.DoesNotContain(_stage.Did, d => d.StartsWith("PTT", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void A_held_Escape_stops_a_transmission_first_and_the_layer_goes_with_it()
+    /// <summary>
+    /// Escape at the hook while the bridge is open. Returned is what the hook
+    /// then posts (in that order: <c>LayerKeyBridgeTests</c>).
+    /// </summary>
+    private Action EscapeAtTheHook()
     {
-        int unkeyed = 0;
-        DialogTransmitKeys.EscapeUnkey = () => ++unkeyed == 1;
-        var said = SaidDuring(() => OpenAudioLayer(Keys.Escape, Keys.X));
-        Assert.Equal(1, unkeyed);
-        AssertOver("show", "raise", "back to 20", "close");
-        Assert.Empty(said);   // dropped, not cancelled: a cancel puts values back and says so
+        var d = Hook(Keys.Escape, true);
+        Assert.True(d.Swallow);
+        Assert.Equal(SystemWideAction.LayerCalledOff, d.Action);
+        return () =>
+        {
+            DialogTransmitKeys.EscapeStopsTransmitting();
+            _commands.CallOffLayer(d.Request!);
+        };
+    }
+
+    [Theory]
+    [InlineData("before the door is dealt with")]
+    [InlineData("the window on its way")]
+    [InlineData("and the window's own look comes first")]
+    public void Escape_before_the_window_has_the_keyboard_calls_the_layer_off_quietly(string when)
+    {
+        _stage.RaiseWorks = false;
+        var door = JjThen(Keys.A);
+        Meanwhile(Keys.X);
+        bool shown = when != "before the door is dealt with";
+        var said = SaidDuring(() =>
+        {
+            if (shown) Dispatch(door);
+            var posted = EscapeAtTheHook();
+            Assert.False(Hook(Keys.D, true).Swallow, "a key after it was still held");
+            Lift(Keys.D);
+            if (!shown) Dispatch(door);
+            if (when == "and the window's own look comes first")
+            {
+                _stage.ForegroundWindow = Layer;
+                Tick();
+            }
+            posted();
+            Assert.Null(_commands.LayerWindowOpen);   // there and then, not at its next look
+            _now += SystemWideKeyBridge.BridgeMs;
+            Tick();
+        });
+        Assert.Empty(said);
+        Assert.Null(_commands.LiveValueLayer);
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.Empty(_ticking);
+        Assert.Equal(shown, _stage.Did.Contains("show"));
+        Assert.Equal(shown, _stage.Did.Contains("close"));
+        Assert.True(Hook(Keys.Escape, true).Swallow, "its repeat reached the other program");
+        Assert.True(Hook(Keys.Escape, false).Swallow);
+        Assert.False(Hook(Keys.Escape, true).Swallow);
+    }
+
+    [Fact]
+    public void Calling_off_a_layer_that_never_came_leaves_the_one_on_Home_alone()
+    {
+        _commands.EnterAudioLayer(onPan: false);
+        var onHome = _commands.LiveValueLayer;
+        var door = JjThen(Keys.A);
+        var posted = EscapeAtTheHook();
+        Dispatch(door);
+        posted();
+        Assert.Same(onHome, _commands.LiveValueLayer);
+        Assert.True(onHome!.IsLive);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_window_that_was_slow_to_show_does_not_come_forward(bool calledOff)
+    {
+        // Showing it did not take the keyboard, and the operator has gone on.
+        _stage.OnShow = () =>
+        {
+            if (calledOff) EscapeAtTheHook();
+            else _now += SystemWideKeyBridge.BridgeMs;
+        };
+        var said = SaidDuring(() => OpenAudioLayer());
+        AssertOver("show", "close");
+        Assert.Equal(Logger, _stage.ForegroundWindow);
+        Assert.Equal(calledOff ? 0 : 1, said.Count);
+    }
+
+    [Fact]
+    public void A_layer_that_will_not_close_for_the_next_one_leaves_no_keys_held()
+    {
+        _commands.EnterAudioLayer(onPan: false);
+        var def = (ValueSubLayerDefinition)typeof(ValueSubLayer).GetField("_def", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(_commands.LiveValueLayer)!;
+        def.Exited = _ => throw new InvalidOperationException("test");
+        var door = JjThen(Keys.A);
+        Assert.ThrowsAny<Exception>(() => Dispatch(door));
+        Assert.False(Hook(Keys.X, true).Swallow);
     }
 
     [Fact]
@@ -627,45 +712,6 @@ public sealed class LayerWindowSessionTests : IDisposable
         Tick();
         Press(Keys.X);
         Assert.Equal("vox-gain", _commands.LiveValueLayer!.CurrentTarget?.Id);   // positive control
-    }
-
-    [Theory]
-    [InlineData("too late to begin")]
-    [InlineData("no radio")]
-    [InlineData("the program hung")]
-    [InlineData("no window")]
-    [InlineData("no keyboard in time")]
-    [InlineData("the keyboard too late")]
-    [InlineData("closed before it was ready")]
-    [InlineData("a later door came first")]
-    [InlineData("after the key that closed the layer")]
-    public void An_Escape_held_meanwhile_stops_a_transmission_however_the_opening_ends(string how)
-    {
-        DialogTransmitKeys.EscapeUnkey = () => ++_unkeyed > 0;
-        var door = JjThen(Keys.A);
-        if (how == "after the key that closed the layer") Meanwhile(Keys.Enter);
-        Meanwhile(Keys.Escape, Keys.X);
-        Assert.Equal(0, _unkeyed);
-        _stage.RaiseWorks = how is not ("no keyboard in time" or "the keyboard too late" or "closed before it was ready");
-        switch (how)
-        {
-            case "too late to begin": _now += SystemWideKeyBridge.BridgeMs; break;
-            case "no radio": _radio = false; break;
-            case "the program hung": _stage.Hung.Add(Logger); break;
-            case "no window": _commands.LayerWindowParts.NewWindow = _ => throw new InvalidOperationException("test"); break;
-            case "a later door came first":
-                _now += SystemWideKeyBridge.BridgeMs;
-                JjThen(Keys.A);
-                break;
-        }
-        Dispatch(door);
-        if (how == "closed before it was ready") _stage.OperatorCloses();
-        if (how is "no keyboard in time" or "the keyboard too late") _now += SystemWideKeyBridge.BridgeMs;
-        if (how == "the keyboard too late") _stage.ForegroundWindow = Layer;
-        Tick();
-        Assert.Equal(1, _unkeyed);
-        Assert.Null(_commands.LayerWindowOpen);
-        Assert.Null(_commands.LiveValueLayer);
     }
 
     [Fact]

@@ -283,6 +283,42 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void AnEscapeOurHookKeptStopsTheCheckArmedAtThatMomentAndNoLaterOne()
+        {
+            // #749. Windows never saw it, so only the hook can say so.
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            try
+            {
+                const int severalLooks = 8 * TransmitKillSwitch.KeyPollMs;
+                TransmitKillSwitch.EscapeKeptFromWindows();   // nothing is armed
+                using (TransmitKillSwitch.Arm(rig, "the transmitter check"))
+                {
+                    System.Threading.Thread.Sleep(severalLooks);
+                    Assert.False(TransmitKillSwitch.KillRequested);
+
+                    TransmitKillSwitch.EscapeKeptFromWindows();
+                    Assert.True(System.Threading.SpinWait.SpinUntil(() => TransmitKillSwitch.KillRequested, 5000));
+                }
+                using (TransmitKillSwitch.Arm(rig, "the next check"))
+                {
+                    System.Threading.Thread.Sleep(severalLooks);
+                    Assert.False(TransmitKillSwitch.KillRequested);
+                }
+                using (TransmitKillSwitch.Arm(rig, "a box send", escapeStops: false))
+                {
+                    TransmitKillSwitch.EscapeKeptFromWindows();
+                    // Nor a check that begins while the box is still sending.
+                    using (TransmitKillSwitch.Arm(rig, "a check after it"))
+                    {
+                        System.Threading.Thread.Sleep(severalLooks);
+                        Assert.False(TransmitKillSwitch.KillRequested);
+                    }
+                }
+            }
+            finally { try { rig.Dispose(); } catch { } }
+        }
+
+        [Fact]
         public void ArmingWithNoRadioArmsNothing()
         {
             using (TransmitKillSwitch.Arm(null, "a check with no radio"))

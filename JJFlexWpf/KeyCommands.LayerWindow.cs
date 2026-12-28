@@ -140,7 +140,7 @@ public partial class KeyCommands
         var session = _layerWindow!;
         if (!session.Ready)
         {
-            if (IsEscape(pressed)) DialogTransmitKeys.EscapeStopsTransmitting();
+            if ((pressed & Keys.KeyCode) == Keys.Escape) DialogTransmitKeys.EscapeStopsTransmitting();
             return true;
         }
         var layer = _valueLayer;
@@ -152,8 +152,6 @@ public partial class KeyCommands
         }
         return session.AfterKey(closedALayer: layer != null && _valueLayer == null);
     }
-
-    private static bool IsEscape(Keys k) => (k & Keys.KeyCode) == Keys.Escape;
 
     private void KeepingWhatIsSaid(Action key)
     {
@@ -170,19 +168,18 @@ public partial class KeyCommands
     }
 
     /// <summary>
-    /// A key held back while the window was coming, given to the layer and to
-    /// nothing else. Escape stops a transmission first, as it does in every
-    /// window of ours. Push to talk is not offered this key at all, so nothing
-    /// held can key the radio.
+    /// Escape before a layer asked for from another program had its window: the
+    /// closing tone every layer has, and no sentence. Nothing in the layer had
+    /// changed, so there is nothing to put back.
     /// </summary>
-    private void ReplayHeldKey(Keys k)
+    internal static void SystemWideLayerCalledOff(SystemWideLayerRequest request) => _globalRoutingOwner?.CallOffLayer(request);
+
+    /// <summary>The body of <see cref="SystemWideLayerCalledOff"/>, for the window-free tests.</summary>
+    internal void CallOffLayer(SystemWideLayerRequest request)
     {
-        if (IsEscape(k) && (DialogTransmitKeys.EscapeStopsTransmitting() || _context.GetRigControl()?.Transmit == true))
-        {
-            DropArmedModes();
-            return;
-        }
-        WithKeyRepeat(false, () => DoCommand(k, fromDialog: true));
+        _leaderHelpArmed = false;
+        _layerWindow?.CallOff(request);
+        EarconPlayer.LeaderCancelTone();
     }
 
     /// <summary>The foreground went back to the other program a moment ago, and its reader is still landing.</summary>
@@ -201,29 +198,27 @@ public partial class KeyCommands
 
         public void Replay(IReadOnlyList<SystemWideHeldKey> held)
         {
-            int next = 0;
             try
             {
-                for (; next < held.Count; next++)
+                foreach (var press in held)
                 {
                     // The one before closed the layer, or opened a list over
                     // it that has only now closed: the rest are dropped.
                     if (!_keys.TheWindowHasTheLayer || _keys._layerWindow is not { KeyboardLosses: 0 } session) break;
-                    var press = held[next];
                     if (press.Key == (Keys.Alt | Keys.F4))
                     {
                         session.CloseForOperator();
                         continue;
                     }
                     _keys._heldShift = press.Shift;
-                    _keys.KeepingWhatIsSaid(() => _keys.ReplayHeldKey(press.Key));
+                    // To the layer and to nothing else: not to push to talk, so
+                    // nothing held can key the radio.
+                    _keys.KeepingWhatIsSaid(() => _keys.WithKeyRepeat(false, () => _keys.DoCommand(press.Key, fromDialog: true)));
                 }
             }
             finally
             {
                 _keys._heldShift = null;
-                // Dropped or not, an Escape stops a transmission.
-                if (held.Skip(next).Any(press => IsEscape(press.Key))) DialogTransmitKeys.EscapeStopsTransmitting();
             }
         }
 
@@ -246,12 +241,12 @@ public partial class KeyCommands
             if (say != null) _keys.OnceTheReaderHasLanded(say);
         }
 
-        public void DidNotOpen()
+        public void DidNotOpen(bool calledOff)
         {
             // Nothing on the radio has changed: the layer had only just opened.
             if (InUse) _keys.DropArmedModes();
             _keys._layerWindow = null;
-            _keys.SayLayerDidNotOpen();
+            if (!calledOff) _keys.SayLayerDidNotOpen();
         }
     }
 }

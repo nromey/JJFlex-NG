@@ -380,6 +380,7 @@ public partial class MainWindow : UserControl
             SystemWideKeys.ToggleLock = HandleSystemWideLockToggle;
             SystemWideKeys.LeaderArmed = KeyCommands.SystemWideLeaderArmed;
             SystemWideKeys.LeaderCancelled = KeyCommands.SystemWideLeaderCancelled;
+            SystemWideKeys.LayerCalledOff = KeyCommands.SystemWideLayerCalledOff;
             SystemWideKeys.LeaderKey = KeyCommands.SystemWideLeaderKey;
             SystemWideKeys.LeaderHelpLetGo = KeyCommands.SystemWideLeaderHelpLetGo;
             Dialogs.SystemWideKeysDialog.InAppConflictsSource =

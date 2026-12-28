@@ -256,6 +256,12 @@ namespace JJFlexWpf
         public static Action? LeaderCancelled { get; set; }
 
         /// <summary>
+        /// Escape before a layer asked for from another program had its window.
+        /// What was transmitting has been stopped by then.
+        /// </summary>
+        public static Action<SystemWideLayerRequest>? LayerCalledOff { get; set; }
+
+        /// <summary>
         /// The key after the JJ key, with its modifiers, whether another
         /// program had the keyboard when it was pressed, and, when it opens a
         /// layer from there, the request that goes with the keys held for it.
@@ -422,13 +428,8 @@ namespace JJFlexWpf
         {
             if (decision.Request is { } request)
             {
-                bool current;
-                lock (_gate) current = request == _decider.PendingRequest;
-                if (!current)
-                {
-                    DropHeldKeys(request);
-                    return;
-                }
+                lock (_gate)
+                    if (request != _decider.PendingRequest) return;
             }
             LeaderKey?.Invoke(decision.Key, decision.FromOutside, decision.Request);
         }
@@ -461,20 +462,13 @@ namespace JJFlexWpf
 
         /// <summary>
         /// No layer will have these keys: drop them, and hold no more. A newer
-        /// request is left alone. An Escape among them still stops a
-        /// transmission, as it would have in the layer window. UI thread.
+        /// request is left alone.
         /// </summary>
         internal static void DropHeldKeys(SystemWideLayerRequest request)
         {
-            bool dropped, escape;
             lock (_gate)
-            {
-                dropped = _decider.DropHeldKeys(request);
-                escape = _decider.TakeUnheardEscape(request);
-            }
-            if (dropped)
-                Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
-            if (escape) DialogTransmitKeys.EscapeStopsTransmitting();
+                if (!_decider.DropHeldKeys(request)) return;
+            Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
         }
 
         /// <summary>
@@ -723,6 +717,16 @@ namespace JJFlexWpf
                         break;
                     case SystemWideAction.LeaderCancelled:
                         Post(() => LeaderCancelled?.Invoke());
+                        break;
+                    case SystemWideAction.LayerCalledOff:
+                        // For a check that keys on the UI thread: a post cannot
+                        // reach it, and Windows never saw this Escape.
+                        TransmitKillSwitch.EscapeKeptFromWindows();
+                        Tracing.TraceLineDeferred("SystemWideKeys: Escape before the layer had its window; it is called off", TraceLevel.Info);
+                        // Posted like the push to talk edges, so it stops what
+                        // was keyed before it and nothing keyed after it.
+                        Post(() => DialogTransmitKeys.EscapeStopsTransmitting());
+                        Post(() => LayerCalledOff?.Invoke(d.Request!));
                         break;
                     case SystemWideAction.LeaderKey:
                         {

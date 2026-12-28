@@ -154,6 +154,9 @@ namespace Radios
         /// </summary>
         private static long _killEpoch;
 
+        /// <summary>The <see cref="_armEpisode"/> in which <see cref="EscapeKeptFromWindows"/> was last called.</summary>
+        private static long _escapeKeptIn = -1;
+
         private static volatile bool _watching;
         private static int _watchGeneration;
 
@@ -982,6 +985,19 @@ namespace Radios
         }
 
         /// <summary>
+        /// Our keyboard hook has kept an Escape from every program (#749), so
+        /// Windows will never call it down and the watcher has to be told. It
+        /// counts for the transmit armed at this moment and for no later one.
+        /// From inside the hook: takes no lock, and leaves the stopping to the
+        /// watcher.
+        /// </summary>
+        public static void EscapeKeptFromWindows()
+        {
+            if (Volatile.Read(ref _escapeArms) > 0)
+                Interlocked.Exchange(ref _escapeKeptIn, Interlocked.Read(ref _armEpisode));
+        }
+
+        /// <summary>
         /// Asks Windows whether Escape is down, and reads the transmit meters,
         /// on a thread of its own.
         /// </summary>
@@ -1015,7 +1031,8 @@ namespace Radios
                         if (!_watching || _watchGeneration != generation) break;
                     }
 
-                    if (WatchesEscape && PhysicalKeyState.IsDown(VkEscape))
+                    if (WatchesEscape && (PhysicalKeyState.IsDown(VkEscape)
+                                          || Interlocked.Read(ref _escapeKeptIn) == Interlocked.Read(ref _armEpisode)))
                         Request(Source.EscapeKey);
 
                     sinceMeters += KeyPollMs;

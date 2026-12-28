@@ -8354,21 +8354,18 @@ public partial class KeyCommands
 
         _leaderKeyActive = false;
         _leaderHelpArmed = false;
-        if (request != null)
+        // Asked before anything is closed or opened for it.
+        if (request != null && !SystemWideKeys.StillWaitedFor(request))
         {
-            // Asked before anything is closed or opened for it.
-            if (!SystemWideKeys.StillWaitedFor(request))
-            {
-                _context.Trace("LayerWindow: the layer was asked for too long ago to open now");
-                SystemWideKeys.DropHeldKeys(request);
-                SayLayerDidNotOpen();
-                return;
-            }
-            CloseWhatIsLiveFirst();
+            _context.Trace("LayerWindow: nobody is waiting for the layer any more");
+            SystemWideKeys.DropHeldKeys(request);
+            if (!request.CalledOff) SayLayerDidNotOpen();
+            return;
         }
         var before = _valueLayer;
         try
         {
+            if (request != null) CloseWhatIsLiveFirst();
             // Told to the chord, for the one that refuses by itself rather than
             // by opening a layer: the jump to Home (#1429 step 7).
             _leaderFromOutside = fromOutside;

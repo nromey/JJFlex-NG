@@ -36,8 +36,8 @@ internal interface ILayerSessionHost
     /// <summary>The window has gone, and the operator is back in the other program or somewhere else.</summary>
     void SessionEnded(bool gaveBack);
 
-    /// <summary>The window never got the keyboard: drop the layer, keeping its values, and say so.</summary>
-    void DidNotOpen();
+    /// <summary>The window never got the keyboard: drop the layer, keeping its values, and say so unless the operator called it off.</summary>
+    void DidNotOpen(bool calledOff);
 }
 
 /// <summary>What the session stands on. Replaced by tests.</summary>
@@ -126,16 +126,15 @@ internal sealed class LayerWindowSession
             Fail("the program in front has stopped answering");
             return;
         }
-        if (!SystemWideKeys.StillWaitedFor(_request))
-        {
-            Fail("its time was over before it could be shown");
-            return;
-        }
+        if (NoLongerWaitedFor()) return;
         Window.Deactivated += (_, _) => LostTheKeyboard();
         Window.ClosedByOperator += (_, _) => End("closed by the operator", closeWindow: false);
         try
         {
             Window.ShowForKeys();
+            // Showing it can take a while, and coming forward now could take
+            // the keyboard out of the operator's hands.
+            if (NoLongerWaitedFor()) return;
             if (_foreground.Forward(Window) == LayerForward.ProgramHung)
             {
                 Fail("the program in front has stopped answering");
@@ -149,6 +148,19 @@ internal sealed class LayerWindowSession
         }
         if (_foreground.HasKeyboard(Window)) TakeTheKeys();
         else _stopPolling = _parts.Every(OpeningPoll, PollOpening);
+    }
+
+    private bool NoLongerWaitedFor()
+    {
+        if (SystemWideKeys.StillWaitedFor(_request)) return false;
+        Fail("nobody was waiting for it any more");
+        return true;
+    }
+
+    /// <summary>Escape, at the hook, while this window was on its way.</summary>
+    internal void CallOff(SystemWideLayerRequest request)
+    {
+        if (ReferenceEquals(request, _request)) Fail("Escape called it off");
     }
 
     private void PollOpening()
@@ -248,7 +260,7 @@ internal sealed class LayerWindowSession
         _over = true;
         LeaveTheWindow(static () => { }, closeWindow: true);
         Tracing.TraceLine("LayerWindow: the layer did not open, " + why, TraceLevel.Warning);
-        _host.DidNotOpen();
+        _host.DidNotOpen(_request.CalledOff);
     }
 
     /// <summary>

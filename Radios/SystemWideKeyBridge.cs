@@ -30,11 +30,10 @@ namespace Radios
         internal bool Taken;
 
         /// <summary>
-        /// An Escape was held for this request and nobody has had it yet.
-        /// Unlike the other keys it is not simply thrown away: it stops a
-        /// transmission, whether or not the layer opened.
+        /// Escape was pressed before the layer had its window: never mind. The
+        /// layer does not open, and nothing is said about that.
         /// </summary>
-        internal bool EscapeWaiting;
+        public bool CalledOff { get; internal set; }
     }
 
     /// <summary>
@@ -52,6 +51,12 @@ namespace Radios
     /// <para>
     /// <b>Half a second, hard.</b> The keyboard hook asks with its own time on
     /// every press, so the holding ends even if our window thread is stuck.
+    /// </para>
+    /// <para>
+    /// <b>Escape is never held.</b> It means never mind, at the moment it is
+    /// pressed: the request is over, and the host stops a transmission there
+    /// and then. Acted on later, it could stop one begun after it, or miss one
+    /// begun before it.
     /// </para>
     /// <para>
     /// <b>Dropped, never given back.</b> When nobody took the keys in time
@@ -133,9 +138,18 @@ namespace Radios
         {
             if (!IsOpenAt(nowMs)) return false;
             Pending!.Held.Add(new SystemWideHeldKey(chord, shift));
-            if ((chord & Keys.KeyCode) == Keys.Escape) Pending.EscapeWaiting = true;
             _down[vk] = (Pending, nowMs, false);
             return true;
+        }
+
+        /// <summary>Escape went down while the bridge is open. The key itself is ours until it comes up.</summary>
+        internal SystemWideLayerRequest CallOff(uint escape, long nowMs)
+        {
+            var request = Pending!;
+            request.CalledOff = true;
+            _down[escape] = (request, nowMs, false);
+            Drop();
+            return request;
         }
 
         internal IReadOnlyList<SystemWideHeldKey>? Take(SystemWideLayerRequest request, long nowMs)
@@ -148,7 +162,6 @@ namespace Radios
             }
             Pending = null;
             request.Taken = true;
-            request.EscapeWaiting = false;   // it is among the keys handed over
             return request.Held;
         }
 

@@ -323,7 +323,7 @@ internal static class DialogTransmitKeys
     /// <summary>
     /// Escape, anywhere but in the window that runs the Audio Check: stop the
     /// check if it is transmitting, else unkey. True when it did either. Also
-    /// for an Escape that reached no window at all (#749).
+    /// for an Escape the keyboard hook kept from every window (#749).
     /// </summary>
     internal static bool EscapeStopsTransmitting()
     {

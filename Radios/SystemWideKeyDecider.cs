@@ -17,6 +17,13 @@ namespace Radios
         /// <summary>Escape while the layer was waiting: close it.</summary>
         LeaderCancelled,
 
+        /// <summary>
+        /// Escape before a layer asked for from another program had its window:
+        /// it does not open, and a transmission stops, in this event's place
+        /// among the others. <see cref="SystemWideDecision.Request"/> is the layer's.
+        /// </summary>
+        LayerCalledOff,
+
         /// <summary>The key after the JJ key, with its modifiers, in <see cref="SystemWideDecision.Key"/>.</summary>
         LeaderKey,
 
@@ -263,17 +270,6 @@ namespace Radios
             return true;
         }
 
-        /// <summary>
-        /// Was an Escape held for this request that no layer ever got? True
-        /// once. Asked about a request that is over, whoever ended it.
-        /// </summary>
-        public bool TakeUnheardEscape(SystemWideLayerRequest request)
-        {
-            bool was = request.EscapeWaiting;
-            request.EscapeWaiting = false;
-            return was;
-        }
-
         public SystemWideLayerRequest? PendingRequest => _bridge.Pending;
 
         /// <inheritdoc cref="SystemWideKeyBridge.WindowLostTheKeyboard"/>
@@ -333,9 +329,14 @@ namespace Radios
 
             if (!isDown) return DecideUp(vk, set);
             var decision = DecideDown(vk, held, set);
-            if (decision.Action == SystemWideAction.LeaderCancelled) _bridge.Drop();
-            return decision;
+            // The JJ key again and then Escape: that Escape is for the layer too.
+            return decision.Action == SystemWideAction.LeaderCancelled && _bridge.IsOpenAt(_nowMs)
+                ? CallOffTheLayer(helpLetGo: false)
+                : decision;
         }
+
+        private SystemWideDecision CallOffTheLayer(bool helpLetGo) =>
+            new(true, SystemWideAction.LayerCalledOff, helpLetGo: helpLetGo) { Request = _bridge.CallOff(VK_ESCAPE, _nowMs) };
 
         private SystemWideDecision DecideUp(uint vk, SystemWideKeySet set)
         {
@@ -455,7 +456,9 @@ namespace Radios
 
             // Nothing above wanted it. While a layer window is on its way, it
             // is the layer's (#749), unless it was down before: that press
-            // belongs to the program that got it.
+            // belongs to the program that got it. Escape is not held: it ends
+            // the waiting.
+            if (vk == VK_ESCAPE && !_alreadyDown && _bridge.IsOpenAt(_nowMs)) return CallOffTheLayer(helpLetGo);
             if (!_alreadyDown && _bridge.TakesDown(vk, (Keys)vk | held.Flags, _shiftSide, _nowMs))
                 return new SystemWideDecision(true, SystemWideAction.None, helpLetGo: helpLetGo);
 
