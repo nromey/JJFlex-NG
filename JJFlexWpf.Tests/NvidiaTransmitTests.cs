@@ -115,7 +115,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         public void Dispose() { _answering.Set(); F.Dispose(); }
     }
 
-    private static string Name(string id) => Lexicon.Get("audio.denoise." + id);
+    private static string Name(string id) => Lexicon.Get(new DenoiseEngineCatalog().Find(id)!.LabelKey);
     private static string TxName => Lexicon.Get("audio.noise_surface.tx.engine", ("engine", Name(Id)));
     private static string Started(string other) => Lexicon.Get("audio.noise_surface.stand_in_started", ("engine", TxName), ("other", Name(other)));
     private static string Ended(string other) => Lexicon.Get("audio.noise_surface.stand_in_ended", ("engine", TxName), ("other", Name(other)));
