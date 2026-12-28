@@ -1,0 +1,5 @@
+# Tests that are meant to be skipped, and why. A skipped test that is not here
+# fails the run. Under a line that names the test project ("project Radios.Tests"),
+# one line each:
+#   Full.Class.Test : the reason
+# There are none.

@@ -279,6 +279,19 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             return done();
         }
 
+        /// <summary>
+        /// Run the radio's queue until every change the check registered has been
+        /// put back, whatever that turned out to be, for a test that then looks at
+        /// what was NOT put back. It waited a flat ten seconds until #1561; the
+        /// owner says when it is done.
+        /// </summary>
+        public void RunUntilNothingIsOwed()
+        {
+            var settled = Rig.CheckRestorations.CompletionAsync();
+            Assert.True(RunUntil(() => settled.IsCompleted), "the check's put-backs did not finish");
+            R.RunQueued();
+        }
+
         public void Dispose()
         {
             try { ((System.Windows.Threading.DispatcherTimer)Get(SessionType, Session, "_watcher")!).Stop(); } catch { }
@@ -534,7 +547,7 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             Assert.Contains(CouldNotStart, said());
             // The operator's Dummy Load is still theirs, and nothing was put
             // back: by the app's reading the check changed nothing.
-            b.RunUntil(() => false);
+            b.RunUntilNothingIsOwed();
             Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
             Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower=5", StringComparison.Ordinal));
         });
@@ -575,7 +588,7 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             Assert.Equal(3, b.Count(ZeroRf));
             NeverKeyed(b);
             Assert.Contains(CouldNotStart, said());
-            b.RunUntil(() => false);
+            b.RunUntilNothingIsOwed();
             Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
         });
     }
@@ -966,7 +979,7 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             Assert.DoesNotContain("transmit set rfpower=50", b.Commands);
             NeverKeyed(b);
             Assert.Contains(CouldNotStart, said());
-            b.RunUntil(() => false);
+            b.RunUntilNothingIsOwed();
             Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
         });
     }
@@ -2147,7 +2160,7 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             // The reason rests on the radio's report of 50, not on the cache.
             Assert.Contains(trace.Lines, l => l.Contains("reason dummy-load-on-radio-reports-power", StringComparison.Ordinal)
                 && l.Contains("transmit power 50", StringComparison.Ordinal));
-            b.RunUntil(() => false);
+            b.RunUntilNothingIsOwed();
             Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
             // Nothing put back: after the start, no power but the check's own zero went out.
             Assert.DoesNotContain(b.Commands.Skip(before), c => c.StartsWith("transmit set", StringComparison.Ordinal) && c != ZeroRf);

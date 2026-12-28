@@ -82,6 +82,12 @@ public sealed class FallingToneRepairFourTests : IDisposable
     {
         _r.Interlock(InterlockState.Ready);
         _r.MoxCache(false);
+        PressedAndReported();
+    }
+
+    /// <summary>The press itself: our ON written, and the radio reporting the carrier.</summary>
+    private void PressedAndReported()
+    {
         _controller.PttDown();
         _r.RunQueued();                                       // our ON, written
         Assert.True(_controller.IsTransmitting);
@@ -257,8 +263,12 @@ public sealed class FallingToneRepairFourTests : IDisposable
         _r.RunQueued();                                       // our OFF, written
         _r.MoxCache(false);
         Assert.True(_controller.ChirpStopOwed);
-        KeyedOnOwnSlice();                                    // keyed again before the radio ever said receive
+        // Keyed again before the radio ever said receive. No READY is reported
+        // in between: that IS the receive report, and until #1561 the first
+        // chirp could rightly play on it before the press.
+        PressedAndReported();
         Assert.False(_controller.ChirpStopOwed);
+        Assert.Empty(Submitted());
         _controller.PttUp();
         _r.RunQueued();                                       // our OFF, written
         _r.MoxCache(false);
