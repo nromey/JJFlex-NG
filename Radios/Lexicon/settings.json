@@ -1024,7 +1024,7 @@
   "settings.profile.select_failed": "Could not select profile {profile}.",
   "settings.profile.delete_failed": "Could not delete profile {profile}.",
   "settings.profile.delete_title": {"text": "WORDING PLACEHOLDER: Delete Profile", "delivery": null},
-  "settings.profile.delete_body_with_kind": {"text": "WORDING PLACEHOLDER: Select Delete to permanently remove the {kind} profile {profile} wherever it is stored, on the radio or in your profile list.", "delivery": null},
+  "settings.profile.delete_body_with_kind": {"text": "WORDING PLACEHOLDER: Select Delete to permanently remove the {kind} profile named {profile} from this radio and your profile list, wherever it appears. There is no undo.", "delivery": null},
   "settings.profile.deleted": {"text": "WORDING PLACEHOLDER: profile {profile} deleted.", "delivery": null},
   "settings.profile.mode_automatic": {"text": "Automatic.", "delivery": null},
   "settings.profile.mode_forward_only": "Forwarded ports only.",

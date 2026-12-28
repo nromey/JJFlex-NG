@@ -269,7 +269,7 @@ public sealed class ProfileWindowTests : IDisposable
 
         string body = NativeMenuBar.ProfileDeleteBody("Contest", type);
         Assert.Equal(Lexicon.Get("settings.profile.delete_body_with_kind", ("kind", Lexicon.Get(kindKey)), ("profile", "Contest")), body);
-        Assert.Contains(Lexicon.Get(kindKey) + " profile Contest", body);
+        Assert.Contains(Lexicon.Get(kindKey) + " profile named Contest", body);
         Assert.DoesNotContain("{", body);
     }
 
