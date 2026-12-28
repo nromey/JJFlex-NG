@@ -90,6 +90,9 @@
          thread, compiled into both test projects so both audio sides are held
          to the same instrument. -->
     <Compile Include="..\Radios.Tests\PoolQueueWatch.cs" Link="Infrastructure\PoolQueueWatch.cs" />
+    <!-- What an audio path allocates, counted with no collection able to start
+         (#1561): one source file in both test projects. -->
+    <Compile Include="..\Radios.Tests\AllocationCount.cs" Link="Infrastructure\AllocationCount.cs" />
   </ItemGroup>
 
   <ItemGroup>

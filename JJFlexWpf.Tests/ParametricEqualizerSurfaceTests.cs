@@ -3,6 +3,7 @@ using System.Linq;
 using System.Windows.Forms;
 using JJPortaudio;
 using Radios;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -110,9 +111,7 @@ public sealed class ParametricEqualizerSurfaceTests
         p.SetEqualizer(Boost());
         var buf = Tone(1000, -20, 480);
         for (int i = 0; i < 50; i++) p.Equalizer.Process(buf, buf.Length, 48000, false, 2); // warm
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 200; i++) p.Equalizer.Process(buf, buf.Length, 48000, false, 2);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 200; i++) p.Equalizer.Process(buf, buf.Length, 48000, false, 2); }));
     }
 
     [Fact]

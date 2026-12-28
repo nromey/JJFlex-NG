@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using Radios;
+using Radios.Tests;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -255,14 +256,15 @@ public sealed class ReceiveTallyPipelineTests
         rig.Choose("fakehelper");
         rig.Pump(200);
         var audio = new float[960];
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 300; i++)
+        long allocated = AllocationCount.CountedWithoutCollections(() =>
         {
-            Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
-            long until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2000;
-            while (Stopwatch.GetTimestamp() < until) { }
-        }
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            for (int i = 0; i < 300; i++)
+            {
+                Array.Fill(audio, 0.1f); rig.Pipeline.Process(audio);
+                long until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2000;
+                while (Stopwatch.GetTimestamp() < until) { }
+            }
+        });
         var lines = rig.Await(r => r.Reason == SlotTallyReason.Minute, 20);
         _out.WriteLine($"{allocated} bytes on the audio thread over 300 buffers; {lines.Length} tally lines written off it");
         Assert.True(lines.Length >= 20, "the periods were not closed, so this proves nothing");

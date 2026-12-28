@@ -1,5 +1,6 @@
 using System;
 using JJPortaudio;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -47,6 +48,13 @@ public sealed class TxDelayLineCapacityTests
     /// <summary>Run a conditioner to the given delays, then measure what one change to them allocates.</summary>
     private static (long Bytes, int Delay) Reach(int noiseDelay, bool wdspInPlace, uint rate)
     {
+        (long, int) reached = default;
+        AllocationCount.Retried(() => reached = ReachOnce(noiseDelay, wdspInPlace, rate));
+        return reached;
+    }
+
+    private static (long Bytes, int Delay) ReachOnce(int noiseDelay, bool wdspInPlace, uint rate)
+    {
         int nr = 0, wdsp = 0;
         bool keyed = false;
         var c = new TxAudioConditioner { KeySource = () => keyed };
@@ -62,9 +70,7 @@ public sealed class TxDelayLineCapacityTests
         for (int i = 0; i < 10; i++) c.Process(buf, buf.Length, rate);   // a small delay, laid out
         nr = noiseDelay;
         wdsp = DexpAlgorithmic + WdspPipelineDepth.Dexp * Frame + Carry;
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 10; i++) c.Process(buf, buf.Length, rate);
-        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        long bytes = AllocationCount.Once(() => { for (int i = 0; i < 10; i++) c.Process(buf, buf.Length, rate); });
         return (bytes, c.AppliedDelayFrames);
     }
 

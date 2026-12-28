@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text.RegularExpressions;
 using JJFlexWpf.Tests.Infrastructure;
+using Radios.Tests;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -80,9 +81,7 @@ public sealed class RulingsRepairOneTests
             // 1, 2026-12-20). Once per process is not per buffer, which is what
             // #1149 forbids, and every later block sorts without allocating.
             Run(45);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            Run(frames);
-            return GC.GetAllocatedBytesForCurrentThread() - before;
+            return AllocationCount.CountedWithoutCollections(() => Run(frames));
         }
 
         Assert.Equal(0, Measure(101));     // unkeyed (receiving), the case #1149 measured
