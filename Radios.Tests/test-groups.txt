@@ -494,6 +494,7 @@ Radios.Tests.QsoSignalCaptureStoreTests : takes-and-recordings
 Radios.Tests.QsoSignalCoverageTests : takes-and-recordings
 Radios.Tests.QsoSignalHeadlineTests : takes-and-recordings
 Radios.Tests.QualifiedUdpObservationTests : smartlink
+Radios.Tests.QuietRunTests : speech-and-sounds
 Radios.Tests.RadioCarrierMarksTests : tune-and-power
 Radios.Tests.RadioConfigReadFailureTests : connecting
 Radios.Tests.RadioConfigStaticsIsolationTests : connecting
