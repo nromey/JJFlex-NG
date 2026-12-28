@@ -545,7 +545,6 @@ audio.fields.processor_normal	9a27adafe8f638c8
 audio.fields.release_all_button	9e6a14a2275d2557
 audio.fields.release_all_help	45cb4da8e6e0d935
 audio.fields.release_slice_button	0576e0e0aed2c8f0
-audio.fields.release_slice_name	1dfd3b3ac537c2b6
 audio.fields.released_extra_many	35d060ef9a2fef5c
 audio.fields.released_extra_one	d6d6cfb73d65ec03
 audio.fields.rf_gain	07b07b96d880354c
@@ -553,8 +552,6 @@ audio.fields.rx_antenna	77cd67ddb7c171d1
 audio.fields.rx_filter_width_name	21f94a0320b0c116
 audio.fields.slice_created_many	57afa3da8ea82d5b
 audio.fields.slice_created_one	65fed56c5fbecf17
-audio.fields.slice_released_many	337463c15f8615e2
-audio.fields.slice_released_one	d8392528b15c051e
 audio.fields.spectral_nr	d1df14847a730a85
 audio.fields.spectral_nr_spoken	ce177d73049b447f
 audio.fields.speech_processor	564615f9358d5656
@@ -2764,7 +2761,6 @@ settings.slice.at_last	738a1973f73451c0
 settings.slice.cannot_create_maximum	ce98ce036d70e862
 settings.slice.cannot_release	6f518ba3788f6a87
 settings.slice.cannot_release_last	32a00461758c62b6
-settings.slice.cannot_release_only	92ddbac75e6738ba
 settings.slice.cannot_release_this	6f518ba3788f6a87
 settings.slice.census_active_suffix	05aacdaf68b05245
 settings.slice.census_chatty_many	f100a4b3dc72995d
@@ -2778,7 +2774,6 @@ settings.slice.in_use_by_other	6444ce3bf09e14c1
 settings.slice.in_use_by_others_many	f29d8c8765fdd27a
 settings.slice.in_use_by_others_one	8fd3d0dddf204b60
 settings.slice.max_reached	ae51c0acab122f42
-settings.slice.maximum_reached	ae51c0acab122f42
 settings.slice.muted	847e8d8b0827a364
 settings.slice.muted_named	91a0a118197b168b
 settings.slice.name	155bb8b18851854e
@@ -2792,7 +2787,6 @@ settings.slice.not_yet_created	9d98a4b236f039ba
 settings.slice.only_one_active	7ea22620122c5978
 settings.slice.owner_suffix	3fd7c76307298448
 settings.slice.provisional_change_receipt	120512492df73316
-settings.slice.release_failed	b53ff5aa4bb8198a
 settings.slice.released	7fea998c6ae621cb
 settings.slice.released_extras_many	35d060ef9a2fef5c
 settings.slice.released_extras_one	d6d6cfb73d65ec03

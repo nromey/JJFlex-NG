@@ -1162,6 +1162,9 @@ namespace Radios.Tests
                 "settings.systemwide_keys.transmit_enabled_help",
                 "settings.keys.editor.systemwide_route",             // Sprint 48 Track E, #307 Item 6
                 "settings.systemwide_keys.reset_help",               // Sprint 48 Track E, #307 Item 6
+                "settings.systemwide_keys.left_at_start",            // Junk box batch 38, #1578: placeholders for Codex to word
+                "settings.systemwide_keys.left_at_start_where",
+                "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
 
                 // #726, the capability gate, 2026-10-17. Classified rather
                 // than frozen because they were written here, not inherited
@@ -5117,6 +5120,13 @@ namespace Radios.Tests
                 // An audio choice that could not be saved (#1380, 2026-12-28).
                 // WORDING PLACEHOLDER.
                 "settings.audio.choice_not_saved",
+                // Settings' OK or Apply could not write them (#1445, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.settings_not_saved",
+                // The audio settings file was damaged at start (#1445, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "connect.startup.audio_settings_damaged_defaults",
+                "connect.startup.audio_settings_damaged_older_copy",
                 // The diagnostic log stopping at a limit (#1471, 2026-12-28).
                 // WORDING PLACEHOLDERS.
                 "logging.recording.health.limit_reason_size",
@@ -5255,7 +5265,11 @@ namespace Radios.Tests
             // whether or not anything was found.
             // Seventeen fewer (2948 to 2931): #851 made the program's name JJ Flexible
             // in seventeen legacy entries, so they are classified.
-            Assert.Equal(2931, unclassified);
+            // Six fewer (2931 to 2925): #1431 retired settings.slice.maximum_reached,
+            // cannot_release_only and release_failed, audio.fields.slice_released_one
+            // and _many, and audio.fields.release_slice_name with the second pair of
+            // slice rows and the button's wrong slice. No user is left.
+            Assert.Equal(2925, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

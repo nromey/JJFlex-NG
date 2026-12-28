@@ -43,6 +43,45 @@ public sealed class CwQueueAnswerTests : IDisposable
         Assert.True(c.F.Rig.SendCW('E'));
     }
 
+    /// <summary>
+    /// From the press until the radio has had it a moment, a CW message counts
+    /// as ours about to transmit (#1049, #1431), though nothing is reported yet.
+    /// One the queue refused, dropped at its close or did not send never does
+    /// for longer than that.
+    /// </summary>
+    [Fact]
+    public void A_CW_message_counts_as_about_to_transmit_from_the_press()
+    {
+        using var c = new RadioCase();
+        var rig = c.F.Rig;
+        Field(rig, "cwx", c.F.Vendor.Radio.GetCWX());
+        Field(c.Tx, "_demodMode", "CW");
+        rig.q.MainLoop = true;
+        Assert.False(rig.TransmittingOrAboutTo);
+
+        c.F.Vendor.Radio.CWBreakIn = true;
+        Assert.True(rig.SendCW("TEST"));
+        Assert.True(rig.TransmittingOrAboutTo);
+        rig.RunQueuedItem(rig.q.Dequeue());
+        Assert.Contains(c.F.Vendor.Transport.Commands, x => x.StartsWith("cwx send", StringComparison.Ordinal));
+        Assert.False(rig.TransmitKeyedOrInterlock);
+        Assert.True(rig.TransmittingOrAboutTo, "the radio has it and has not reported it");
+        Field(rig, "_cwSendingTick", Environment.TickCount64 - FlexBase.TxKeyAdmissionFreshMs - 1);
+        Assert.False(rig.TransmittingOrAboutTo);
+
+        c.F.Vendor.Radio.CWBreakIn = false;   // the keyer drops it: nothing reaches the radio
+        Assert.True(rig.SendCW('E'));
+        Assert.True(rig.TransmittingOrAboutTo);
+        rig.RunQueuedItem(rig.q.Dequeue());
+        Assert.False(rig.TransmittingOrAboutTo);
+
+        Assert.True(rig.SendCW("TEST"));
+        rig.CloseCommandQueue();
+        Assert.False(rig.TransmittingOrAboutTo);
+        Assert.False(rig.SendCW("TEST"));
+        Assert.False(rig.TransmittingOrAboutTo);
+    }
+
     [Fact]
     public void The_transmit_slice_mode_is_read_from_the_transmit_slice()
     {

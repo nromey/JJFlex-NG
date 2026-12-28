@@ -254,16 +254,21 @@ public sealed class AudioConfigBeforeLoadTests
         Assert.True(apply >= 0 && capture > apply, "Apply and CaptureFromEngine are not where this test reads them");
         string applyToCapture = source.Substring(apply, capture - apply);
         int meters = applyToCapture.IndexOf("MeterToneEngine.LoadDefinitions(Meters);", StringComparison.Ordinal);
-        int raised = applyToCapture.IndexOf("EngineHoldsSavedConfig = true;", StringComparison.Ordinal);
+        int raised = applyToCapture.IndexOf("NoteEngineApplied();", StringComparison.Ordinal);
         Assert.True(meters >= 0 && raised > meters, "Apply must mark the config loaded after the meters reach the engine");
 
-        int writers = 0;
+        // NoteEngineApplied leaves it down for settings loaded while the file was
+        // locked (SavedAudioSettingsFileTests holds that half).
+        int writers = 0, callers = 0;
         foreach (string file in Directory.EnumerateFiles(Path.Combine(Repo(), "JJFlexWpf"), "*.cs", SearchOption.AllDirectories))
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)) continue;
-            writers += System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"EngineHoldsSavedConfig\s*=\s*true").Count;
+            string code = File.ReadAllText(file);
+            writers += System.Text.RegularExpressions.Regex.Matches(code, @"EngineHoldsSavedConfig\s*=(?!=)").Count;
+            callers += System.Text.RegularExpressions.Regex.Matches(code, @"NoteEngineApplied\(\);").Count;
         }
         Assert.Equal(1, writers);
+        Assert.Equal(1, callers);
     }
 
     private static string Repo()

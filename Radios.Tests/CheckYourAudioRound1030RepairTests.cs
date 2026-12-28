@@ -62,7 +62,7 @@ namespace Radios.Tests
             // into AudioOutputConfig.PersistUserScope, which the menu bar calls.
             Assert.Contains("AudioOutputConfig.PersistUserScope(audioConfig, rootConfigDir);", Source("JJFlexWpf/NativeMenuBar.cs"));
             string src = Source("JJFlexWpf/AudioOutputConfig.cs");
-            int list = src.IndexOf("var rootConfig = Load(rootConfigDir);", StringComparison.Ordinal);
+            int list = src.IndexOf("var rootConfig = Load(rootConfigDir, ", StringComparison.Ordinal);
             int countdown = src.IndexOf("rootConfig.Countdown = chosen.Countdown.Clone();", list, StringComparison.Ordinal);
             int save = src.IndexOf("rootConfig.Save(rootConfigDir);", list, StringComparison.Ordinal);
             Assert.True(list >= 0 && countdown > list && save > countdown,

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using JJFlexWpf.Controls;
@@ -154,7 +155,7 @@ public sealed class MetersReconnectTests
             Assert.Equal(0, expanded);
         });
 
-    private static void Run(Action<Layout> body)
+    internal static void Run(Action<Layout> body)
     {
         Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
         Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
@@ -175,7 +176,8 @@ public sealed class MetersReconnectTests
         if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    private sealed class Layout : IDisposable
+    /// <summary>Home's real panels, unhosted, over a real MainWindow whose constructor did not run. <see cref="DisconnectHomeTests"/> drives it too.</summary>
+    internal sealed class Layout : IDisposable
     {
         private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         public readonly MainWindow Main = (MainWindow)RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
@@ -183,6 +185,14 @@ public sealed class MetersReconnectTests
         public readonly ScreenFieldsPanel Fields = new();
         public readonly Grid Panadapter = new() { Visibility = Visibility.Visible };
         private readonly StackPanel _rescue = new() { Visibility = Visibility.Collapsed };
+        public readonly StackPanel RadioControls = new();
+        public readonly Grid Logging = new();
+        public readonly FrequencyDisplay FreqOut = new();
+        public readonly Button ConnectButton = new();
+        public readonly Button AntTune = new(), Transmit = new();
+        public readonly ToggleButton TuneCarrier = new();
+        public StackPanel RescuePage => _rescue;
+        public FlexBase Rig => _fakeRig;
         private readonly FlexBase _fakeRig = (FlexBase)RuntimeHelpers.GetUninitializedObject(typeof(FlexBase));
         private readonly VerbosityLevel _oldVerbosity;
         private int _inputPosts, _focusReturns;
@@ -196,13 +206,16 @@ public sealed class MetersReconnectTests
             Put("MetersPanel", Meters);
             Put("FieldsPanel", Fields);
             Put("PanadapterPanel", Panadapter);
-            Put("RadioControlsPanel", new StackPanel());
+            Put("RadioControlsPanel", RadioControls);
             Put("ContentArea", new Grid());
-            Put("LoggingPanel", new Grid());
+            Put("LoggingPanel", Logging);
             Put("RescuePanel", _rescue);
-            Put("RescueConnectButton", new Button());
+            Put("RescueConnectButton", ConnectButton);
+            Put("AntennaTuneButton", AntTune);
+            Put("TuneToggleButton", TuneCarrier);
+            Put("TransmitButton", Transmit);
             Put("StatusText", new TextBlock());
-            Put("FreqOut", new FrequencyDisplay());
+            Put("FreqOut", FreqOut);
             Put("ReceiveLabel", new TextBlock());
             Put("SendLabel", new TextBlock());
             Put("ReceivedTextBox", new TextBox());
@@ -297,9 +310,11 @@ public sealed class MetersReconnectTests
             Assert.Equal(open, Expander.IsExpanded);
         }
 
+        internal DispatcherTimer? Countdown => (DispatcherTimer?)typeof(MainWindow).GetField("_rescueGraceTimer", Any)!.GetValue(Main);
+
         private void Put(string name, object value) => typeof(MainWindow).GetField(name, Any)!.SetValue(Main, value);
-        private void Call(string name) => typeof(MainWindow).GetMethod(name, Any)!.Invoke(Main, null);
-        private static void Drain()
+        internal void Call(string name) => typeof(MainWindow).GetMethod(name, Any)!.Invoke(Main, null);
+        internal static void Drain()
         {
             var frame = new DispatcherFrame();
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,

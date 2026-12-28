@@ -250,7 +250,7 @@ namespace JJFlexWpf
         private string SideWords(DenoiseDirection side) =>
             Lexicon.Get(side == DenoiseDirection.Transmit ? "audio.eq.side.transmit" : "audio.eq.side.receive");
 
-        private static string EqSubject(DenoiseDirection side) =>
+        internal static string EqSubject(DenoiseDirection side) =>
             side == DenoiseDirection.Transmit ? SpeechSubject.TransmitEqualizer : SpeechSubject.ReceiveEqualizer;
 
         /// <summary>

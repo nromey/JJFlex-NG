@@ -314,7 +314,7 @@ namespace Radios
         /// (<paramref name="ownBy"/>). The check's own write carries its claim to
         /// the bytes as their authority (<see cref="CommandWriteAuthority"/>),
         /// where the line's admission passes the holder's own write. Every send
-        /// here is noticed in the exact form sent (SendRadioCommandWithReply).
+        /// here is noticed in the exact form sent (SendRadioCommandWithReplyAs).
         /// </para>
         /// </remarks>
         private void EnqueuePowerWrite(HeldPower which, int asked, CheckPowerClaim? ownBy = null)
@@ -399,10 +399,14 @@ namespace Radios
                     if (r.Acknowledged) NoteRadioTookPower(write, ticket);
                     else { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, WriteRejected(write.RestoreCommand, r)); }
                 };
-                string? refusal = checksOwn
-                    ? SendCheckOwnCommandWithReply(radio, write.RestoreCommand, answered)
-                    : SendRadioCommandWithReply(radio, write.RestoreCommand, answered);
-                if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal); }
+                string? refusal = SendRadioCommandWithReplyAs(radio, write.RestoreCommand, answered, checksOwn, out bool mayHaveGone);
+                // A send that threw may have reached the radio, so the write stays
+                // counted as possibly on it, and the cache stays where it was moved,
+                // as for any write still waiting for its answer. A late reply
+                // settles both, through the handler above.
+                if (refusal != null && mayHaveGone)
+                    Tracing.TraceLine("Power write may be on the radio (" + refusal + "); kept until the radio answers or a newer write is accepted", TraceLevel.Warning);
+                else if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, WriteNotSent(write.RestoreCommand, refusal, mayHaveGone: false)); }
             }
         }
 
@@ -884,7 +888,7 @@ namespace Radios
             void Observe(string command, StationConnect.CommandReply? reply, string? notSent) => Answered(command, reply, notSent, false);
             void Answered(string command, StationConnect.CommandReply? reply, string? notSent, bool overtaken)
             {
-                string? why = overtaken ? null : notSent != null ? "'" + command + "' was not sent: " + notSent
+                string? why = overtaken ? null : notSent != null ? notSent
                     : reply is { } r && !r.Acknowledged ? WriteRejected(command, r) : null;
                 bool isRf = command.StartsWith("transmit set rfpower", StringComparison.Ordinal);
                 if (overtaken) Tell(isRf, notSent ?? "withheld", refused: false);
@@ -926,7 +930,7 @@ namespace Radios
                         // The hold decides again on a withheld write, so nothing is said
                         // for it; a caller with no such second decision hears a failure.
                         bool quiet = why == PowerChangedFirst || (notLanded != null && why != "the connection changed");
-                        Answered(command, null, why, overtaken: quiet);
+                        Answered(command, null, quiet ? why : WriteNotSent(command, why, mayHaveGone: false), overtaken: quiet);
                     }
                     return why;
                 };

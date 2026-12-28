@@ -1465,6 +1465,12 @@ public partial class NativeMenuBar : IDisposable
         if (Rig == null) { SpeakNoRadio(); return; }
         int before = Rig.MyNumSlices;
         if (before <= 1) { SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.only_one_active")); return; }
+        if (Rig.ReleasingExtrasWouldHitTransmit)
+        {
+            SpeakAfterMenuClose(Radios.FlexBase.ReleaseWhileTransmittingRefusal, Radios.VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.Split);
+            return;
+        }
         bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
@@ -1667,64 +1673,6 @@ public partial class NativeMenuBar : IDisposable
             await System.Threading.Tasks.Task.Delay(500);
             RecorderControls.Speak(outcome);
         });
-    }
-
-    /// <summary>
-    /// Build slice management items (Create/Release Slice).
-    /// Sprint 22 Phase 7.
-    /// </summary>
-    private void BuildSliceItems(IntPtr parent)
-    {
-        if (Rig == null) return;
-
-        AddWired(parent, "Create Slice", () =>
-        {
-            if (Rig == null) { SpeakNoRadio(); return; }
-            int countBefore = Rig.MyNumSlices;
-            if (Rig.NewSlice())
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.created",
-                    ("count", countBefore + 1)));
-            else
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.maximum_reached"));
-        });
-
-        AddWired(parent, "Release Slice", () =>
-        {
-            if (Rig == null) { SpeakNoRadio(); return; }
-            int numSlices = Rig.MyNumSlices;
-            if (numSlices <= 1)
-            {
-                SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.cannot_release_only"));
-                return;
-            }
-            int toRemove = numSlices - 1;
-            var rig = Rig;
-            string letter = rig.VFOToLetter(toRemove);
-            // The last slice may be the active one: the same hold as Release
-            // Active Slice (#1123, slice-mode round).
-            var noiseAnswer = _window.Noise.HoldModeAnswer();
-            // #1177 (rulings repair 1): the radio refuses to release the active
-            // or the transmit slice, so move them off it first, exactly as
-            // Release Active Slice does; until now this row only said it failed.
-            bool wasSplit = rig.IsSplit;
-            MoveOffBeforeRelease(rig, toRemove);
-            SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released", ("letter", letter), ("count", numSlices - 1)), wasSplit)
-                : Radios.Lexicon.Get("settings.slice.release_failed"), rig, noiseAnswer);
-        });
-    }
-
-    /// <summary>
-    /// #1177: before releasing <paramref name="toRemove"/>, move the transmit and
-    /// then the active slice off it (<see cref="SliceReleasePlan"/>), the
-    /// order Release Active Slice has always used.
-    /// </summary>
-    private static void MoveOffBeforeRelease(Radios.FlexBase rig, int toRemove)
-    {
-        var plan = SliceReleasePlan.Before(toRemove, rig.MyNumSlices, rig.RXVFO, rig.TXVFO, rig.CanTransmit);
-        if (plan is not var (active, transmit)) return;
-        if (rig.CanTransmit && transmit != rig.TXVFO) rig.TXVFO = transmit;
-        if (active != rig.RXVFO) rig.RXVFO = active;
     }
 
     /// <summary>
@@ -2716,29 +2664,27 @@ public partial class NativeMenuBar : IDisposable
                 AddWired(selSub, "Release Active Slice", () =>
                 {
                     if (Rig == null) { SpeakNoRadio(); return; }
-                    int toRemove = Rig.RXVFO;
                     if (Rig.MyNumSlices <= 1)
                     {
                         SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.cannot_release_last"));
                         return;
                     }
-                    if (SliceReleasePlan.MoveTo(toRemove, Rig.MyNumSlices) is int)
+                    var rig = Rig;
+                    int countBefore = rig.MyNumSlices;
+                    // #1123 (Sprint 49 Track H2, slice-mode round): the active
+                    // slice changes here, so the noise answer is held from the
+                    // click and joined to "Slice B released", as the Selection
+                    // rows do; it was said before that sentence and again after.
+                    var noiseAnswer = _window.Noise.HoldModeAnswer();
+                    bool wasSplit = rig.IsSplit;
+                    var answer = rig.ReleaseActiveSlice(out string removedLetter);
+                    SaySliceAfterMenuClose(answer switch
                     {
-                        var rig = Rig;
-                        string removedLetter = rig.VFOToLetter(toRemove);
-                        int countBefore = rig.MyNumSlices;
-                        // #1123 (Sprint 49 Track H2, slice-mode round): the active
-                        // slice changes here, so the noise answer is held from the
-                        // click and joined to "Slice B released", as the Selection
-                        // rows do; it was said before that sentence and again after.
-                        var noiseAnswer = _window.Noise.HoldModeAnswer();
-                        bool wasSplit = rig.IsSplit;
-                        MoveOffBeforeRelease(rig, toRemove);
-                        SaySliceAfterMenuClose(rig.RemoveSlice(toRemove)
-                            ? SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
-                                ("letter", removedLetter), ("count", countBefore - 1)), wasSplit)
-                            : Radios.Lexicon.Get("settings.slice.cannot_release_this"), rig, noiseAnswer);
-                    }
+                        Radios.SliceReleaseAnswer.Asked => SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
+                            ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
+                        Radios.SliceReleaseAnswer.WhileTransmitting => Radios.FlexBase.ReleaseWhileTransmittingRefusal,
+                        _ => Radios.Lexicon.Get("settings.slice.cannot_release_this"),
+                    }, rig, noiseAnswer);
                 });
             }
 
@@ -2809,9 +2755,6 @@ public partial class NativeMenuBar : IDisposable
             // play from computer are on the Audio menu.
             var recorderSub = AddSubmenu(slice, "Recorder");
             BuildSliceRecorderItems(recorderSub);
-
-            // Slice management
-            BuildSliceItems(slice);
 
             // Tuning — Sprint 26 Phase 8 expansion per Don's 2026-04-20 request.
             // "JJ Flexible in threes" pattern: every action on this submenu is
@@ -4056,6 +3999,7 @@ public partial class NativeMenuBar : IDisposable
 
         var rig = Rig;
         string? radioName = null;
+        bool wasSilent = false;
 
         // Sprint 33 Track K. The offer goes HERE and not inside
         // FlexBase.Disconnect, which is the obvious-looking place and is wrong:
@@ -4078,7 +4022,7 @@ public partial class NativeMenuBar : IDisposable
             // own message exists for UNEXPECTED drops, where nothing else is
             // explaining what happened; here we are the explanation, and two
             // voices racing is worse than either alone.
-            try { rig.SuppressSpeech = true; } catch { /* never block the disconnect */ }
+            try { wasSilent = rig.SuppressSpeech; rig.SuppressSpeech = true; } catch { /* never block the disconnect */ }
         }
 
         _disconnectInFlight = true;
@@ -4101,8 +4045,13 @@ public partial class NativeMenuBar : IDisposable
 
                 // Read the name BEFORE this: the callback disposes the rig.
                 // Blocks this thread for the duration of the teardown; the
-                // acknowledgment is already the reader's to finish.
-                _window.CloseRadioCallback?.Invoke();
+                // acknowledgment is already the reader's to finish. Home then
+                // offers a connection at once (#1337).
+                _window.DisconnectForOperator();
+
+                // Let the page's focus change be read before the news is
+                // queued, so the news is still the last thing heard.
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
 
                 // The completed event, once it is true — queued, so it lands
                 // behind the Home landing announcements instead of cancelling
@@ -4118,6 +4067,9 @@ public partial class NativeMenuBar : IDisposable
             }
             finally
             {
+                // The teardown failed and the radio stayed: what it refuses is
+                // said again (#1337).
+                if (rig != null && ReferenceEquals(Rig, rig) && rig.IsConnected) rig.SuppressSpeech = wasSilent;
                 _disconnectInFlight = false;
             }
         });
@@ -4233,10 +4185,7 @@ public partial class NativeMenuBar : IDisposable
             if (!string.IsNullOrEmpty(rootConfigDir))
             {
                 var rootConfig = AudioOutputConfig.Load(rootConfigDir);
-                if (!string.IsNullOrEmpty(rootConfig.TuningHash))
-                    audioConfig.TuningHash = rootConfig.TuningHash;
-                if (rootConfig.TypingSound != TypingSoundMode.Beep)
-                    audioConfig.TypingSound = rootConfig.TypingSound;
+                audioConfig.TakeTypingChoicesFrom(rootConfig);   // #1445
                 // #642, #863: root decides these, with a radio or without.
                 audioConfig.TakeOperatorChoicesFrom(rootConfig);
             }

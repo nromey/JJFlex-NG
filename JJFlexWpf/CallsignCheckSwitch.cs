@@ -48,10 +48,8 @@ internal static class CallsignCheckSwitch
             // values for everything else, so only this one field changes.
             var root = AudioOutputConfig.Load(rootConfigDir);
             root.RequireCallsignToTransmit = on;
-            AudioOutputConfig.PersistUserScope(root, rootConfigDir);
-            // Save reports nothing, so read it back: a value that did not land
-            // must not be described as kept.
-            bool kept = AudioOutputConfig.Load(rootConfigDir).RequireCallsignToTransmit == on;
+            // A value that did not land must not be described as kept.
+            bool kept = AudioOutputConfig.PersistUserScope(root, rootConfigDir);
             if (!kept)
                 Tracing.TraceLine("CallsignCheckSwitch: the settings file did not keep the change", TraceLevel.Warning);
             return kept;

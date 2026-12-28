@@ -1382,8 +1382,8 @@ public static class KeyInventory
             { ListName = Radios.Lexicon.Get("leader.help.name.noise_learn_room") },
         new(NoiseLayerContext, "Noise layer", "Left / Right", "Previous or next equaliser band",
             new[] { "equaliser", "equalizer", "eq", "band", "next", "previous", "left", "right" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Insert", "Add an equaliser band",
-            new[] { "equaliser", "equalizer", "eq", "band", "add", "insert", "new" }, "Radio", "DSP")
+        new(NoiseLayerContext, "Noise layer", "=", "Add an equaliser band",
+            new[] { "equaliser", "equalizer", "eq", "band", "add", "equals", "plus", "new" }, "Radio", "DSP")
             { ListName = Radios.Lexicon.Get("leader.help.name.noise_band_add") },
         new(NoiseLayerContext, "Noise layer", "Delete", "Remove the equaliser band you are on",
             new[] { "equaliser", "equalizer", "eq", "band", "remove", "delete" }, "Radio", "DSP")

@@ -1739,6 +1739,11 @@ public partial class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
             return;
         }
+        if (rig.ReleasingExtrasWouldHitTransmit)
+        {
+            FlexBase.SayReleaseRefusedWhileTransmitting();
+            return;
+        }
         bool wasSplit = rig.IsSplit;
         if (rig.ReleaseAllExtraSlices())
         {
@@ -5535,7 +5540,14 @@ public partial class KeyCommands
     /// "not yet created" message and the user can create via the Slice
     /// field's period key.
     /// </summary>
-    private void JumpToSlice(int sliceIndex)
+    private void JumpToSlice(int sliceIndex) => MoveToSlice(sliceIndex, null);
+
+    /// <summary>
+    /// The jump itself. <paramref name="thenSay"/> is asked once the move is
+    /// made, and its words end the slice's own sentence: two announcements
+    /// here would be one cutting the other (#1575). A refused jump never asks.
+    /// </summary>
+    private void MoveToSlice(int sliceIndex, Func<string>? thenSay)
     {
         var rig = _context.GetRigControl();
         if (rig == null) { LeaderNoRadio(); return; }
@@ -5546,8 +5558,9 @@ public partial class KeyCommands
             rig.RXVFO = vfo;
             EarconPlayer.ConfirmTone();
             // Announce the TRUE letter read back from the slice itself.
+            string more = thenSay?.Invoke() ?? "";
             Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Active(rig), Radios.VerbosityLevel.Terse, true,
+                SliceSentence.Active(rig) + (more.Length > 0 ? " " + more : ""), Radios.VerbosityLevel.Terse, true,
                 subject: Radios.Speech.SpeechSubject.Split);
             return;
         }
@@ -5749,8 +5762,10 @@ public partial class KeyCommands
             Name = sliceVolumeName,
             SelectKey = Keys.V,
             PerSlice = true,
-            Read = () => rig.AudioGain,
-            Apply = v => rig.AudioGain = v,
+            // By slice, as pan is: just after a jump the active slice is still
+            // the old one, and its volume would be said for the new (#1575).
+            Read = () => rig.ValidVFO(rig.RXVFO) ? rig.GetVFOGain(rig.RXVFO) : 0,
+            Apply = v => rig.SetVFOGain(rig.RXVFO, v),
             Min = FlexBase.AudioGainMinValue,
             Max = FlexBase.AudioGainMaxValue,
             Step = 5,
@@ -5883,10 +5898,10 @@ public partial class KeyCommands
         // Mute — the SAME words the M key on any Home field says, so the two
         // doors into one fact say one sentence. Per slice, like pan.
         var mute = SwitchTarget("mute", Keys.M | Keys.Control,
-            () => rig.SliceMute,
+            () => rig.ValidVFO(rig.RXVFO) && !rig.GetVFOAudio(rig.RXVFO),
             on =>
             {
-                rig.SliceMute = on;
+                rig.SetVFOAudio(rig.RXVFO, !on);
                 ToggleFeedback.LayerTone(on);
             },
             on => Radios.Lexicon.Get(on ? "audio.mute.slice_muted" : "audio.mute.slice_unmuted", ("letter", LetterNow())),
@@ -6288,17 +6303,20 @@ public partial class KeyCommands
             return;
         }
 
+        // Everything on the receive side is by slice, as pan is: just after a
+        // jump the active slice is still the old one (#1575).
+        string RxMode() => rig.ReceiveSliceMode ?? rig.Mode;
         var rx = new FilterSide
         {
             Group = "receive",
             IdPrefix = "rx",
             PerSlice = true,
-            LowMin = () => FreqOutHandlers.FilterBoundsForMode(rig.Mode).lowMin,
-            HighMax = () => FreqOutHandlers.FilterBoundsForMode(rig.Mode).highMax,
+            LowMin = () => FreqOutHandlers.FilterBoundsForMode(RxMode()).lowMin,
+            HighMax = () => FreqOutHandlers.FilterBoundsForMode(RxMode()).highMax,
             MinWidth = FreqOutHandlers.MinFilterWidthHz,
         };
         rx.StepNow = () => FreqOutHandlers.GetAdaptiveFilterStep(rx.Bank.Low, rx.Bank.High);
-        rx.Apply = (l, h) => { rx.Bank.Set(l, h); rig.SetFilter(l, h); };
+        rx.Apply = (l, h) => { rx.Bank.Set(l, h); rig.SetVFOFilter(rig.RXVFO, l, h); };
         // A move is said once FlexLib has run the write, from the edges it
         // produced (#747 round six): in FM it changes nothing, and in RTTY
         // and the other modes it may stop short of the layer's own rails. The
@@ -6307,7 +6325,7 @@ public partial class KeyCommands
         rx.ApplyThenSay = (l, h, readout, say) =>
         {
             long ticket = rx.Bank.Request(l, h);
-            rig.SetFilter(l, h, applied =>
+            rig.SetVFOFilter(rig.RXVFO, l, h, applied =>
             {
                 // Adopted only if no newer press has asked for something since.
                 rx.Bank.Complete(ticket, applied.Low, applied.High);
@@ -6384,11 +6402,12 @@ public partial class KeyCommands
             // back only the side that moved.
             Snapshot = () =>
             {
-                rx.Bank.Seed(rig.FilterLow, rig.FilterHigh);
+                var (low, high) = rig.GetVFOFilter(rig.RXVFO);
+                rx.Bank.Seed(low, high);
                 tx.Bank.Seed(rig.TXFilterLow, rig.TXFilterHigh);
                 return () =>
                 {
-                    if (rx.Bank.Touched) rig.SetFilter(rx.Bank.EntryLow, rx.Bank.EntryHigh);
+                    if (rx.Bank.Touched) rig.SetVFOFilter(rig.RXVFO, rx.Bank.EntryLow, rx.Bank.EntryHigh);
                     if (tx.Bank.Touched) ApplyTxFilter(rig, tx.Bank, tx.Bank.EntryLow, tx.Bank.EntryHigh);
                 };
             },
@@ -6463,9 +6482,10 @@ public partial class KeyCommands
         }
         var (low, high) = bank.Pair;
         long ticket = bank.Request(low, high);
-        _layerPresets.Cycle(rig, presets, rig.Mode ?? "USB", direction,
+        _layerPresets.Cycle(rig, presets, rig.ReceiveSliceMode ?? rig.Mode ?? "USB", direction,
             (said, applied) => { bank.Complete(ticket, applied.Low, applied.High); Say(said); },
-            widest => Say(Radios.Lexicon.Get(widest ? "settings.filter.preset_widest" : "settings.filter.preset_narrowest")));
+            widest => Say(Radios.Lexicon.Get(widest ? "settings.filter.preset_widest" : "settings.filter.preset_narrowest")),
+            rig.RXVFO);
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -7281,10 +7301,9 @@ public partial class KeyCommands
     /// <summary>
     /// The universal slice jump from inside a layer (#515): Shift+A through
     /// Shift+H jump to that slice and the layer stays live. Per-slice
-    /// targets re-bind to the new slice — pan re-seeds and is announced
-    /// again; the filter layer's receive side re-seeds from the new slice's
-    /// filter and, if the receive side is what the operator is working on,
-    /// says so. What was done on the old slice is kept, not restored: the
+    /// targets re-bind to the new slice, and what the operator is working on
+    /// (the value picked, or the filter layer's receive filter) is said on the
+    /// end of the slice's own sentence. What was done on the old slice is kept, not restored: the
     /// operator confirmed it by leaving. The transmit filter is radio-wide,
     /// so on that side the jump changes the slice and nothing else. The
     /// noise layer, whose one target is a placeholder, keeps the rule through
@@ -7299,21 +7318,24 @@ public partial class KeyCommands
 
         var rig = _context.GetRigControl();
         int before = rig?.RXVFO ?? -1;
-        JumpToSlice(code - Keys.A);
-        if (rig == null || rig.RXVFO == before || _valueLayer == null) return true;
-
-        if (_filterRx != null)
-        {
-            _filterRx.Bank.Seed(rig.FilterLow, rig.FilterHigh);
-            _valueLayer.Rebind(t => t.PerSlice);
-            if (_valueLayer.CurrentGroup == "receive") _valueLayer.SwitchGroup("receive");
-        }
-        else
-        {
-            _valueLayer.Rebind(t => t.PerSlice);
-        }
-        _noiseSliceJumped?.Invoke(rig.RXVFO);
+        bool Moved() => rig != null && rig.RXVFO != before && _valueLayer != null;
+        MoveToSlice(code - Keys.A, () => Moved() ? LayerOnItsNewSlice(rig!) : "");
+        if (Moved()) _noiseSliceJumped?.Invoke(rig!.RXVFO);
         return true;
+    }
+
+    /// <summary>
+    /// The live layer takes up the slice just jumped to and gives back what it
+    /// has there, unsaid. Everything is read by slice: the radio command that
+    /// makes this slice the active one is still in the queue (#1575).
+    /// </summary>
+    private string LayerOnItsNewSlice(FlexBase rig)
+    {
+        if (_filterRx == null) return _valueLayer!.RebindUnsaid(t => t.PerSlice);
+        var (low, high) = rig.GetVFOFilter(rig.RXVFO);
+        _filterRx.Bank.Seed(low, high);
+        _valueLayer!.RebindUnsaid(t => t.PerSlice);
+        return _valueLayer.CurrentGroup == "receive" ? _valueLayer.SwitchGroupUnsaid("receive") : "";
     }
 
     /// <summary>

@@ -2698,6 +2698,9 @@ namespace Radios
             // Nor an open an earlier connection committed (repair round 7):
             // an Escape during this one's dial must be heard.
             ForgetOpenCommit();
+            // Nor an earlier connect the operator cancelled on this same rig:
+            // a teardown of THIS connect is only quiet for its own cancel.
+            lock (_openDecisionGate) _operatorCancelledThisConnect = false;
 
             // Fresh connection, fresh client identity: the previous session's
             // local-PTT observation must not vouch for this one.
@@ -3982,6 +3985,7 @@ namespace Radios
             lock (_openDecisionGate)
             {
                 _cancelRequested = false;
+                _operatorCancelledThisConnect = false;
                 _openCommitted = false;
             }
             // But not the ATTEMPT's (#1405, #1436, repair round 5; Codex's
@@ -3995,6 +3999,7 @@ namespace Radios
             if (AttemptCancelledElsewhere())
             {
                 _cancelRequested = true;
+                lock (_openDecisionGate) _operatorCancelledThisConnect = true;
                 Tracing.TraceLine("Start: the operator cancelled this connect attempt before the open began; it ends as cancelled", TraceLevel.Info);
             }
 
@@ -4332,6 +4337,10 @@ namespace Radios
         /// </summary>
         public void Disconnect()
         {
+            // A connect the operator cancelled, asked before anything below: this
+            // method raises the cancel flag itself, so asked any later every
+            // disconnect would look cancelled and none would be said.
+            bool cancelledConnect = TearingDownACancelledConnect();
             Tracing.TraceLine("Disconnect:" + (string)((theRadio == null) ? "null" : theRadio.Serial), TraceLevel.Info);
             // The session's last speech counts, before the radio goes (#506).
             Speech.SpeechTally.Shared.Write("disconnect");
@@ -4510,7 +4519,14 @@ namespace Radios
             // unexpected drops (onRadioConnectedChanged when this rig's own
             // connection falls from external causes) get a different signal —
             // see project_stuck_modal_escape_design.md.
-            if (!SuppressSpeech)
+            //
+            // Not after a connect the operator cancelled: it never opened, the
+            // cancel has its own sentence, held for the return when they have
+            // switched away, and nothing is said over another program (ruled
+            // by Noel 2026-12-27). The Morse sign-off below is the same news.
+            if (cancelledConnect)
+                Tracing.TraceLine("Disconnect: the operator cancelled this connect before it opened; its own sentence says so, and no disconnect is announced", TraceLevel.Info);
+            if (!SuppressSpeech && !cancelledConnect)
             {
                 string msg = Lexicon.Get("connect.disconnect.announcement", ScreenReaderOutput.CurrentVerbosity);
                 // INTERRUPT, deliberately - and this was briefly QUEUE on
@@ -4567,7 +4583,7 @@ namespace Radios
             // already allows: a wedged audio device must never be able to stop a
             // disconnect, let alone an application exit.
             Task farewell = null;
-            if (ScreenReaderOutput.CwNotificationsEnabled)
+            if (ScreenReaderOutput.CwNotificationsEnabled && !cancelledConnect)
             {
                 farewell = ScreenReaderOutput.PlayCwSK?.Invoke();
                 // Mark SK played for this session so the app-exit Shutdown handler
@@ -6349,6 +6365,25 @@ namespace Radios
         private bool _openCommitted;
 
         /// <summary>
+        /// The OPERATOR ended this connect before it opened. Not
+        /// <see cref="_cancelRequested"/>, which <see cref="Disconnect"/> also
+        /// raises to stop a Start in flight, and which stays up until the next
+        /// Start. Cleared when a connect or an open begins. Under the gate.
+        /// </summary>
+        private bool _operatorCancelledThisConnect;
+
+        /// <summary>
+        /// The radio being let go of belongs to a connect the operator cancelled
+        /// before it opened, by this rig's Escape or its attempt's: that has its
+        /// own sentence, so a disconnect is not announced over it.
+        /// </summary>
+        private bool TearingDownACancelledConnect()
+        {
+            lock (_openDecisionGate)
+                return !_openCommitted && (_operatorCancelledThisConnect || AttemptCancelledElsewhere());
+        }
+
+        /// <summary>
         /// A local auto-connect's "Connected", owed to its open's successful
         /// commit (#1405, #1436, repair round 8): the transport coming up is
         /// not the open, which an Escape can still cancel. Null when none.
@@ -6377,6 +6412,7 @@ namespace Radios
                 if (_cancelRequested || AttemptCancelledElsewhere() || !AttemptAgreesToCommit())
                 {
                     _cancelRequested = true;
+                    _operatorCancelledThisConnect = true;
                     Tracing.TraceLine($"OpenCommit ({what}): the operator cancelled before the open was committed; it ends as cancelled",
                         TraceLevel.Info);
                     return false;
@@ -6420,6 +6456,7 @@ namespace Radios
                     return false;
                 }
                 _cancelRequested = true;
+                _operatorCancelledThisConnect = true;
             }
             Tracing.TraceLine("RequestCancel: cancel flag set", TraceLevel.Info);
             ConnectionProfiler.Current?.RecordEvent("cancel_requested");
@@ -9742,6 +9779,7 @@ namespace Radios
         {
             Tracing.TraceLine("charSent:" + id, TraceLevel.Info);
             if (firstCharID == -1) firstCharID = id;
+            NoteCwCharacterReported();
         }
 
         // ── S-meter units: one switch, remembered per radio (#337) ──
@@ -10409,7 +10447,7 @@ namespace Radios
                         // still lands on the slice the user addressed, not on
                         // whatever occupies that position later. (QB Track J)
                         Slice s = VFOToSlice(value);
-                        if (s != null) q.Enqueue((FunctionDel)(() => { s.Active = true; }), "Active");
+                        if (s != null) q.Enqueue((FunctionDel)(() => { if (StillOurs(s)) s.Active = true; }), "Active");
                         //await(() => { return (_RXVFO == value); }, 1000);
                     }
                     // else we don't reset it.
@@ -10421,30 +10459,34 @@ namespace Radios
         public int TXVFO
         {
             get { return _TXVFO; }
-            set
+            set { SetTransmitVFO(value, null); }
+        }
+
+        /// <param name="forRelease">The release this move is for, which asks again as it is sent (#1431).</param>
+        private void SetTransmitVFO(int value, TransmitMoveForRelease forRelease)
+        {
+            if (_TXVFO != value)
             {
-                if (_TXVFO != value)
+                // While an Audio Check holds the transmitter, moving the
+                // transmit slice is refused before anything records it
+                // (#1444, repair round eight).
+                if (ValidVFO(value) && VFOToSlice(value) is Slice moving
+                    && RefusedWhileCheckHolds("transmit-slice",
+                        new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
+                    return;
+                _TXVFO = value;
+                if (ValidVFO(value))
                 {
-                    // While an Audio Check holds the transmitter, moving the
-                    // transmit slice is refused before anything records it
-                    // (#1444, repair round eight).
-                    if (ValidVFO(value) && VFOToSlice(value) is Slice moving
-                        && RefusedWhileCheckHolds("transmit-slice",
-                            new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
-                        return;
-                    _TXVFO = value;
-                    if (ValidVFO(value))
-                    {
-                        // Capture at set time — see RXVFO. The old raw
-                        // mySlices[value] inside the lambda resolved the
-                        // position at queue-execution time, which could be a
-                        // different slice (or out of range) after churn.
-                        Slice s = VFOToSlice(value);
-                        // Through the one designation path (#1444, repair round
-                        // six): pending from now, noticed as it is sent.
-                        if (s != null) QueueTransmitDesignation(s, true, "the transmit slice designation");
-                        //await(() => { return (_TXVFO == value); }, 1000);
-                    }
+                    // Capture at set time — see RXVFO. The old raw
+                    // mySlices[value] inside the lambda resolved the
+                    // position at queue-execution time, which could be a
+                    // different slice (or out of range) after churn.
+                    Slice s = VFOToSlice(value);
+                    // Through the one designation path (#1444, repair round
+                    // six): pending from now, noticed as it is sent.
+                    if (s != null) QueueTransmitDesignationUnless(s, true, "the transmit slice designation",
+                        forRelease == null ? null : () => TransmitMoveRefusedAtItsRun(forRelease, s));
+                    //await(() => { return (_TXVFO == value); }, 1000);
                 }
             }
         }
@@ -10520,14 +10562,7 @@ namespace Radios
         public void SetVFOAudio(int v, bool on)
         {
             Tracing.TraceLine("SetVFOAudio:" + v + ' ' + on.ToString(), TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.Mute = !on;
-                }
-            }), "Mute");
+            EnqueueForSlice(v, s => s.Mute = !on, "Mute");
         }
 
         /// <summary>
@@ -10556,14 +10591,7 @@ namespace Radios
         public void SetVFOPan(int v, int pan)
         {
             Tracing.TraceLine("SetVFOPan:" + v + ' ' + pan, TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.AudioPan = pan;
-                }
-            }), "AudioPan");
+            EnqueueForSlice(v, s => s.AudioPan = pan, "AudioPan");
         }
 
         /// <summary>
@@ -10592,14 +10620,7 @@ namespace Radios
         public void SetVFOGain(int v, int gain)
         {
             Tracing.TraceLine("SetVFOGain:" + v + ' ' + gain, TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.AudioGain = gain;
-                }
-            }), "AudioGain");
+            EnqueueForSlice(v, s => s.AudioGain = gain, "AudioGain");
         }
 
         // Can't add/remove VFOs during this.
@@ -11190,13 +11211,18 @@ namespace Radios
         /// loop, and not at all if the write never runs.
         /// </summary>
         public void SetFilter(int low, int high, Action<FilterApplied> applied)
+            => SetFilterOf(() => theRadio?.ActiveSlice, low, high, applied);
+
+        /// <param name="sliceNow">The slice to write, asked now and again as the queue runs. Null when it is gone.</param>
+        private void SetFilterOf(Func<Slice> sliceNow, int low, int high, Action<FilterApplied> applied)
         {
             // A write that cannot run says so (round eight, Codex F3): no
             // slice, or a command loop that is not running (the queue would
             // drop the write), used to end in silence.
-            if (!HasActiveSlice || !q.MainLoop)
+            var asked = sliceNow();
+            if (asked == null || !q.MainLoop)
             {
-                Refuse(applied, FilterApplied.Refused(theRadio?.ActiveSlice?.DemodMode ?? "", low, high, FilterLow, FilterHigh), "SetFilter");
+                Refuse(applied, FilterApplied.Refused(asked?.DemodMode ?? "", low, high, asked?.FilterLow ?? 0, asked?.FilterHigh ?? 0), "SetFilter");
                 return;
             }
             NoteOperatorChangedRadioSetting("SetFilter");
@@ -11205,7 +11231,7 @@ namespace Radios
             object requestConnection = requestRadio?.CurrentCommandConnection;
             q.Enqueue((FunctionDel)(() =>
             {
-                var slice = theRadio?.ActiveSlice;
+                var slice = sliceNow();
                 if (slice == null)
                 {
                     Refuse(applied, FilterApplied.Refused("", low, high, low, high), "SetFilter (slice gone at the write)");
@@ -11257,11 +11283,14 @@ namespace Radios
             => ApplyFilterPreset(preset, mode, (said, _) => say?.Invoke(said));
 
         /// <summary>As above, handing the caller the result too, so a delayed speaker can check it is still true.</summary>
-        public void ApplyFilterPreset(FilterPreset preset, string mode, Action<string, FilterApplied> say)
+        /// <param name="vfo">The slice it is for; the active one when not given (<see cref="SetVFOFilter"/>).</param>
+        public void ApplyFilterPreset(FilterPreset preset, string mode, Action<string, FilterApplied> say, int? vfo = null)
         {
             var (low, high) = FilterPresets.MirrorForMode(mode ?? "USB", preset.Low, preset.High);
-            SetFilter(low, high, applied =>
-                say?.Invoke(preset.SayApplied(applied, ScreenReaderOutput.CurrentVerbosity), applied));
+            void Said(FilterApplied applied) =>
+                say?.Invoke(preset.SayApplied(applied, ScreenReaderOutput.CurrentVerbosity), applied);
+            if (vfo is int v) SetVFOFilter(v, low, high, Said);
+            else SetFilter(low, high, Said);
         }
 
 #if zero
@@ -11997,7 +12026,15 @@ namespace Radios
             // If TX is on a different slice from RX, move TX to the kept slice
             // so the old TX slice can be released along with the other extras.
             // The user ends up with a single-slice transceive configuration.
-            if (CanTransmit && (VFOToSlice(TXVFO) != keep)) TXVFO = SliceToVFO(keep);
+            // Never in, or just before, an over (#1431): nothing is changed then.
+            if (ReleasingExtrasWouldHitTransmit) return false;
+            Slice transmits = CanTransmit ? VFOToSlice(TXVFO) : null;
+            TransmitMoveForRelease move = null;
+            if (CanTransmit && transmits != keep)
+            {
+                if (transmits == null) TXVFO = SliceToVFO(keep);
+                else move = MoveTransmitForRelease(transmits, keep);
+            }
 
             // Snapshot the extras, then release each by object so no list
             // shift can retarget a removal.
@@ -12012,7 +12049,7 @@ namespace Radios
             bool released = false;
             foreach (Slice s in extras)
             {
-                if (RemoveSlice(s)) released = true;
+                if (RemoveSlice(s, s == transmits ? move : null)) released = true;
             }
             return released;
         }
@@ -15353,7 +15390,7 @@ namespace Radios
                     // The queue's own answer is returned (#1364, repair round
                     // 1): a queue that has stopped accepting work refuses, and
                     // the message key must not then say "Sending".
-                    return q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
+                    return EnqueueCw(new cwText(str), "SendCW");
                 }
             }
             return true;
@@ -15388,7 +15425,7 @@ namespace Radios
                 // A character carries its connection's work generation too
                 // (#596 N4), so it rides the queue as a one-character item.
                 // The queue's answer is returned, as the string form's is.
-                return q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
+                return EnqueueCw(new cwText(c.ToString()) { IsChar = true }, null);
             }
             return true;
         }

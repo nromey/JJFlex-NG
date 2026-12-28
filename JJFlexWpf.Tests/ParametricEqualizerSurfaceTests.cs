@@ -210,6 +210,28 @@ public sealed class ParametricEqualizerSurfaceTests
         Assert.True(layer.Handle(Keys.Control | Keys.R));
     }
 
+    /// <summary>
+    /// The equals key adds a band, with Shift or without (#1316, ruled by Noel
+    /// 2026-12-07): Insert is the modifier of NVDA and JAWS and never arrives.
+    /// </summary>
+    [Theory]
+    [InlineData(DenoiseDirection.Receive)]
+    [InlineData(DenoiseDirection.Transmit)]
+    public void Equals_with_or_without_Shift_adds_a_band_and_Insert_does_not(DenoiseDirection side)
+    {
+        using var f = new NoiseFixture();
+        var layer = new NoiseLayerKeys(f.Noise);
+        if (side == DenoiseDirection.Transmit) Assert.True(layer.Handle(NoiseLayerKeys.DirectionKey));
+        Assert.True(layer.Handle(NoiseLayerKeys.EqualizerKey));
+        Assert.Empty(f.Noise.EqualizerSetup(side).Bands);
+        Assert.True(layer.Handle(Keys.Oemplus));
+        Assert.Single(f.Noise.EqualizerSetup(side).Bands);
+        Assert.True(layer.Handle(Keys.Oemplus | Keys.Shift));
+        Assert.Equal(2, f.Noise.EqualizerSetup(side).Bands.Count);
+        Assert.False(layer.Handle(Keys.Insert));
+        Assert.Equal(2, f.Noise.EqualizerSetup(side).Bands.Count);
+    }
+
     [Fact]
     public void The_de_esser_key_in_the_receive_direction_says_it_is_transmit_only_and_changes_nothing()
     {
@@ -226,7 +248,7 @@ public sealed class ParametricEqualizerSurfaceTests
     {
         var rows = KeyInventory.LayerCommands(KeyInventory.NoiseLayerContext);
         // Ctrl+Shift+E is this equaliser's since 2026-11-26 (#490); Ctrl+E is the radio's own.
-        foreach (string display in new[] { "Ctrl+Shift+E", "Ctrl+E", "Ctrl+Y", "Left / Right", "Insert", "Delete" })
+        foreach (string display in new[] { "Ctrl+Shift+E", "Ctrl+E", "Ctrl+Y", "Left / Right", "=", "Delete" })
             Assert.Contains(rows, r => r.KeyDisplay == display);
     }
 }

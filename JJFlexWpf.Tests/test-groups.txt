@@ -86,6 +86,7 @@ JJFlexWpf.Tests.DialogEarlyExitTests : needs-a-window
 JJFlexWpf.Tests.DialogInvariantTests : needs-a-window
 JJFlexWpf.Tests.DialogLoadedFocusKeptTests : help-and-words
 JJFlexWpf.Tests.DialogTransmitKeysTests : transmit-safety
+JJFlexWpf.Tests.DisconnectHomeTests : connecting
 JJFlexWpf.Tests.DocumentViewsWebView2FolderTests : desk-harness
 JJFlexWpf.Tests.EarconTrimReachTests : speech-and-sounds
 JJFlexWpf.Tests.EarlierTransmitWarningReplacedTests : transmit-safety
@@ -98,6 +99,7 @@ JJFlexWpf.Tests.EngineLatencyTests : noise-engines
 JJFlexWpf.Tests.EngineSpeedDeliveryTests : noise-helper
 JJFlexWpf.Tests.EngineSpeedTestTests : alone-busy
 JJFlexWpf.Tests.EngineSwitchCueTests : noise-engines
+JJFlexWpf.Tests.EqualizerEditorButtonsSpeakTests : needs-a-window
 JJFlexWpf.Tests.EscapeClosingOwnershipTests : keys-and-tuning
 JJFlexWpf.Tests.EscapeKillHeldKeyTests : transmit-safety
 JJFlexWpf.Tests.ExpanderFloorPolicyTests : transmit-audio
@@ -159,6 +161,7 @@ JJFlexWpf.Tests.LayerKeyListTests : keys-and-tuning
 JJFlexWpf.Tests.LayerKeyListWindowTests : needs-a-window
 JJFlexWpf.Tests.LayerNearMissTests : needs-a-window
 JJFlexWpf.Tests.LayerOutsideItsWindowTests : keys-and-tuning
+JJFlexWpf.Tests.LayerSliceJumpSentenceTests : keys-and-tuning
 JJFlexWpf.Tests.LayerWindowRealizedTests : needs-a-window
 JJFlexWpf.Tests.LayerWindowSessionTests : keys-and-tuning
 JJFlexWpf.Tests.LeaderFocusLossTests : transmit-safety
@@ -272,6 +275,7 @@ JJFlexWpf.Tests.RxContentClassifierTests : noise-engines
 JJFlexWpf.Tests.RxDuckTimingTests : needs-a-window
 JJFlexWpf.Tests.SafetyStopsDropTheTuneCarrierTests : transmit-safety
 JJFlexWpf.Tests.SameFileStopSaidOnceTests : check-your-audio
+JJFlexWpf.Tests.SavedAudioSettingsFileTests : facts-and-settings
 JJFlexWpf.Tests.SendKeyedAlwaysGetsItsTimerTests : transmit-safety
 JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio
@@ -291,8 +295,10 @@ JJFlexWpf.Tests.SixtyMeterStepSpeechTests : keys-and-tuning
 JJFlexWpf.Tests.SleepAcrossSendAndHoldLimitsTests : transmit-safety
 JJFlexWpf.Tests.SleepAcrossTransmitLimitTests : transmit-safety
 JJFlexWpf.Tests.SliceAudioChordsTests : keys-and-tuning
+JJFlexWpf.Tests.SliceKeyAnswerIntentTests : speech-and-sounds
 JJFlexWpf.Tests.SliceOverwriteWarningTests : takes-and-recordings
 JJFlexWpf.Tests.SliceRecordingLengthLabelsTests : takes-and-recordings
+JJFlexWpf.Tests.SliceReleaseDoorsTests : keys-and-tuning
 JJFlexWpf.Tests.SliceRowKeysTests : keys-and-tuning
 JJFlexWpf.Tests.SlotTallyTests : noise-engines
 JJFlexWpf.Tests.SoundTimingTests : speech-and-sounds
@@ -311,6 +317,7 @@ JJFlexWpf.Tests.StepSizeMemoryTests : keys-and-tuning
 JJFlexWpf.Tests.StrandedTuneNoticeTests : transmit-safety
 JJFlexWpf.Tests.SweepContainmentTests : needs-a-window
 JJFlexWpf.Tests.SwitchRendersTests : noise-engines
+JJFlexWpf.Tests.SystemWideKeysAtStartTests : keys-and-tuning
 JJFlexWpf.Tests.TestGroupListTests : desk-harness
 JJFlexWpf.Tests.TrackingNotchKeepTests : keys-and-tuning
 JJFlexWpf.Tests.TransmitGainBindingTests : transmit-audio
@@ -339,10 +346,12 @@ JJFlexWpf.Tests.TxWdspExpanderRepairOneTests : transmit-audio
 JJFlexWpf.Tests.TxWdspExpanderTests : alone-busy
 JJFlexWpf.Tests.TxWdspExpanderTwinTests : transmit-audio
 JJFlexWpf.Tests.TypedLayerNumberTests : keys-and-tuning
+JJFlexWpf.Tests.TypedNumberDroppedTests : keys-and-tuning
 JJFlexWpf.Tests.TypedRadioOwnSettingsTests : facts-and-settings
 JJFlexWpf.Tests.UnboundNoteRoutesTests : keys-and-tuning
 JJFlexWpf.Tests.UndeliveredDetailsSurfaceTests : needs-a-window
 JJFlexWpf.Tests.UpdateExitCancelledTests : facts-and-settings
+JJFlexWpf.Tests.ValueFieldEscapeInDialogTests : needs-a-window
 JJFlexWpf.Tests.ValueFieldReaderAwayTests : speech-and-sounds
 JJFlexWpf.Tests.ValueLayerRoutingTests : keys-and-tuning
 JJFlexWpf.Tests.VerbositySaveBeforeLoadTests : speech-and-sounds

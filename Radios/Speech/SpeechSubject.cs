@@ -300,8 +300,9 @@ namespace Radios.Speech
         /// back after the request, or why the request changed nothing (only
         /// one slice, no transmit slice, transmit unavailable here); and which
         /// slice is active or transmits after any key or menu row that changes
-        /// one, split said with it (#1547). The newest answer covers an
-        /// unheard older one.
+        /// one, split said with it (#1547); and that the transmit slice was not
+        /// released because the radio is transmitting (#1431). The newest
+        /// answer covers an unheard older one.
         /// </summary>
         public const string Split = "split";
 
@@ -516,6 +517,13 @@ namespace Radios.Speech
         public const string RunningInstrumentation = "running-instrumentation";
 
         /// <summary>
+        /// The saved audio settings file was damaged at start: what is in use
+        /// instead, and that the damaged file was kept (#1445). Said once for
+        /// one damaged file, and nothing else replaces it.
+        /// </summary>
+        public const string DamagedAudioSettings = "damaged-audio-settings";
+
+        /// <summary>
         /// The foreground watchdog's explanation after it takes the keyboard
         /// back from another program (#529): "Microsoft Teams had taken the
         /// keyboard. You are back in Select Radio." Only the newest is worth
@@ -675,6 +683,13 @@ namespace Radios.Speech
         /// is worthless.
         /// </summary>
         public const string SystemWideKeyPicker = "system-wide-key-picker";
+
+        /// <summary>
+        /// A system-wide key was left to another program at start, and where
+        /// to choose another (#1578). Said once a launch and true for all of
+        /// it, so nothing covers it.
+        /// </summary>
+        public const string SystemWideKeyLeft = "system-wide-key-left";
 
         /// <summary>
         /// The system-wide JJ key was asked to open a layer from another
