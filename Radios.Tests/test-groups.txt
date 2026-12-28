@@ -755,6 +755,7 @@ Radios.Tests.TeardownMechanismTests : connecting
 Radios.Tests.TeardownUnkeyTests : connecting
 Radios.Tests.TestGroupListTests : help-and-words
 Radios.Tests.TestSettingsRootTests : facts-and-settings
+Radios.Tests.ThrownPowerSendTests : tune-and-power
 Radios.Tests.TierEditingMovedTests : smartlink
 Radios.Tests.TierOfferAtGiveUpTests : smartlink
 Radios.Tests.TierOfferReplanRetireTests : smartlink

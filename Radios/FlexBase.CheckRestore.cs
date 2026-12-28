@@ -298,14 +298,18 @@ public partial class FlexBase
         string command = write.RestoreCommand;
         string cachedBefore = Listenback.FlexLibRestoreCache.Read(radio, write);
         var ticket = PowerWriteGoingOut(write);
-        string refusal = SendRadioCommandWithReply(radio, command, r =>
+        string refusal = SendRadioCommandWithReplyAs(radio, command, r =>
         {
             if (r.Acknowledged) { NoteRadioTookPower(write, ticket); AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who); }
             else NotePowerWriteAnswered(ticket);
             replies.Observe(command, r, null);
             reply.TrySetResult(r);
-        });
-        if (refusal != null) { NotePowerWriteAnswered(ticket); replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
+        }, checksOwn: false, out bool mayHaveGone);
+        // A send that threw may have reached the radio: its power stays counted as
+        // possibly on it until its own late answer or a newer write. The restore is
+        // told it was not confirmed either way, so a throw is never a restore done.
+        if (refusal != null && !mayHaveGone) NotePowerWriteAnswered(ticket);
+        if (refusal != null) { replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
         else replies.Sent(command, reply.Task);
     }
 
