@@ -31,8 +31,9 @@ it builds. Like any such build, it goes by the time of a file: a file put back
 with an old date on it is not seen. Give it a new date, or clean first.
 
 `--no-build` skips that. It is refused unless this command built last and no
-file has changed since, neither in the checkout nor among what was built. It
-counts every file that git does not ignore, of any kind.
+file has changed since: no file of the checkout that git does not ignore, of
+any kind, and no DLL or program among what was built. It does not look at the
+data files a build copies.
 
 ## Why processes and not threads
 
@@ -57,8 +58,8 @@ A group is one of three kinds:
   other processes read. `alone-busy` holds tests known to fail when the
   computer is busy.
 - **never**: this command does not run it, and a run of every group names it in
-  its output. Only the group `needs-a-window` is of this kind. In
-  `JJFlexWpf.Tests` it holds every class not known to need no window. Those run
+  its output. Only the group `needs-a-window` of `JJFlexWpf.Tests` is of this
+  kind. It holds every class there not known to need no window. Those run
   through `tools/deskrun`. A new class goes there unless it is known that it
   builds no window.
 
@@ -68,7 +69,11 @@ one group takes much longer than the rest, split it in two.
 
 ## What it holds a run to
 
-- Every class ran exactly as many tests as the assembly holds for it.
+- Every test method has results for exactly as many tests as the assembly lists
+  for it. The rows of a theory that are found only while it runs are one listed
+  test.
+- The results file itself says that the run was finished, and its total is the
+  number of results in it.
 - No result is there twice.
 - No test was skipped, unless `skipped-tests.txt`, beside this file, names it
   with a reason.

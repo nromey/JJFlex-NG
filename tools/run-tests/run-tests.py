@@ -34,7 +34,7 @@ SLOW_LIST = "slow-tests.txt"
 SKIP_LIST = "skipped-tests.txt"
 SLOW = 5  # seconds
 KINDS = ("beside", "alone", "never")
-NEVER_RUN = "needs-a-window"  # the one group of the kind never
+NEVER_RUN = ("JJFlexWpf.Tests", "needs-a-window")  # the one group of the kind never
 DEFAULT_AT_ONCE = 12
 
 BUILD_LIMIT = 20 * 60  # seconds, for each project
@@ -189,8 +189,9 @@ def read_list(project, text=None):
             elif parts[0] in groups:
                 problems.append("%s: the group %s is there twice." % (where, parts[0]))
             else:
-                if (parts[1] == "never") != (parts[0] == NEVER_RUN):
-                    problems.append("%s: only the group %s is of the kind never, and it always is." % (where, NEVER_RUN))
+                named = parts[0] == NEVER_RUN[1]
+                if (parts[1] == "never") != named or named and project != NEVER_RUN[0]:
+                    problems.append("%s: only %s has a group %s, and only that group is of the kind never." % ((where,) + NEVER_RUN))
                 groups[parts[0]] = Group(project, parts[0], parts[1], int(parts[2]), parts[3])
             continue
         name, colon, group = (p.strip() for p in line.partition(":"))
@@ -208,8 +209,13 @@ def read_list(project, text=None):
     return list(groups.values())
 
 
+def method_of(test):
+    """Class and method of a listed test, without a theory's values."""
+    return re.split(r"[(<]", test, maxsplit=1)[0]
+
+
 def class_of(test):
-    return re.split(r"[(<]", test, maxsplit=1)[0].rpartition(".")[0]
+    return method_of(test).rpartition(".")[0]
 
 
 def read_reasons(file):
@@ -249,22 +255,25 @@ def built_file(project_file, configuration):
 
 
 def find_tests(dll):
-    """How many tests the built assembly holds in each class."""
+    """How many tests the built assembly lists for each method."""
     code, out, err = output_of(["dotnet", "vstest", dll, "--ListTests"])
     rows = [line[4:] for line in out.splitlines() if line.startswith("    ")]
     if code != 0 or not rows:
         raise Refused("The tests in %s could not be listed:\n%s" % (dll, (out + err).strip()[-2000:]))
-    return collections.Counter(class_of(r) for r in rows)
+    return collections.Counter(method_of(r) for r in rows)
 
 
 def hold_list_to_assembly(project, groups, counts):
     listed = {c: g for g in groups for c in g.classes}
+    in_class = collections.Counter()
+    for method, n in counts.items():
+        in_class[class_of(method)] += n
     problems = ["%s is in no group. Give it a line in %s/%s." % (c, project, LIST_NAME)
-                for c in sorted(set(counts) - set(listed))]
+                for c in sorted(set(in_class) - set(listed))]
     problems += ["%s is listed in %s/%s, but the built tests have no such class." % (c, project, LIST_NAME)
-                 for c in sorted(set(listed) - set(counts))]
+                 for c in sorted(set(listed) - set(in_class))]
     for c, g in listed.items():
-        g.expected += counts.get(c, 0)
+        g.expected += in_class[c]
     return problems
 
 
@@ -359,11 +368,11 @@ class Outcome:
 def read_results(path, outcome):
     ns = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
     root = ET.parse(path).getroot()
-    classes = {}
+    methods = {}
     for unit in root.iter(ns + "UnitTest"):
         method = unit.find(ns + "TestMethod")
         if method is not None:
-            classes[unit.get("id")] = method.get("className")
+            methods[unit.get("id")] = method_of("%s.%s" % (method.get("className"), method.get("name")))
     ran, answered = set(), set()
     for r in root.iter(ns + "UnitTestResult"):
         name, verdict = r.get("testName"), r.get("outcome")
@@ -384,7 +393,16 @@ def read_results(path, outcome):
     # A theory whose rows cannot be listed is one listed test with several
     # results under one id, so ids are what the listing can be held to.
     outcome.ran, outcome.answered = len(ran), len(answered)
-    return collections.Counter(classes.get(i) for i in answered)
+    summary = root.find(ns + "ResultSummary")
+    counters = summary.find(ns + "Counters") if summary is not None else None
+    said = summary.get("outcome") if summary is not None else "nothing"
+    total = counters.get("total") if counters is not None else "nothing"
+    if said not in ("Completed", "Failed"):
+        outcome.problems.append("its results file says of the whole run: %s" % said)
+    if total != str(len(outcome.executions)):
+        outcome.problems.append("its results file gives %s as the total and holds %s" % (
+            total, plural(len(outcome.executions), "result")))
+    return collections.Counter(methods.get(i, "a test the results file does not describe") for i in answered)
 
 
 def run_group(group, dll, counts, results, minutes, may_skip):
@@ -425,10 +443,11 @@ def run_group(group, dll, counts, results, minutes, may_skip):
     for name in outcome.skipped:
         if (group.project, without_values(name)) not in may_skip:
             outcome.problems.append("%s was skipped, and %s gives no reason for it" % (name, SKIP_LIST))
-    for c in sorted(set(group.classes) | set(answered), key=str):
-        should = counts.get(c, 0) if c in group.classes else 0
-        if answered[c] != should:
-            outcome.problems.append("%s has %d listed tests and %d ran" % (c, should, answered[c]))
+    # Each method, not each class: one test must not stand in for another.
+    listed = {m: n for m, n in counts.items() if class_of(m) in group.classes}
+    for m in sorted(set(listed) | set(answered)):
+        if answered[m] != listed.get(m, 0):
+            outcome.problems.append("%s: %s listed, %d with a result" % (m, plural(listed.get(m, 0), "test"), answered[m]))
     if code != 0 and not outcome.failures and not outcome.problems:
         outcome.problems.append("every test in it passed but its process ended with code %d" % code)
     return outcome

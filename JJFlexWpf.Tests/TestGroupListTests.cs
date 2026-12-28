@@ -17,6 +17,6 @@ public class TestGroupListTests
         NoiseReductionPerChannelTests.AssertWindowless();
         var classes = TestGroupList.TestClassesIn(typeof(TestGroupListTests).Assembly);
         Assert.Contains(typeof(TestGroupListTests).FullName, classes);
-        Assert.Empty(TestGroupList.Problems(TestGroupList.Read("JJFlexWpf.Tests"), classes));
+        Assert.Empty(TestGroupList.Problems("JJFlexWpf.Tests", TestGroupList.Read("JJFlexWpf.Tests"), classes));
     }
 }

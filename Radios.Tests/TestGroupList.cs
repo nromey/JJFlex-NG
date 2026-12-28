@@ -20,9 +20,10 @@ namespace JJFlex.TestGroups
 
         /// <summary>The one group the side-by-side run leaves out, and so the only one of the kind never.</summary>
         public const string NeverRun = "needs-a-window";
+        public const string NeverRunProject = "JJFlexWpf.Tests";
 
         /// <summary>What is wrong with the list, one plain sentence each; empty when nothing is.</summary>
-        public static List<string> Problems(string list, IEnumerable<string> testClasses)
+        public static List<string> Problems(string project, string list, IEnumerable<string> testClasses)
         {
             var problems = new List<string>();
             var groups = new HashSet<string>(StringComparer.Ordinal);
@@ -38,8 +39,8 @@ namespace JJFlex.TestGroups
                     string kind = parts.Length > 1 ? parts[1].Trim() : "";
                     if (!groups.Add(group)) problems.Add($"The group {group} is there twice.");
                     if (kind is not ("beside" or "alone" or "never")) problems.Add($"The group {group} is not beside, alone or never.");
-                    else if ((kind == "never") != (group == NeverRun))
-                        problems.Add($"The group {group} is {kind}: only {NeverRun} is never run, and it always is.");
+                    else if ((kind == "never") != (group == NeverRun) || (group == NeverRun && project != NeverRunProject))
+                        problems.Add($"The group {group} is {kind}: only {NeverRunProject} has a group {NeverRun}, and only that group is never run.");
                     continue;
                 }
 
