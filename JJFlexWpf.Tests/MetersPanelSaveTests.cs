@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using JJFlexWpf.Controls;
 using Xunit;
@@ -45,7 +46,7 @@ public sealed class MetersPanelSaveTests : IDisposable
             int saves = 0;
 
             bool saved = MetersPanel.PersistMeterChoices(
-                () => live, () => saves++, dir, c => c.MeterSpeechIntervalSeconds = 7);
+                () => live, () => { saves++; return true; }, dir, c => c.MeterSpeechIntervalSeconds = 7);
 
             Assert.True(saved);
             Assert.Equal(7, live.MeterSpeechIntervalSeconds);
@@ -73,7 +74,7 @@ public sealed class MetersPanelSaveTests : IDisposable
             // hook alone must not be enough to take the live route.
             int saves = 0;
             bool saved = MetersPanel.PersistMeterChoices(
-                () => null, () => saves++, dir, c => c.MeterSpeechIntervalSeconds = 9);
+                () => null, () => { saves++; return true; }, dir, c => c.MeterSpeechIntervalSeconds = 9);
 
             Assert.True(saved);
             Assert.Equal(0, saves);
@@ -160,7 +161,7 @@ public sealed class MetersPanelSaveTests : IDisposable
             live.Save(root);
             MeterToneEngine.PeakWatcherEnabled = true;
             MetersPanel.AudioConfigSource = () => radioOpen ? live : null;
-            MetersPanel.AudioConfigSave = () => live.Save(root);
+            MetersPanel.AudioConfigSave = () => live.TrySave(root);
 
             OnItsOwnThread(road == "menu" ? PressPeakWatcherItem : () => PressHomesBox("_peakWatcherCheck", false));
 
@@ -271,6 +272,103 @@ public sealed class MetersPanelSaveTests : IDisposable
             Assert.True(after.VoxSendKeysRadio);
         });
 
+    /// <summary>
+    /// A settings file that cannot be read, or cannot be written, is left exactly as it
+    /// is: the choice stays in use, and the operator is told once, after the door's own
+    /// words, that it was not saved. With no file, or a healthy one, it is saved and
+    /// nothing is said. Before this a damaged file was replaced by the defaults with the
+    /// one choice changed, and nobody was told anything.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DoorsStatesAndFiles))]
+    public void A_choice_never_replaces_a_file_that_cannot_be_read(string door, string state, string file)
+        => WithDoors(state, startOn: false, (root, live) =>
+        {
+            string path = Path.Combine(root, "audioConfig.xml");
+            if (file == "damaged") File.WriteAllText(path, "not a settings file");
+            if (file == "none") File.Delete(path);
+            if (file == "read-only") File.SetAttributes(path, FileAttributes.ReadOnly);
+            byte[]? before = file == "none" ? null : File.ReadAllBytes(path);
+            bool refused = file is "damaged" or "held" or "read-only";
+            var said = new System.Collections.Generic.List<string>();
+            try
+            {
+                using (file == "held" ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+                    OnItsOwnThread(() => said = SaidWithAPump(() =>
+                    {
+                        if (door == "VOX send") VoxSendBoxControl.Set(true, announce: true);
+                        else MeterToneEngine.ToggleEnabled();
+                    }));
+            }
+            finally { if (File.Exists(path)) File.SetAttributes(path, FileAttributes.Normal); }
+
+            Assert.True(door == "VOX send" ? Radios.VoxSendBox.Ticked : MeterToneEngine.Enabled);   // in use either way
+            if (state == "radio open") Assert.True(door == "VOX send" ? live.VoxSendKeysRadio : live.MeterTonesEnabled);
+            string notSaved = Radios.Lexicon.Get("settings.audio.choice_not_saved");
+            Assert.Equal(refused ? 1 : 0, said.Count(s => s == notSaved));
+            if (refused)
+            {
+                Assert.Equal(before!, File.ReadAllBytes(path));
+                Assert.Equal(notSaved, said[^1]);
+                Assert.True(said.Count > 1, "the door's own words were not said first");
+                return;
+            }
+            var after = AudioOutputConfig.Load(root);
+            Assert.True(door == "VOX send" ? after.VoxSendKeysRadio : after.MeterTonesEnabled);
+            if (file == "healthy") Assert.Equal(27, after.CwSpeedWpm);
+        });
+
+    public static System.Collections.Generic.IEnumerable<object[]> DoorsStatesAndFiles() =>
+        from door in new[] { "tones key", "VOX send" }
+        from state in new[] { "before load", "no radio", "radio open" }
+        from file in new[] { "damaged", "held", "read-only", "none", "healthy" }
+        select new object[] { door, state, file };
+
+    /// <summary>
+    /// The look comes before anything that writes. Loading can move a newer copy left by
+    /// an old version over the file, and that is a replacement too.
+    /// </summary>
+    [Theory]
+    [InlineData("before load")]
+    [InlineData("no radio")]
+    public void A_damaged_file_is_not_replaced_by_the_older_versions_copy_either(string state)
+        => WithDoors(state, startOn: false, (root, live) =>
+        {
+            string path = Path.Combine(root, "audioConfig.xml");
+            string older = Path.Combine(root, "Radios");
+            bool made = !Directory.Exists(older);
+            Directory.CreateDirectory(older);
+            string copy = Path.Combine(older, "audioConfig.xml");
+            Assert.False(File.Exists(copy));
+            try
+            {
+                File.Copy(path, copy);
+                File.WriteAllText(path, "not a settings file");
+                File.SetLastWriteTimeUtc(copy, DateTime.UtcNow.AddMinutes(1));   // newer, so a load moves it forward
+
+                MeterToneEngine.ToggleEnabled();
+
+                Assert.Equal("not a settings file", File.ReadAllText(path));
+            }
+            finally
+            {
+                File.Delete(copy);
+                if (made) Directory.Delete(older);
+            }
+        });
+
+    /// <summary>What <paramref name="act"/> said, oldest first, with this thread's
+    /// dispatcher pumped afterwards, as the program's is.</summary>
+    private static System.Collections.Generic.List<string> SaidWithAPump(Action act)
+    {
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        Radios.ScreenReaderOutput.Speak(marker, Radios.VerbosityLevel.Critical, true);
+        act();
+        dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        return Radios.ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).Reverse().ToList();
+    }
+
     private void WithDoors(string state, bool startOn, Action<string, AudioOutputConfig> body)
     {
         NoiseReductionPerChannelTests.AssertWindowless();
@@ -293,7 +391,7 @@ public sealed class MetersPanelSaveTests : IDisposable
             AudioOutputConfig.EngineHoldsSavedConfig = state != "before load";
             Dialogs.AudioWorkshopDialog.AudioConfigSource = state == "radio open" ? () => live : null;
             MetersPanel.AudioConfigSource = () => state == "radio open" ? live : null;
-            MetersPanel.AudioConfigSave = () => live.Save(root);
+            MetersPanel.AudioConfigSave = () => live.TrySave(root);
 
             body(root, live);
         }
@@ -402,7 +500,11 @@ public sealed class MetersPanelSaveTests : IDisposable
         Assert.True(at >= 0, "MainWindow sets the meters panel's live source");
         int end = main.IndexOf(';', at);
         Assert.Contains("_radioPowerOn", main.Substring(at, end - at));
-        Assert.Contains("Controls.MetersPanel.AudioConfigSave =", main);
+        // And it answers whether the file was written, by the guarded save.
+        int save = main.IndexOf("Controls.MetersPanel.AudioConfigSave =", StringComparison.Ordinal);
+        Assert.True(save >= 0, "MainWindow sets the meters panel's live save");
+        Assert.Contains("CurrentAudioConfig.TrySave(OpenParms.ConfigDirectory)",
+            main.Substring(save, main.IndexOf(';', save) - save));
     }
 
     private static string PanelSource() =>

@@ -203,7 +203,7 @@ public sealed class MetersPanelGlobalsTests
                 var live = new AudioOutputConfig();
                 int saves = 0;
                 MetersPanel.AudioConfigSource = () => live;
-                MetersPanel.AudioConfigSave = () => saves++;
+                MetersPanel.AudioConfigSave = () => { saves++; return true; };
 
                 panel = new MetersPanel { Visibility = Visibility.Collapsed };
                 Assert.Null(PresentationSource.FromVisual(panel));

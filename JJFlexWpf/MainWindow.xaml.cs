@@ -6821,10 +6821,8 @@ public partial class MainWindow : UserControl
             Controls.MetersPanel.AudioConfigSource = () =>
                 _radioPowerOn && OpenParms != null ? CurrentAudioConfig : null;
             Controls.MetersPanel.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
+                CurrentAudioConfig != null && OpenParms != null
+                && CurrentAudioConfig.TrySave(OpenParms.ConfigDirectory);
 
             // DSP controls track (2026-08-11): the noise-capture narrator
             // remembers each completed capture in the config (same store,

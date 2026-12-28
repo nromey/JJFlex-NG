@@ -5094,6 +5094,9 @@ namespace Radios.Tests
                 "settings.audio.pc_audio_next_every_connect_on",
                 "settings.audio.pc_audio_next_every_connect_off",
                 "settings.audio.pc_audio_next_unavailable",
+                // An audio choice that could not be saved (#1380, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.choice_not_saved",
                 // The diagnostic log stopping at a limit (#1471, 2026-12-28).
                 // WORDING PLACEHOLDERS.
                 "logging.recording.health.limit_reason_size",

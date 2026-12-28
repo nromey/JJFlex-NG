@@ -75,6 +75,34 @@ public sealed class AudioConfigBeforeLoadTests
             Assert.Empty(after.Meters);                          // the engine's (test) slot list
         });
 
+    /// <summary>
+    /// The verbosity key's save, in both states, with the file damaged: it is left as it
+    /// is and the operator is told.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_verbosity_change_never_replaces_a_file_that_cannot_be_read(bool loaded)
+        => WithSavedFile((dir, saved) =>
+        {
+            Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+            string path = Path.Combine(dir, "audioConfig.xml");
+            File.WriteAllText(path, "not a settings file");
+            AudioOutputConfig.EngineHoldsSavedConfig = loaded;
+            ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+
+            // The key's save runs on a timer's thread, which has no dispatcher.
+            var timer = new System.Threading.Thread(() => FlushVerbositySave(dir));
+            timer.Start();
+            timer.Join();
+
+            Assert.Equal("not a settings file", File.ReadAllText(path));
+            Assert.Equal(1, ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker)
+                .Count(m => m == Lexicon.Get("settings.audio.choice_not_saved")));
+        });
+
     [Fact]
     public void A_meters_panel_save_before_the_first_power_on_does_not_touch_the_file()
         => WithSavedFile((dir, saved) =>

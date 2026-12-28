@@ -51,9 +51,9 @@ public partial class MetersPanel : UserControl
     /// </summary>
     public static Func<AudioOutputConfig?>? AudioConfigSource { get; set; }
 
-    /// <summary>Writes the live audio config to disk. Set beside
-    /// <see cref="AudioConfigSource"/>.</summary>
-    public static Action? AudioConfigSave { get; set; }
+    /// <summary>Writes the live audio config to disk, and answers whether it was
+    /// written. Set beside <see cref="AudioConfigSource"/>.</summary>
+    public static Func<bool>? AudioConfigSave { get; set; }
 
     /// <summary>
     /// True while the code is pushing engine state INTO the controls, so the
@@ -1493,9 +1493,10 @@ public partial class MetersPanel : UserControl
     /// change written into it and saved, leaving every other setting in it as
     /// it was. The next connect loads that file.</para>
     /// </remarks>
-    /// <returns>True when the change reached a save.</returns>
+    /// <returns>True when the change was written. One that could not be is said
+    /// (<see cref="AudioOutputConfig.SayChoiceNotSaved"/>), and stays in use.</returns>
     internal static bool PersistMeterChoices(
-        Func<AudioOutputConfig?>? liveSource, Action? liveSave, string? rootDir,
+        Func<AudioOutputConfig?>? liveSource, Func<bool>? liveSave, string? rootDir,
         Action<AudioOutputConfig> writeInto)
     {
         // Before the saved config has reached the engine, the engine holds no
@@ -1505,30 +1506,26 @@ public partial class MetersPanel : UserControl
             System.Diagnostics.Trace.WriteLine("MetersPanel: the saved meters are not loaded yet; the change was not saved");
             return false;
         }
+        bool saved = false;
         try
         {
             AudioOutputConfig? live = liveSource?.Invoke();
             if (live != null && liveSave != null)
             {
                 writeInto(live);
-                liveSave();
-                return true;
+                saved = liveSave();
             }
-            if (string.IsNullOrWhiteSpace(rootDir))
+            else
             {
-                System.Diagnostics.Trace.WriteLine("MetersPanel: no radio open and no settings folder; the meter change was not saved");
-                return false;
+                saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto);
             }
-            AudioOutputConfig onDisk = AudioOutputConfig.Load(rootDir!);
-            writeInto(onDisk);
-            onDisk.Save(rootDir!);
-            return true;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine("MetersPanel: saving the meters failed: " + ex.Message);
-            return false;
         }
+        if (!saved) AudioOutputConfig.SayChoiceNotSaved();
+        return saved;
     }
 
     #endregion

@@ -1788,33 +1788,87 @@ namespace JJFlexWpf
         /// <para>The root file is the one the first power-on loads
         /// (<c>CanonicalDir</c> folds the radio folder onto it).</para>
         /// </remarks>
-        /// <returns>True when the choice was written.</returns>
+        /// <returns>True when the choice was written. A choice that could not be is
+        /// said (<see cref="SayChoiceNotSaved"/>); the live one stands either way.</returns>
         public static bool KeepChoiceBeforeLoad(System.Action<AudioOutputConfig> choose) =>
             KeepChoiceBeforeLoad(choose, Radios.RadioConfig.AppDataRoot);
 
         internal static bool KeepChoiceBeforeLoad(System.Action<AudioOutputConfig> choose, string? rootDir)
         {
             if (EngineHoldsSavedConfig) return false;
+            bool kept;
+            lock (ChoiceBeforeLoadGate) kept = UpdateSaved(rootDir, choose);
+            if (!kept) SayChoiceNotSaved();
+            return kept;
+        }
+
+        /// <summary>
+        /// The one way a choice is written into the saved file on its own, before the
+        /// first connect or after it: read the file, set the choice, write it, and say
+        /// whether the write happened.
+        /// </summary>
+        /// <remarks>
+        /// A file that is there and cannot be read (damaged, cut short, or held by
+        /// another copy of the program) is left exactly as it is: what
+        /// <see cref="Load(string)"/> returns for it is the defaults, and saving those
+        /// with one choice changed would replace everything the operator had set. It is
+        /// looked at before <see cref="Load(string)"/>, which can itself write (an
+        /// older copy moved forward, a one-time upgrade).
+        /// </remarks>
+        internal static bool UpdateSaved(string? rootDir, System.Action<AudioOutputConfig> choose)
+        {
             if (string.IsNullOrWhiteSpace(rootDir))
             {
-                Trace.WriteLine("AudioOutputConfig: no settings folder; a choice made before the first connect was not saved");
+                Trace.WriteLine("AudioOutputConfig: no settings folder; the choice was not saved");
                 return false;
             }
             try
             {
-                lock (ChoiceBeforeLoadGate)
-                {
-                    var onDisk = Load(rootDir!);
-                    choose(onDisk);
-                    onDisk.Save(rootDir!);
-                }
-                return true;
+                if (SavedFileCannotBeRead(rootDir!)) return false;
+                var onDisk = Load(rootDir!, out bool unreadable);
+                if (unreadable) return false;
+                choose(onDisk);
+                return onDisk.WriteTo(CanonicalDir(rootDir!));
             }
             catch (System.Exception ex)
             {
-                Trace.WriteLine("AudioOutputConfig: saving a choice made before the first connect failed: " + ex.Message);
+                Trace.WriteLine("AudioOutputConfig: saving a choice failed: " + ex.Message);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// <see cref="Save"/> for the config a connected radio's choices live in, under
+        /// the same rule as <see cref="UpdateSaved"/>: never over a file that cannot be
+        /// read, and the answer is whether the write happened.
+        /// </summary>
+        internal bool TrySave(string? configDir) =>
+            !string.IsNullOrWhiteSpace(configDir) && !SavedFileCannotBeRead(configDir!) && WriteTo(CanonicalDir(configDir!));
+
+        /// <summary>True when the settings file is there and cannot be read: the file
+        /// itself, or with none the older copy that would stand in for it.</summary>
+        private static bool SavedFileCannotBeRead(string configDir)
+        {
+            string dir = CanonicalDir(configDir);
+            string path = Path.Combine(dir, FileName);
+            if (!File.Exists(path) && LegacyDir(dir) is { } older) path = Path.Combine(older, FileName);
+            if (!File.Exists(path) || ReadFrom(path) != null) return false;
+            Trace.WriteLine("AudioOutputConfig: the choice was not saved; the settings file could not be read, so it was left as it is: " + path);
+            return true;
+        }
+
+        /// <summary>
+        /// A choice took effect and could not be saved. Said after the door's own words,
+        /// which interrupt: queued behind them when this thread has a dispatcher (every
+        /// key, menu and box), at once otherwise (the verbosity key's delayed save).
+        /// </summary>
+        internal static void SayChoiceNotSaved()
+        {
+            static void Say() => Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.audio.choice_not_saved"),
+                Radios.VerbosityLevel.Critical, interrupt: false, subject: Radios.Speech.SpeechSubject.AudioChoiceNotSaved);
+            var dispatcher = System.Windows.Threading.Dispatcher.FromThread(System.Threading.Thread.CurrentThread);
+            if (dispatcher == null) Say();
+            else dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new System.Action(Say));
         }
 
         /// <summary>Capture current state from the engine into this config.</summary>
