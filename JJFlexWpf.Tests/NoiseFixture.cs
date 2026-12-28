@@ -206,7 +206,7 @@ internal sealed class NoiseFixture : IDisposable
             {
                 Factory = row.Factory == null ? null : (initial, _) => { BeforeBuild?.Invoke(id); Built.Add(id); return new Engine(id, row.Settings, initial, latency, () => !Dead.ContainsKey(id)); },
                 OfflineFactory = null,
-                Probe = () => Unavailable.TryGetValue(id, out var why) ? why : Unavailability.None,
+                Probe = _ => Unavailable.TryGetValue(id, out var why) ? why : Unavailability.None,
                 // Never the real one, which looks at this computer: a test says what a look does.
                 LookAgain = row.LookAgain == null ? null : then => { if (LookAgain is { } look) look(then); else then?.Invoke(); },
                 AfterLook = row.AfterLook == null ? null : then => AfterLook?.Invoke(then) == true,

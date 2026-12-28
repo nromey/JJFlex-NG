@@ -42,7 +42,7 @@ public sealed class NvidiaStandInTests
             var row = new DenoiseEngineCatalog().Find(Id)! with
             {
                 Factory = (initial, _) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true }),
-                Probe = () => Runtime.Probe(),
+                Probe = _ => Runtime.Probe(),
                 LookAgain = then => (Look ?? (t => Runtime.LookBecauseChosen(t)))(then),
                 AfterLook = then => Runtime.AfterLook(then),
                 TellHardware = slot => Runtime.Tell(slot),

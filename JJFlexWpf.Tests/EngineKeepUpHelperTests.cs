@@ -270,9 +270,9 @@ public sealed class EngineKeepUpHelperTests
                 new DenoiseEngineEntry("nnr", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nnr",
                     new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit },
                     (initial, direction) => { var e = new WdspHelperEngine(host, "nnr", direction, initial); Made.Add(e); return e; },
-                    () => host.Probe("nnr")),
+                    d => host.Probe("nnr", d)),
                 new DenoiseEngineEntry("spectral_capture", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.spectral_capture",
-                    new[] { DenoiseDirection.Receive }, (_, _) => new SpectralCaptureEngine(), () => Unavailability.None,
+                    new[] { DenoiseDirection.Receive }, (_, _) => new SpectralCaptureEngine(), _ => Unavailability.None,
                     SettingDescriptors: SpectralCaptureEngine.SettingDescriptors),
             };
             Pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(rows), 0, Writer);

@@ -1,0 +1,1 @@
+WORDING PLACEHOLDER: say that jjflex-wdsp-helper.exe is a separate program under the GNU General Public License, version 2 or later, that it runs WDSP (Warren Pratt, NR0V) and FFTW, that its licence and notices are in the jjflex-wdsp-helper files beside this one, and that the exact source it was built from is at the address below. The lines below are written by the build.

@@ -325,7 +325,7 @@ namespace JJFlexWpf
                 var row = catalog.Find(plan.EngineId);
                 var reason = row == null || row.Factory == null || row.Side != DenoiseSide.Pc || row.Family != plan.Family
                              || !row.Serves(DenoiseDirection.Transmit)
-                    ? Unavailability.LibraryMissing : row.Availability();
+                    ? Unavailability.LibraryMissing : row.Availability(DenoiseDirection.Transmit);
                 if (reason != Unavailability.None && row?.StandInsWhen?.Invoke(reason) == null)
                 {
                     Trace.WriteLine("ChainAuditionTwin: " + plan.EngineId + " is unavailable (" + reason + "); nothing rendered");

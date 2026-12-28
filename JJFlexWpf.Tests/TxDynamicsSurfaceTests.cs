@@ -254,10 +254,11 @@ public sealed class TxDynamicsSurfaceTests
             Assert.True(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
 
             // The setting, cleared, is saved, read back, and is what the handoff acts on.
+            // Setting it on a config puts nothing in force by itself (#1445): loading does, and the switch does.
             old.RadioProcessorOffWithCompressor = false;
-            Assert.False(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
+            Assert.True(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
             old.Save(dir);
-            AudioOutputConfig.RadioProcessorOffWithCompressorInForce = true; // as a fresh launch starts
+            Assert.True(AudioOutputConfig.RadioProcessorOffWithCompressorInForce); // as a fresh launch starts
             Assert.False(AudioOutputConfig.Load(dir).RadioProcessorOffWithCompressor);
             Assert.False(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);
         }

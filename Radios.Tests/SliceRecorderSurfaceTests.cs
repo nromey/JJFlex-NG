@@ -414,16 +414,16 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
     }
 
     /// <summary>
-    /// #1470, repair round 3: the wait a DIFFERENT thread holds. The radio's
-    /// status thread takes the recorder dictionary's lock for a record_time
-    /// report and writes a trace line inside it; with that thread's trace
-    /// listener stalled, an emergency drop on a third thread used to wait at
-    /// the same lock in <c>CancelSlicePlayback</c> with neither unkey asked
-    /// (measured by both rechecks at <c>f0c5d7b7</c>). The drop now finds its
-    /// playback from a list no other thread can hold.
+    /// #1470, repair round 3: the wait a DIFFERENT thread holds. An emergency
+    /// drop used to wait at the recorder dictionary's lock in
+    /// <c>CancelSlicePlayback</c> with neither unkey asked while the radio's
+    /// status thread held it over a stalled trace line (measured by both
+    /// rechecks at <c>f0c5d7b7</c>). The drop now finds its playback from a list
+    /// no other thread can hold. No line is waited for under that lock any more
+    /// (#1486), so a thread of this test holds it.
     /// </summary>
     [Fact]
-    public async Task An_emergency_drop_asks_both_offs_while_a_record_time_report_holds_the_recorder_lock_on_the_status_thread()
+    public async Task An_emergency_drop_asks_both_offs_while_another_thread_holds_the_recorder_lock()
     {
         using var c = new RadioCase();
         c.F.Rig.AttachSliceRecorderStatus(c.F.Vendor.Radio);
@@ -432,25 +432,17 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
         object recorders = typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
 
-        bool onWas = JJTrace.Tracing.On;
-        var levelWas = JJTrace.Tracing.TheSwitch.Level;
-        JJTrace.Tracing.On = true;
-        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
-        var listener = new BlockingTraceListener();
-        System.Diagnostics.Trace.Listeners.Add(listener);
-        Thread? status = null, dropper = null;
+        using var held = new ManualResetEventSlim(false);
+        using var letGo = new ManualResetEventSlim(false);
+        Thread? holder = null, dropper = null;
         try
         {
-            // The radio's report on a status thread of its own, blocked in the
-            // trace line it writes under the recorder lock.
-            status = new Thread(() => c.F.Vendor.Status("slice 1 record_time=12.5")) { IsBackground = true };
-            listener.Watch(status);
-            status.Start();
-            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the record_time report reached the trace listener");
-            Assert.False(status.Join(200), "positive control: the status thread is held by the listener");
+            holder = new Thread(() => { lock (recorders) { held.Set(); letGo.Wait(TimeSpan.FromSeconds(30)); } }) { IsBackground = true };
+            holder.Start();
+            Assert.True(held.Wait(TimeSpan.FromSeconds(10)), "positive control: the holder took the recorder lock");
             bool lockFree = Monitor.TryEnter(recorders);
             if (lockFree) Monitor.Exit(recorders);
-            Assert.False(lockFree, "positive control: the held status thread holds the recorder lock the old drop took");
+            Assert.False(lockFree, "positive control: another thread holds the recorder lock the old drop took");
 
             long releasesBefore = c.F.Rig.KeyReleasesAsked;
             int queuedBefore = c.F.Rig.q.Count;
@@ -463,27 +455,110 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
             bool returned = dropper.Join(TimeSpan.FromSeconds(2));
             long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
             int queued = c.F.Rig.q.Count - queuedBefore;
-            bool statusStillHeld = status.IsAlive;
-            listener.Release();
-            Assert.True(status.Join(TimeSpan.FromSeconds(10)), "the status thread never finished after the listener let go");
-            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the listener let go");
+            bool stillHeld = holder.IsAlive;
+            letGo.Set();
+            Assert.True(holder.Join(TimeSpan.FromSeconds(10)));
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the lock was let go");
 
-            Assert.True(statusStillHeld, "the status thread was let go before the drop was measured, so this proves nothing");
-            Assert.True(returned, "the drop waited on the status thread's recorder lock");
+            Assert.True(stillHeld, "the lock was let go before the drop was measured, so this proves nothing");
+            Assert.True(returned, "the drop waited on the recorder lock");
             Assert.Equal(1, released);   // the key's off
             Assert.Equal(3, queued);     // the playback's stop, the key's off and the tune's off
         }
         finally
         {
-            listener.Release();
-            status?.Join(TimeSpan.FromSeconds(10));
+            letGo.Set();
+            holder?.Join(TimeSpan.FromSeconds(10));
             dropper?.Join(TimeSpan.FromSeconds(10));
-            System.Diagnostics.Trace.Listeners.Remove(listener);
-            listener.Dispose();
+        }
+        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
+    /// <summary>
+    /// #1486: the drop's first item stops the playback, and its command takes the
+    /// recorder's lock on the worker. The radio's record_time report takes that
+    /// lock on the status thread and writes a line inside it. Both offs are at
+    /// the bytes with that thread's log still stalled.
+    /// </summary>
+    [Fact]
+    public async Task Both_emergency_offs_are_written_while_a_record_time_report_with_the_log_stalled_takes_the_recorder_lock()
+    {
+        using var c = new RadioCase();
+        c.F.Rig.AttachSliceRecorderStatus(c.F.Vendor.Radio);
+        OwnTransmission(c);
+        c.F.Rig.TxTune = true;
+        await c.Pump(Settle());
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
+        var recorders = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        int before = c.F.Vendor.Transport.Commands.Count();          // only the commands from here on: the stop's own
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        var probeWas = JJTrace.Tracing.DeferredLineProbeForTests;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        bool? underTheLock = null;
+        JJTrace.Tracing.DeferredLineProbeForTests = s => { if (s.Contains("record_time=12.5")) underTheLock ??= Monitor.IsEntered(recorders); };
+        try
+        {
+            string[] written = QueuedCommandTraceTests.WhileTheLogIsStalled(() => c.F.Vendor.Status("slice 1 record_time=12.5"), () =>
+            {
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+                var worker = new Thread(() => { while (c.F.Rig.q.Count > 0) c.F.Rig.RunQueuedItem(c.F.Rig.q.Dequeue()); }) { IsBackground = true };
+                worker.Start();
+                worker.Join(TimeSpan.FromSeconds(2));
+                return c.F.Vendor.Transport.Commands.Skip(before).Where(x => x is "slice set 1 play=0" or "xmit 0" or "transmit tune 0").ToArray();
+            }, out _);
+            Assert.Equal(new[] { "slice set 1 play=0", "xmit 0", "transmit tune 0" }, written);
+            Assert.True(underTheLock, "control: that line is written holding the recorder's lock");
+        }
+        finally
+        {
+            JJTrace.Tracing.DeferredLineProbeForTests = probeWas;
             JJTrace.Tracing.On = onWas;
             JJTrace.Tracing.TheSwitch.Level = levelWas;
         }
-        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
+    /// <summary>The same lock, held by the radio's report that a playback ended: what it gives back there writes a line.</summary>
+    [Fact]
+    public async Task What_a_playbacks_end_gives_back_never_holds_the_recorder_lock_on_the_log()
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        var recorders = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        object state = recorders.Values.Cast<object>().Single();
+        var monitor = state.GetType().GetField("PlaybackMonitor", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        monitor.SetValue(state, new WritesALine());
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        try
+        {
+            bool free = QueuedCommandTraceTests.WhileTheLogIsStalled(() => c.F.Vendor.Status("slice 1 play=0"), () =>
+            {
+                bool got = Monitor.TryEnter(recorders);
+                if (got) Monitor.Exit(recorders);
+                return got;
+            }, out _);
+            Assert.Null(monitor.GetValue(state));                    // control: it was given back
+            Assert.True(free, "the status thread holds the recorder lock and waits on the log");
+        }
+        finally
+        {
+            JJTrace.Tracing.On = onWas;
+            JJTrace.Tracing.TheSwitch.Level = levelWas;
+        }
+    }
+
+    private sealed class WritesALine : IDisposable
+    {
+        public void Dispose() => JJTrace.Tracing.TraceLine("a monitor's own line", System.Diagnostics.TraceLevel.Info);
     }
 
     /// <summary>
@@ -1045,17 +1120,22 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
     public async Task Removing_a_recording_slice_retires_its_state_subscription_and_warning()
     {
         using var c = new RadioCase();
-        typeof(FlexBase).GetProperty("SliceRecordWarningAfter", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(c.F.Rig, TimeSpan.FromMilliseconds(150));
         int warned = 0;
         c.F.Rig.SliceRecordingNearlyFull += _ => System.Threading.Interlocked.Increment(ref warned);
         Assert.True((await c.Pump(c.F.Rig.StartSliceRecordAsync(SliceRecorderTarget.ActiveSlice))).Success);
         var states = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
         var state = states[c.Tx]!;
+        // The warning keeps its ordinary time and is asked to come at once, after the
+        // removal. A short time here raced the start of the recording: on a busy
+        // computer the warning came first, and rightly.
+        var warning = (System.Threading.Timer)state.GetType().GetField("CapWarning", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(state)!;
         c.F.Vendor.Status("slice 1 in_use=0");
-        await Task.Delay(300);
-        Assert.Equal(0, warned);
         Assert.True(await WaitUntil(() => !states.Keys.Cast<object>().Any()));
+        bool stillArmed;
+        try { stillArmed = warning.Change(TimeSpan.Zero, System.Threading.Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) { stillArmed = false; }
+        Assert.False(stillArmed);
+        Assert.Equal(0, warned);
         Assert.Empty(states.Keys.Cast<object>());
         Assert.False(c.F.Rig.IsSliceRecording(SliceRecorderTarget.Letter('B')));
         Assert.False(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.Letter('B')));

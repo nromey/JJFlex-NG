@@ -709,7 +709,7 @@ namespace Radios
             if (announce != null) using (AppInitiatedSettingChanges()) announce();
             string? cachedBefore = echo != null ? Listenback.FlexLibRestoreCache.Read(radio, echo) : null;
             var ticket = PowerWriteGoingOut(echo!);
-            string? refusal = SendRadioCommandWithReply(radio, command, r =>
+            string? refusal = SendRadioCommandWithReplyAs(radio, command, r =>
             {
                 if (r.Acknowledged)
                 {
@@ -718,9 +718,12 @@ namespace Radios
                 }
                 else NotePowerWriteAnswered(ticket);
                 reply.TrySetResult(r);
-            });
-            if (refusal != null) NotePowerWriteAnswered(ticket);
-            return refusal == null ? (PutBackSend.Accepted, command) : (PutBackSend.NotSent, "'" + command + "' was not sent: " + refusal);
+            }, checksOwn: false, out bool mayHaveGone);
+            // A send that threw may have reached the radio: its power stays counted
+            // as possibly on it. The setting is still owed either way.
+            if (refusal != null && !mayHaveGone) NotePowerWriteAnswered(ticket);
+            return refusal == null ? (PutBackSend.Accepted, command)
+                : (PutBackSend.NotSent, WriteNotSent(command, refusal, mayHaveGone));
         }
 
         /// <summary>The sentence a recorded reason calls for when nothing is (or can be) put back.</summary>

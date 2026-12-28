@@ -118,6 +118,7 @@ public partial class FlexBase
             }
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 _localPlaybackVoxLeases.RemoveAll(p => !p.Paused);
                 if (!ReferenceEquals(radio, theRadio))
                 {

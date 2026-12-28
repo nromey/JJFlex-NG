@@ -98,8 +98,8 @@ public sealed class NvidiaFiguresTests
     {
         DenoiseEngineCatalog One(string id) => new(new[]
         {
-            new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake(), () => Unavailability.None),
-            new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake { LateAt = 50 }, () => Unavailability.None),
+            new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake(), _ => Unavailability.None),
+            new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Transmit }, (_, _) => new ChainAuditionTwinTests.Fake { LateAt = 50 }, _ => Unavailability.None),
         });
         string Audition(string id)
         {
@@ -123,7 +123,7 @@ public sealed class NvidiaFiguresTests
             DenoiseEngineCatalog Moving() => new(new[]
             {
                 new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + id, new[] { DenoiseDirection.Transmit },
-                    (_, _) => new ChainAuditionTwinTests.Fake { MovesAt = lateAt < 0 ? 50 : -1, LateAt = lateAt }, () => Unavailability.None),
+                    (_, _) => new ChainAuditionTwinTests.Fake { MovesAt = lateAt < 0 ? 50 : -1, LateAt = lateAt }, _ => Unavailability.None),
             });
             using var trace = new HelperTestRig.TraceCapture();
             var r = ChainAudition.Analyse(new float[96000], 48000, new ChainAuditionTwin(() => ChainAuditionTwinTests.Setup(neural: id), () => null, Moving, TimeSpan.FromSeconds(20)));
@@ -243,7 +243,7 @@ public sealed class NvidiaFiguresTests
         {
             DenoiseEngineEntry Row(string engine, int delay) =>
                 new(engine, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new AlignedSwitchTests.DelayGainEngine(engine, delay, 1f), () => Unavailability.None);
+                    (_, _) => new AlignedSwitchTests.DelayGainEngine(engine, delay, 1f), _ => Unavailability.None);
             // The shared delay is this engine's own, as the noise controller works it out.
             SharedDelayPlan Plan(int samples) => ReceiveSharedDelay.PlanFor(new[] { "a", "b", id }.Select(m => new ReceiveSharedDelay.Member(m, null)),
                 m => m.EngineId == id ? samples : 480, out _);
@@ -306,7 +306,7 @@ public sealed class NvidiaFiguresTests
     {
         DenoiseEngineEntry Row(string engine, int own, Unavailability reason = Unavailability.None) =>
             new(engine, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                (_, _) => reason == Unavailability.None ? new AlignedSwitchTests.DelayGainEngine(engine, own, 1f) : new NvidiaNoiseEngine(NvidiaRuntime.Default), () => reason);
+                (_, _) => reason == Unavailability.None ? new AlignedSwitchTests.DelayGainEngine(engine, own, 1f) : new NvidiaNoiseEngine(NvidiaRuntime.Default), _ => reason);
         SharedDelayPlan Plan(int samples, int? nvidias) => ReceiveSharedDelay.PlanFor((nvidia ? new[] { "a", "b", Id } : new[] { "a", "b" }).Select(m => new ReceiveSharedDelay.Member(m, null)),
             m => m.EngineId == Id ? nvidias : samples, out _);
         var lines = new List<string>();
@@ -450,7 +450,7 @@ public sealed class NvidiaFiguresTests
     public void An_engine_turned_on_after_the_old_sound_has_gone_has_its_figures(bool drained)
     {
         var rows = new[] { "a", Id }.Select(e => new DenoiseEngineEntry(e, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine(e, 480, 1f), () => Unavailability.None));
+            (_, _) => new AlignedSwitchTests.DelayGainEngine(e, 480, 1f), _ => Unavailability.None));
         string log = Written(() =>
         {
             using var writer = new SettledOffAudioWriter();
@@ -515,7 +515,7 @@ public sealed class NvidiaFiguresTests
         // Chosen at the press, it loads for longer than the turning on takes.
         using var loaded = new ManualResetEventSlim(saved == Id);
         DenoiseEngineEntry Row(string id, int own) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => { if (id == Id) loaded.Wait(20_000); return new AlignedSwitchTests.DelayGainEngine(id, own, 1f); }, () => Unavailability.None);
+            (_, _) => { if (id == Id) loaded.Wait(20_000); return new AlignedSwitchTests.DelayGainEngine(id, own, 1f); }, _ => Unavailability.None);
         SharedDelayPlan Plan(int? nvidias) => ReceiveSharedDelay.PlanFor((favourite ? new[] { Other, "b", Id } : new[] { Other, "b" }).Select(m => new ReceiveSharedDelay.Member(m, null)),
             m => m.EngineId switch { Other => 960, "b" => 3408, _ => nvidias }, out _);
         string log = Written(() =>
@@ -567,7 +567,7 @@ public sealed class NvidiaFiguresTests
     {
         using var writer = new SettledOffAudioWriter();
         var row = new DenoiseEngineEntry(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine(id, 3917, 1f), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine(id, 3917, 1f), _ => Unavailability.None);
         using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { row }), 0, writer);
         var slot = pipeline.NeuralSlot;
         slot.ShifterOverrideForTest = true;

@@ -59,7 +59,7 @@ public sealed class TransmitSlotTests
                         Last[id] = e;
                         return e;
                     },
-                    () => Unavailability.None);
+                    _ => Unavailability.None);
             Value = new DenoiseEngineCatalog(new[]
             {
                 Row("rnnoise", DenoiseFamily.Neural, 2f), Row("b", DenoiseFamily.Neural, 3f), Row("bad", DenoiseFamily.Neural, 5f),

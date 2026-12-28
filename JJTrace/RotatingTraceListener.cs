@@ -187,7 +187,49 @@ namespace JJTrace
         /// (Sol's review of H11). A rotation's momentary close is not
         /// published; its end state is.
         /// </summary>
-        internal bool ClosedWithoutWaiting => _closedForReaders;
+        internal bool ClosedWithoutWaiting => _closedForReaders || _stop != TraceRecordingStop.None;
+
+        /// <summary>
+        /// Why this sink takes no more lines, when it reached a limit rather
+        /// than failed. The file stays open for the closing records of the
+        /// retirement the coordinator queues; every ordinary line is refused.
+        /// </summary>
+        internal TraceRecordingStop Stop => _stop;
+        private volatile TraceRecordingStop _stop;
+
+        /// <summary>True while an ordinary line handed to this sink is written.</summary>
+        internal bool Accepting
+        {
+            get { lock (_sync) { return !_closed && _stop == TraceRecordingStop.None; } }
+        }
+
+        /// <summary>
+        /// The limit that forbids opening another file after this one, or none:
+        /// the one already reached, or one a new part would meet now.
+        /// </summary>
+        /// <param name="closing">What closing this file will still write into it.</param>
+        internal TraceRecordingStop LimitBeforeNewFile(long closing = 0)
+        {
+            lock (_sync)
+            {
+                if (_closed) return TraceRecordingStop.None;
+                return _stop != TraceRecordingStop.None ? _stop : LimitReached(newPartDue: true, closing);
+            }
+        }
+
+        /// <summary>
+        /// Caller holds <c>_sync</c>. Has this session reached a limit? The
+        /// size on every write; the drive only when a new part is due, and then
+        /// from the last figure taken: a line may be written on a thread that
+        /// must not wait for a disk to answer (<see cref="TraceFreeSpace"/>).
+        /// </summary>
+        private TraceRecordingStop LimitReached(bool newPartDue, long closing = 0)
+        {
+            if ((Stamp?.Session?.BytesInClosedParts ?? 0) + _bytesInPart + closing >= Tracing.SessionLimitBytes)
+                return TraceRecordingStop.SizeLimit;
+            return newPartDue && TraceFreeSpace.LastKnownAt(FilePath) < Tracing.MinimumFreeBytes
+                ? TraceRecordingStop.LowSpace : TraceRecordingStop.None;
+        }
 
         /// <summary>
         /// The first write or flush failure this sink hit, or null while every
@@ -490,7 +532,7 @@ namespace JJTrace
             TraceRecordKind kind = Tracing.PendingRecordKind;
             lock (_sync)
             {
-                if (_closed) return;
+                if (_closed || _stop != TraceRecordingStop.None) return;
                 try
                 {
                     if (NeedIndent) WriteIndent();
@@ -520,10 +562,10 @@ namespace JJTrace
                     return;
                 }
 
-                if (!_rotationSuppressed && RotationThresholdBytes > 0 && _bytesInPart >= _nextRotateAt)
-                {
-                    RotateInternal();
-                }
+                if (_rotationSuppressed) return;
+                bool newPartDue = RotationThresholdBytes > 0 && _bytesInPart >= _nextRotateAt;
+                _stop = LimitReached(newPartDue);
+                if (newPartDue && _stop == TraceRecordingStop.None) RotateInternal();
             }
         }
 
@@ -732,6 +774,7 @@ namespace JJTrace
                 // next part is a file of its own and every kind speaks for
                 // itself again there (#625).
                 _partNumber = closedPart + 1;
+                if (Stamp?.Session != null) Stamp.Session.BytesInClosedParts += _bytesInPart;
                 _introduced.Clear();
                 HandOffClosedPart(partPath, closedPart);
 

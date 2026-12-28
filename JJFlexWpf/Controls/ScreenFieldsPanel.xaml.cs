@@ -535,12 +535,13 @@ public partial class ScreenFieldsPanel : UserControl
         // Meter Tones
         _meterToneCheck = MakeToggle(Lexicon.Get("audio.fields.meter_tones"));
         // A choice made before the saved config loads is kept in the root file,
-        // the same call MeterToneEngine.ToggleEnabled makes (#1014); it does
-        // nothing once the config is loaded. The panel is reachable then: a
+        // and one made after it is saved at once, the same two calls
+        // MeterToneEngine.ToggleEnabled makes (#1014, #1380). The panel is
+        // reachable before the load: a
         // radio connected before its first power-on, or a tuning-mode switch
         // after a disconnect, which shows the panel again with no radio.
-        _meterToneCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = true; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = true); ToggleFeedback.Announce("Meter tones", true); } };
-        _meterToneCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = false; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = false); ToggleFeedback.Announce("Meter tones", false); } };
+        _meterToneCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = true; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = true); MetersPanel.PersistMeterTones(true); ToggleFeedback.Announce("Meter tones", true); } };
+        _meterToneCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = false; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = false); MetersPanel.PersistMeterTones(false); ToggleFeedback.Announce("Meter tones", false); } };
         DspContent.Children.Add(_meterToneCheck);
 
         _peakWatcherCheck = MakeToggle(Lexicon.Get("audio.fields.peak_watcher"));
@@ -731,7 +732,7 @@ public partial class ScreenFieldsPanel : UserControl
             Padding = new Thickness(8, 4, 8, 4),
             HorizontalAlignment = System.Windows.HorizontalAlignment.Left
         };
-        System.Windows.Automation.AutomationProperties.SetName(_releaseSliceButton, Lexicon.Get("audio.fields.release_slice_name"));
+        System.Windows.Automation.AutomationProperties.SetName(_releaseSliceButton, Lexicon.Get("audio.fields.release_slice_button"));
         _releaseSliceButton.Click += (s, e) =>
         {
             if (_rig == null) return;
@@ -741,16 +742,17 @@ public partial class ScreenFieldsPanel : UserControl
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.cannot_release_only_slice"), VerbosityLevel.Terse);
                 return;
             }
-            // Release the last slice (highest index)
+            // The slice you are on, as the menu's row and the comma key do
+            // (#1431); it let go the last one, whichever you were on. The slice
+            // goes from our list only when the radio answers, so the count is
+            // the one before, less this one.
             bool wasSplit = _rig.IsSplit;
-            bool ok = _rig.RemoveSlice(numSlices - 1);
-            if (ok)
-            {
-                int n = _rig.MyNumSlices;
-                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get(
-                    n == 1 ? "audio.fields.slice_released_one" : "audio.fields.slice_released_many",
-                    ("n", n)), wasSplit), VerbosityLevel.Terse);
-            }
+            var answer = _rig.ReleaseActiveSlice(out string letter);
+            if (answer == SliceReleaseAnswer.Asked)
+                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get("settings.slice.released",
+                    ("letter", letter), ("count", numSlices - 1)), wasSplit), VerbosityLevel.Terse);
+            else if (answer == SliceReleaseAnswer.WhileTransmitting)
+                FlexBase.SayReleaseRefusedWhileTransmitting();
             else
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
         };
@@ -800,6 +802,11 @@ public partial class ScreenFieldsPanel : UserControl
             if (before <= 1)
             {
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.only_one_slice"), VerbosityLevel.Terse);
+                return;
+            }
+            if (_rig.ReleasingExtrasWouldHitTransmit)
+            {
+                FlexBase.SayReleaseRefusedWhileTransmitting();
                 return;
             }
             bool wasSplit = _rig.IsSplit;
@@ -2032,6 +2039,10 @@ public partial class ScreenFieldsPanel : UserControl
 
     private void Panel_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Escape with a number half typed is the field's, to cancel (#1574),
+        // and is not the first press of a double Escape.
+        if (e.Key == Key.Escape && ValueFieldControl.ANumberIsWaiting) return;
+
         // Sprint 28 Phase 3 — Escape semantics:
         //   Single Escape with focus inside an expanded group → collapse that
         //   group, focus lands on its header (OnGroupCollapsed plays the collapse

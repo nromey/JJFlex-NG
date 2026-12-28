@@ -92,6 +92,13 @@ public static class LeaderChordParser
                     result.Add(Keys.Oem2 | Keys.Shift);
                     result.Add(Keys.Oem2);
                 }
+                else if (a == "=")
+                {
+                    // One key with or without Shift, as the slash key is (#1316).
+                    // The bare form leads: it is what Enter on the row presses.
+                    result.Add(Keys.Oemplus);
+                    result.Add(Keys.Oemplus | Keys.Shift);
+                }
                 else if (TryParseChord(a, out Keys chord))
                 {
                     result.Add(chord);
@@ -113,7 +120,7 @@ public static class LeaderChordParser
 
     /// <summary>
     /// One chord: "N", "Shift+N", "Ctrl+A", "Escape". "?" parses as
-    /// Oem2|Shift (its US-layout arrival form) and "/" as bare Oem2 — the
+    /// Oem2|Shift (its US-layout arrival form), "/" as bare Oem2 and "=" as bare Oemplus — the
     /// other twin of each is <see cref="ParseDisplay"/>'s business, not this
     /// method's.
     /// </summary>
@@ -147,6 +154,11 @@ public static class LeaderChordParser
         if (keyName == "/")
         {
             chord = Keys.Oem2 | mods;
+            return true;
+        }
+        if (keyName == "=")
+        {
+            chord = Keys.Oemplus | mods;
             return true;
         }
         if (keyName.Length == 1 && keyName[0] >= 'A' && keyName[0] <= 'Z')

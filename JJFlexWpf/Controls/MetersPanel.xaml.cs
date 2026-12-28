@@ -51,10 +51,6 @@ public partial class MetersPanel : UserControl
     /// </summary>
     public static Func<AudioOutputConfig?>? AudioConfigSource { get; set; }
 
-    /// <summary>Writes the live audio config to disk. Set beside
-    /// <see cref="AudioConfigSource"/>.</summary>
-    public static Action? AudioConfigSave { get; set; }
-
     /// <summary>
     /// True while the code is pushing engine state INTO the controls, so the
     /// change handlers know not to push it straight back out again. Without it,
@@ -1407,14 +1403,29 @@ public partial class MetersPanel : UserControl
     /// shows it, and the tone switch is Control J then Control T and the Meter
     /// Tones menu (#126). Settings and the meter keys own it.</para>
     /// </remarks>
-    public void SaveToConfig(AudioOutputConfig config)
+    public void SaveToConfig(AudioOutputConfig config) => PanelChoicesNow()(config);
+
+    /// <summary>
+    /// What the panel saves, read from the engine now and written wherever the answer is
+    /// called. The file's one lock is held while a choice is written into it, and the
+    /// engine is never asked from inside that.
+    /// </summary>
+    internal static Action<AudioOutputConfig> PanelChoicesNow()
     {
-        config.AutoEnableOnTune = MeterToneEngine.AutoEnableOnTune;
-        config.MeterSpeechTimerActive = MeterToneEngine.SpeechTimerActive;
-        config.MeterSpeechIntervalSeconds = MeterToneEngine.SpeechIntervalSeconds;
-        config.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled;
-        config.Meters = MeterToneEngine.ExportDefinitions();
-        config.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        bool onTune = MeterToneEngine.AutoEnableOnTune;
+        bool speechTimer = MeterToneEngine.SpeechTimerActive;
+        int speechInterval = MeterToneEngine.SpeechIntervalSeconds;
+        bool peakWatcher = MeterToneEngine.PeakWatcherEnabled;
+        var meters = MeterToneEngine.ExportDefinitions();
+        return config =>
+        {
+            config.AutoEnableOnTune = onTune;
+            config.MeterSpeechTimerActive = speechTimer;
+            config.MeterSpeechIntervalSeconds = speechInterval;
+            config.PeakWatcherEnabled = peakWatcher;
+            config.Meters = meters.Select(m => m.Clone()).ToList();
+            config.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        };
     }
 
     /// <summary>
@@ -1427,7 +1438,7 @@ public partial class MetersPanel : UserControl
     private void PersistMeterChoices()
     {
         if (_loading) return;
-        PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot, SaveToConfig);
+        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, PanelChoicesNow());
     }
 
     /// <summary>
@@ -1435,9 +1446,54 @@ public partial class MetersPanel : UserControl
     /// menu's item and Home's box, saved the way the panel saves it (#1534).
     /// Without it the next connect undid the choice.
     /// </summary>
-    internal static void PersistPeakWatcher() =>
-        PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot,
-            c => c.PeakWatcherEnabled = MeterToneEngine.PeakWatcherEnabled);
+    internal static void PersistPeakWatcher()
+    {
+        bool on = MeterToneEngine.PeakWatcherEnabled;
+        PersistChoice(c => c.PeakWatcherEnabled = on);
+    }
+
+    /// <summary>
+    /// The meter tones switched on or off by the operator, from any of its
+    /// roads: the key, the menu, Home's box, the stop in the exit questions.
+    /// Takes the choice itself, not the engine's state, which a tune carrier
+    /// also moves. Before the saved config has loaded this saves nothing;
+    /// <see cref="AudioOutputConfig.KeepChoiceBeforeLoad(Action{AudioOutputConfig})"/>
+    /// beside it does.
+    /// </summary>
+    public static void PersistMeterTones(bool on) => PersistChoice(c => c.MeterTonesEnabled = on);
+
+    /// <summary>
+    /// The meter preset chosen by key or menu: its name AND the meters it set,
+    /// together, as Settings' OK saves them. At a connect the name is used only
+    /// when no meters are saved, so the name alone would change nothing.
+    /// </summary>
+    internal static void PersistPreset()
+    {
+        string preset = MeterToneEngine.CurrentPreset;
+        var meters = MeterToneEngine.ExportDefinitions();
+        PersistChoice(c =>
+        {
+            c.MeterPreset = preset;
+            c.Meters = meters.Select(m => m.Clone()).ToList();
+            c.MeterConfigVersion = MeterConfigMigration.CurrentVersion;
+        });
+    }
+
+    /// <summary>
+    /// One choice made outside this panel, saved the way the panel saves.
+    /// </summary>
+    /// <remarks>
+    /// The config object of the last radio outlives a disconnect, and the Check
+    /// Your Audio tool saves that object whole. So with no radio the choice goes
+    /// into it as well as into the file, or that save would put the old value back.
+    /// </remarks>
+    internal static bool PersistChoice(Action<AudioOutputConfig> writeInto)
+    {
+        if (AudioOutputConfig.EngineHoldsSavedConfig
+            && Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held)
+            writeInto(held);
+        return PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, writeInto);
+    }
 
     /// <summary>
     /// The save itself, apart from the panel so a test can run it.
@@ -1448,18 +1504,19 @@ public partial class MetersPanel : UserControl
     /// it), so the meters are kept there whichever radio is open. They
     /// describe what the operator listens for; a meter a radio does not report
     /// is shown as such and kept as it was left.</para>
-    /// <para><b>With a radio open</b> the change goes into the live config and
-    /// that is saved, so the config the app holds and the file agree, and a
-    /// later save of the live config cannot write the old meters back.</para>
-    /// <para><b>With no radio open</b> the live save has nowhere to write (it
-    /// needs the open radio's paths), so the file at the root is read, the
-    /// change written into it and saved, leaving every other setting in it as
-    /// it was. The next connect loads that file.</para>
+    /// <para><b>The change alone is written:</b> the file is read, the change set
+    /// in it and saved, leaving every other setting in it as it was
+    /// (<see cref="AudioOutputConfig.UpdateSaved"/>). Never the live config whole:
+    /// that one holds the defaults when the file could not be read as the radio
+    /// connected, and would write them over it once it could be.</para>
+    /// <para><b>With a radio open</b> the change also goes into the live config, so
+    /// the config the app holds and the file agree, and a later save of the live
+    /// config cannot write the old meters back.</para>
     /// </remarks>
-    /// <returns>True when the change reached a save.</returns>
+    /// <returns>True when the change was written. One that could not be is said
+    /// (<see cref="AudioOutputConfig.SayChoiceNotSaved"/>), and stays in use.</returns>
     internal static bool PersistMeterChoices(
-        Func<AudioOutputConfig?>? liveSource, Action? liveSave, string? rootDir,
-        Action<AudioOutputConfig> writeInto)
+        Func<AudioOutputConfig?>? liveSource, string? rootDir, Action<AudioOutputConfig> writeInto)
     {
         // Before the saved config has reached the engine, the engine holds no
         // meters, and saving it would write an empty list over the operator's.
@@ -1468,30 +1525,18 @@ public partial class MetersPanel : UserControl
             System.Diagnostics.Trace.WriteLine("MetersPanel: the saved meters are not loaded yet; the change was not saved");
             return false;
         }
+        bool saved = false;
         try
         {
-            AudioOutputConfig? live = liveSource?.Invoke();
-            if (live != null && liveSave != null)
-            {
-                writeInto(live);
-                liveSave();
-                return true;
-            }
-            if (string.IsNullOrWhiteSpace(rootDir))
-            {
-                System.Diagnostics.Trace.WriteLine("MetersPanel: no radio open and no settings folder; the meter change was not saved");
-                return false;
-            }
-            AudioOutputConfig onDisk = AudioOutputConfig.Load(rootDir!);
-            writeInto(onDisk);
-            onDisk.Save(rootDir!);
-            return true;
+            if (liveSource?.Invoke() is { } live) writeInto(live);
+            saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine("MetersPanel: saving the meters failed: " + ex.Message);
-            return false;
         }
+        if (!saved) AudioOutputConfig.SayChoiceNotSaved();
+        return saved;
     }
 
     #endregion

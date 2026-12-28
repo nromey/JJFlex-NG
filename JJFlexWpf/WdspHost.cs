@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
+using Radios;
 
 namespace JJFlexWpf
 {
@@ -437,8 +438,17 @@ namespace JJFlexWpf
     /// </remarks>
     internal sealed class WdspHost : IDisposable
     {
-        /// <summary>The engine ids JJ Flexible has catalog rows for; any other offer is ignored and traced.</summary>
+        /// <summary>The engine ids JJ Flexible has catalog rows for; any other offer is ignored and traced, except those in <see cref="EnginesOutsideTheCatalog"/>.</summary>
         internal static readonly string[] KnownEngines = { "nnr", "nr2" };
+
+        /// <summary>
+        /// Engines JJ Flexible uses that have no catalog row, because no noise
+        /// slot chooses them: WDSP's expander is a mode of the transmit gate
+        /// (#1319). Never "ignored" in the trace, and kept apart from
+        /// <see cref="KnownEngines"/> so the figures and events that list means
+        /// (the callback rate, the engines that came back) stay as they were.
+        /// </summary>
+        internal static readonly string[] EnginesOutsideTheCatalog = { TxWdspExpander.EngineId };
 
         private static readonly object DefaultGate = new();
         private static WdspHost? _default;
@@ -585,9 +595,12 @@ namespace JJFlexWpf
 
         /// <summary>
         /// What a catalog probe needs, answered from what is already known: it
-        /// never starts a process and never opens the pipe.
+        /// never starts a process and never opens the pipe. The question is about
+        /// one direction, the one the engine is used in: a helper offers each
+        /// engine per direction, and WDSP's expander is offered for transmit only
+        /// (#1319).
         /// </summary>
-        internal Unavailability ProbeState(string engineId, bool fileExists)
+        internal Unavailability ProbeState(string engineId, DenoiseDirection direction, bool fileExists)
         {
             lock (Gate)
             {
@@ -601,18 +614,18 @@ namespace JJFlexWpf
                     case WdspHelperState.Missing: return fileExists ? Unavailability.None : Unavailability.HelperMissing;
                     case WdspHelperState.VersionMismatch: return Unavailability.HelperVersionMismatch;
                 }
-                if (_lastHello != null && OfferProblem(_lastHello, engineId, WdspProtocol.Receive) != null)
+                if (_lastHello != null && OfferProblem(_lastHello, engineId, WdspHelperEngine.WireDirection(direction)) != null)
                     return Unavailability.HelperVersionMismatch;
                 return Unavailability.None;
             }
         }
 
         /// <summary>The catalog probe for this host: the file, then what is already known. Starts nothing.</summary>
-        internal Unavailability Probe(string engineId)
+        internal Unavailability Probe(string engineId, DenoiseDirection direction)
         {
             string? path = ResolvePath();
             if (path == null || !File.Exists(path)) return Unavailability.HelperMissing;
-            return ProbeState(engineId, fileExists: true);
+            return ProbeState(engineId, direction, fileExists: true);
         }
 
         internal static string? OfferProblem(WdspHelloAck hello, string engineId, byte direction)
@@ -912,7 +925,7 @@ namespace JJFlexWpf
                 Trace.WriteLine($"WdspHost: offers {e.Id}: directions {e.Directions}, {e.SampleRate} Hz, {e.FrameLength}-sample frames, " +
                     $"latency {e.LatencySamples}, cost median {e.MedianNanos} ns, 99th percentile {e.P99Nanos} ns over {e.CalibrationFrames} frames, " +
                     $"{e.Settings.Count} settings");
-                if (!KnownEngines.Contains(e.Id))
+                if (!KnownEngines.Contains(e.Id) && !EnginesOutsideTheCatalog.Contains(e.Id))
                     Trace.WriteLine($"WdspHost: ignoring offered engine {e.Id}: JJ Flexible has no catalog row for it");
             }
         }

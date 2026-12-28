@@ -33,7 +33,7 @@ public class ReceiveSeamTimelineTests
 
     private static DenoiseEngineEntry Row(string id, DenoiseFamily family, int delay) =>
         new(id, DenoiseSide.Pc, family, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine(id, delay, 1f), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine(id, delay, 1f), _ => Unavailability.None);
 
     private static SharedDelayPlan Plan(int samples, params string[] ids) =>
         new(samples, ids.Select(id => new ReceiveSharedDelay.Member(id, null)).ToArray());

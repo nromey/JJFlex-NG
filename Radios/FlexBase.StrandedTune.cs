@@ -449,8 +449,9 @@ public partial class FlexBase
     private void ForgetOurTuneOn(string why)
     {
         long was = Interlocked.Exchange(ref _ourTuneOnGen, 0);
+        // Deferred (#1486): callers hold the tune's write lock, which a stop's tune off waits for.
         if (was != 0)
-            Tracing.TraceLine("StrandedTune: our tune ON (write " + was + ") is no longer on the air - " + why, TraceLevel.Verbose);
+            Tracing.TraceLineDeferred("StrandedTune: our tune ON (write " + was + ") is no longer on the air - " + why, TraceLevel.Verbose);
     }
 
     /// <summary>Our tune ON of generation <paramref name="gen"/> did not go out after all: forgotten, unless a later ON has taken its place.</summary>

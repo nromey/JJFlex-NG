@@ -80,7 +80,7 @@ namespace JJFlexWpf
     public sealed record DenoiseEngineEntry(
         string Id, DenoiseSide Side, DenoiseFamily? Family, string LabelKey,
         IReadOnlyList<DenoiseDirection> Directions, Func<IReadOnlyDictionary<string, EngineSettingValue>, DenoiseDirection, IDenoiseEngine>? Factory = null,
-        Func<Unavailability>? Probe = null, RadioCapability? Capability = null,
+        Func<DenoiseDirection, Unavailability>? Probe = null, RadioCapability? Capability = null,
         Func<FlexBase, OffOnValues>? ReadRadio = null, Action<FlexBase, OffOnValues>? WriteRadio = null,
         IReadOnlyList<EngineSettingDescriptor>? SettingDescriptors = null,
         DenoiseGroup Group = DenoiseGroup.NoiseReduction, RadioLevelSpec? Level = null, bool CwOnly = false,
@@ -148,7 +148,8 @@ namespace JJFlexWpf
         internal Action<long?>? TellFrameCost { get; init; }
 
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
-        public Unavailability Availability() => Probe?.Invoke() ?? Unavailability.LibraryMissing;
+        /// <summary>Whether it can run in the direction it is about to be used in (#1319: a helper offers its engines per direction; the in-process ones answer the same either way).</summary>
+        public Unavailability Availability(DenoiseDirection direction) => Probe?.Invoke(direction) ?? Unavailability.LibraryMissing;
 
         /// <summary>A radio engine that is only a switch (Neural NR, FFT Auto-Notch): no level, so no default to return to.</summary>
         public bool IsSwitchOnly => Side == DenoiseSide.Radio && Level == null;
@@ -350,8 +351,8 @@ namespace JJFlexWpf
                 pipelineDepth: null, offlineWait: offlineWait);
 
         /// <summary>A helper row's probe: the app's (which never creates the default host) for the live catalog, the given host's otherwise. Neither starts anything.</summary>
-        private static Func<Unavailability> HelperProbe(string engineId, WdspHost? host) =>
-            host == null ? () => WdspHelperEngine.Probe(engineId) : () => host.Probe(engineId);
+        private static Func<DenoiseDirection, Unavailability> HelperProbe(string engineId, WdspHost? host) =>
+            host == null ? d => WdspHelperEngine.Probe(engineId, d) : d => host.Probe(engineId, d);
 
         private static IDenoiseEngine NvidiaOffline(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
             new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
@@ -395,15 +396,15 @@ namespace JJFlexWpf
             yield return new("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4", Both,
                 (initial, direction) => new SpecbleachEngine(initial, estimator: SpecbleachEngine.EstimatorFrom(initial),
                     settleAtStart: direction == DenoiseDirection.Receive), // never on transmit: it dulls the first words (#1555)
-                SpecbleachEngine.Probe, SettingDescriptors: SpecbleachEngine.SettingDescriptors, ReductionSetting: "reduction_db");
+                _ => SpecbleachEngine.Probe(), SettingDescriptors: SpecbleachEngine.SettingDescriptors, ReductionSetting: "reduction_db");
             yield return new("spectral_capture", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.spectral_capture", Receive,
-                (_, _) => new SpectralCaptureEngine(), () => Unavailability.None, SettingDescriptors: SpectralCaptureEngine.SettingDescriptors,
+                (_, _) => new SpectralCaptureEngine(), _ => Unavailability.None, SettingDescriptors: SpectralCaptureEngine.SettingDescriptors,
                 ReductionSetting: "subtraction_amount");
             yield return new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise", Both,
                 (initial, _) => new RnnoiseEngine(model: initial.TryGetValue("model", out var model) && model.Choice is string m ? m : RnnoiseModels.Default),
-                () => RnnoiseEngine.Probe(RnnoiseModels.Default), SettingDescriptors: RnnoiseEngine.SettingDescriptors);
+                _ => RnnoiseEngine.Probe(RnnoiseModels.Default), SettingDescriptors: RnnoiseEngine.SettingDescriptors);
             yield return new("deepfilternet3", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.deepfilternet3", Both,
-                (initial, _) => new DeepFilterNet3Engine((float)initial["attenuation_limit_db"].Number), ProbeDeepFilter, SettingDescriptors: DeepFilterNet3Engine.SettingDescriptors,
+                (initial, _) => new DeepFilterNet3Engine((float)initial["attenuation_limit_db"].Number), _ => ProbeDeepFilter(), SettingDescriptors: DeepFilterNet3Engine.SettingDescriptors,
                 ReductionSetting: "attenuation_limit_db");
             yield return new("nnr", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nnr", Both,
                 HelperFactory("nnr", host, offlineWait), HelperProbe("nnr", host),
@@ -412,7 +413,7 @@ namespace JJFlexWpf
             // so the row is always listed and its probe says what is missing.
             yield return new(NvidiaRuntime.EngineId, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Both,
                 offlineWait ? NvidiaOffline : NvidiaLive,
-                () => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
+                _ => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
                 AfterLook = then => NvidiaRuntime.Default.AfterLook(then),

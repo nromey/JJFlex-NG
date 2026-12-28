@@ -339,7 +339,7 @@ namespace JJFlexWpf
                 string? chosen = wanted ?? (SlotFor(e) is { } slot ? slot.GetSetting(e.Id, "model").Choice : model.Default.Choice);
                 if (model.Options.FirstOrDefault(o => o.Name == chosen)?.Probe is { } probe) return SafeProbe(probe, e.Id + "." + chosen);
             }
-            try { return e.Availability(); }
+            try { return e.Availability(DenoiseDirection.Receive); }
             catch (Exception ex) { Trace.WriteLine("NoiseController: probe for " + e.Id + " threw " + ex.Message); return Unavailability.InitFailed; }
         }
 

@@ -61,6 +61,15 @@ namespace Radios
                     Tracing.TraceLine("FlexTunerOn: " + what + " not sent; a stop revoked this automatic start", TraceLevel.Info);
                     return;
                 }
+                // Nor when the operator now has no callsign (#1477): asked under
+                // one operator, run under another. Settled as the hold below is.
+                if (HeldForNoCallsignSilently("the automatic tuner's " + what))
+                {
+                    _FlexTunerOn = false;
+                    System.Threading.Volatile.Read(ref _tunerKeyTicket)?.Revoke(
+                        "the operator has no callsign, so the automatic tuner's start was held");
+                    return;
+                }
                 // Neither the tuner's key nor its "atu start" goes out while an
                 // Audio Check holds the transmitter (#1444, repair round seven).
                 if (CheckHoldsTransmitterSilently("the automatic tuner's " + what))

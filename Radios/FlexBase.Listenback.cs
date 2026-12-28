@@ -605,7 +605,10 @@ public partial class FlexBase
             // a setting; on the amplifier, watts on the model's scale. This key
             // carried the bare setting on every route until now, while the
             // playback take carried watts, and the two were compared as one.
-            TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower));
+            // An off-air take names the setting its own setup had accepted: a
+            // radio may accept it and send no report, and FlexLib then still
+            // reads the setting from before.
+            TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, options.OffAir ? OffAirTakePowerSetting(radio) : radio.RFPower));
             // The pan centre is written only once the radio has REPORTED it
             // (#835, fix round 2026-10-28). It was read here from FlexLib's
             // cache, which for a pan we had just moved could still hold the

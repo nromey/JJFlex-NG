@@ -1144,10 +1144,20 @@ namespace Radios
         /// worth carrying to the next session. No-ops on an unknown radio id
         /// and skips the disk write when nothing changed.
         /// </summary>
-        public static void RecordPcAudioUserChoice(string radioId, bool on)
+        public static void RecordPcAudioUserChoice(string radioId, bool on) =>
+            TryRecordPcAudioUserChoice(radioId, on);
+
+        /// <summary>
+        /// <see cref="RecordPcAudioUserChoice"/>, saying whether it was saved (#694
+        /// repair round 1): true when the file holds the choice, already or now;
+        /// false when nothing was written, for an empty id or a refused save. The
+        /// Settings dialog needs the answer, because only a choice that was saved
+        /// may replace an edit pending on its Per-radio settings tab.
+        /// </summary>
+        public static bool TryRecordPcAudioUserChoice(string radioId, bool on)
         {
-            if (string.IsNullOrEmpty(radioId)) return;
-            Update(radioId, cfg => {
+            if (string.IsNullOrEmpty(radioId)) return false;
+            return Update(radioId, cfg => {
                 if (cfg.PcAudioLastStateKnown && cfg.PcAudioLastOn == on) return false;
                 cfg.PcAudioLastStateKnown = true;
                 cfg.PcAudioLastOn = on;

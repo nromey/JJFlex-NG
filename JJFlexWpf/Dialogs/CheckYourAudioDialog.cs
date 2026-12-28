@@ -589,6 +589,8 @@ public partial class CheckYourAudioDialog : JJFlexDialog
                     e.Handled = true;
                     return;
                 case AudioCheckEscapeAction.CloseCancelledStart:
+                    // A number half typed takes this press; the next one closes.
+                    if (Controls.ValueFieldControl.EscapeIsForANumber(e)) break;
                     // A cancelled start keeps admission closed during rollback,
                     // but its rollback no longer holds this window open.
                     Close();

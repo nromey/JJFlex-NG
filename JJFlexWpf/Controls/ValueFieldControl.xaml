@@ -7,7 +7,6 @@
              d:DesignWidth="200" d:DesignHeight="24"
              Focusable="True"
              IsTabStop="True"
-             PreviewKeyDown="OnPreviewKeyDown"
              GotFocus="OnGotFocus">
 
     <!-- Focusable value control: "Label: Value" with Up/Down arrow adjustment.

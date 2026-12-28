@@ -186,6 +186,12 @@ namespace JJTrace
         public bool SinkFailedBeforeArchive { get; internal set; }
 
         /// <summary>
+        /// The limit that ended the log, when the transition closed one that had
+        /// reached it or could open nothing in its place; none otherwise.
+        /// </summary>
+        internal TraceRecordingStop LimitStop { get; set; }
+
+        /// <summary>
         /// Which generation of the live sink this result describes — the
         /// coordinator's count of sink changes, read under the gate as the
         /// transition ended. The health model orders notes by it, so a report

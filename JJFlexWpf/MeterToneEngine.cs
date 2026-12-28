@@ -97,6 +97,7 @@ namespace JJFlexWpf
             Enabled = !Enabled;
             bool on = Enabled;
             AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = on);
+            Controls.MetersPanel.PersistMeterTones(on);   // and once it has loaded, with a radio or without
             // Two whole utterances rather than a template plus a bare "on" /
             // "off": the state word alone is not a string anybody can review,
             // and a shared on/off key would be edited from six directions.
@@ -443,6 +444,9 @@ namespace JJFlexWpf
             // is only a name here: keep the name, never the empty slot list.
             string preset = CurrentPreset;
             AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterPreset = preset);
+            // After it, the name and the meters go together, or the next
+            // connect loads the old meters and never looks at the name.
+            Controls.MetersPanel.PersistPreset();
         }
 
         private static void ConfigureSlot(int index, string sourceKey, bool enabled,

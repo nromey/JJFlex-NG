@@ -54,6 +54,12 @@ namespace Radios
             CwBreakIn,
         }
 
+        /// <summary>
+        /// Taken by the command worker between an emergency stop's two offs
+        /// (<see cref="TxReferenceArmed"/>, in the Mox report), so nothing written
+        /// while it is held may wait on the log (#1486): a body that can write a
+        /// line opens <see cref="Tracing.DeferLinesOnThisThread"/> just inside it.
+        /// </summary>
         private readonly object _voxPauseGate = new object();
         private VoxPauseOwner? _voxPauses;
         private VoxPauseOwner.Lease? _toneVoxLease;
@@ -83,6 +89,7 @@ namespace Radios
             {
                 lock (_voxPauseGate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     var current = theRadio;
                     object? currentConnection = current?.CurrentCommandConnection;
                     if (_voxPauses == null || !ReferenceEquals(_voxPauseRadio, current)
@@ -211,6 +218,7 @@ namespace Radios
             bool slicePaused = sliceLeases.Any(lease => lease?.Paused == true);
             lock (_voxPauseGate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if ((_toneVoxLease?.Paused == true || _referenceVoxLease?.Paused == true || slicePaused
                     || _localPlaybackVoxLeases.Any(lease => lease.Paused))
                     && theRadio?.Serial is string serial)
@@ -381,6 +389,9 @@ namespace Radios
             private void Changed(object? sender, PropertyChangedEventArgs e)
             {
                 if (e.PropertyName != nameof(Radio.TelnetTraceOutput) || _disposed) return;
+                // FlexLib calls this holding its list of traced commands, which every
+                // traced command takes to be written, a tune off too: no wait on the log (#1486).
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 string? line;
                 var output = _radio.TelnetTraceOutput;
                 lock (output) line = output.Count == 0 ? null : output[^1];

@@ -2367,7 +2367,11 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
-    /// <summary>The trace lines written while listening, at Info and above.</summary>
+    /// <summary>
+    /// The trace lines written while listening, at Info and above: the direct
+    /// ones, and the deferred ones, which every line of the command worker is
+    /// (#1486) and which never reach a listener.
+    /// </summary>
     private sealed class CapturingTrace : System.Diagnostics.TraceListener
     {
         private readonly List<string> _lines = new();
@@ -2380,11 +2384,15 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             bool on = JJTrace.Tracing.On;
             var level = JJTrace.Tracing.TheSwitch.Level;
             System.Diagnostics.Trace.Listeners.Add(this);
+            var probe = typeof(JJTrace.Tracing).GetField("DeferredLineProbeForTests", BindingFlags.Static | BindingFlags.NonPublic)!;
+            object? probeWas = probe.GetValue(null);
+            probe.SetValue(null, (Action<string>)(s => WriteLine(s)));
             JJTrace.Tracing.On = true;
             JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Info;
             return new Undo(() =>
             {
                 System.Diagnostics.Trace.Listeners.Remove(this);
+                probe.SetValue(null, probeWas);
                 JJTrace.Tracing.TheSwitch.Level = level;
                 JJTrace.Tracing.On = on;
             });

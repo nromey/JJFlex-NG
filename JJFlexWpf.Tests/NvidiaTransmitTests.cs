@@ -56,7 +56,7 @@ public sealed class NvidiaTransmitTests : IDisposable
             {
                 Factory = (initial, direction) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options
                 { FramesBehind = framesBehind ?? NvidiaNoiseEngine.FramesBehindIn(direction), Limits = limits ?? NvidiaLimits.Default }),
-                Probe = () => Runtime.Probe(),
+                Probe = _ => Runtime.Probe(),
                 LookAgain = then => Runtime.LookBecauseChosen(then),
                 AfterLook = then => Runtime.AfterLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
@@ -543,10 +543,10 @@ public sealed class NvidiaTransmitTests : IDisposable
                 {
                     Factory = (initial, direction) => new NvidiaNoiseEngine(runtime, initial, new NvidiaNoiseEngine.Options
                     { WaitForAnswers = true, FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) }),
-                    Probe = () => runtime.Probe(), LookAgain = null, AfterLook = null, TellHardware = null,
+                    Probe = _ => runtime.Probe(), LookAgain = null, AfterLook = null, TellHardware = null,
                 },
                 new DenoiseEngineEntry(First, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + First, new[] { DenoiseDirection.Transmit },
-                    (_, _) => new ChainAuditionTwinTests.Fake(), () => Unavailability.None),
+                    (_, _) => new ChainAuditionTwinTests.Fake(), _ => Unavailability.None),
             });
             using var trace = new HelperTestRig.TraceCapture();
             var result = new ChainAuditionTwin(() => ChainAuditionTwinTests.Setup(neural: Id), () => null, () => catalog, TimeSpan.FromSeconds(20))
@@ -768,7 +768,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         var runtime = card.Computer(out _);
         using var f = new NoiseFixture(nvidia: new DenoiseEngineCatalog().Find(Id)! with
         {
-            Factory = (initial, _) => new NvidiaNoiseEngine(runtime, initial), Probe = () => runtime.Probe(),
+            Factory = (initial, _) => new NvidiaNoiseEngine(runtime, initial), Probe = _ => runtime.Probe(),
             LookAgain = null, AfterLook = null, TellHardware = null, TellFrameCost = told.Enqueue,
         });
         f.Pipeline.NeuralSlot.Select(Id, out _);

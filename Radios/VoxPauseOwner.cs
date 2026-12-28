@@ -14,6 +14,8 @@ namespace Radios
     /// </summary>
     public sealed class VoxPauseOwner
     {
+        // Taken inside the rig's VOX pause gate and by the command worker's own VOX
+        // writes: as there, nothing written while it is held waits on the log (#1486).
         private readonly object _gate = new object();
         private readonly Func<FlexBase.VoxSetting, bool> _isOn;
         private readonly Func<FlexBase.VoxSetting, bool, bool, bool> _write;
@@ -150,6 +152,7 @@ namespace Radios
         {
             lock (_gate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (_disconnected) return;
                 foreach (var entry in new List<KeyValuePair<FlexBase.VoxSetting, long>>(_withheld))
                 {
@@ -185,6 +188,7 @@ namespace Radios
         {
             lock (_gate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (_disconnected || which == FlexBase.VoxSetting.None) return null;
                 if (!_pauses.TryGetValue(which, out var pause))
                 {
@@ -269,6 +273,7 @@ namespace Radios
         {
             lock (_gate)
             {
+                using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                 if (_disconnected) return false;
                 _disconnected = true;
                 // Flush an owed restore whose last holder already released,
@@ -313,6 +318,7 @@ namespace Radios
                 {
                     lock (_gate)
                     {
+                        using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                         if (_disconnected || !_pending.TryGetValue(which, out var current)
                             || !ReferenceEquals(current, next)) return;
                         _pending.Remove(which);
@@ -442,6 +448,7 @@ namespace Radios
             {
                 lock (_owner._gate)
                 {
+                    using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
                     if (_released) return false;
                     _released = true;
                     if (_owner._disconnected) return false;

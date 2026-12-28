@@ -605,6 +605,61 @@ namespace Radios.Tests
                 ("connType", Lexicon.Get("connect.home.link_smartlink"))));
         }
 
+        /// <summary>
+        /// A fact of the program's own (#1578) keeps its place beside the
+        /// radio's, is said once, and is not retired with the radio, so a
+        /// sentence cut on its way out can still be said again.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void A_program_fact_is_said_once_and_a_radio_going_away_does_not_retire_it(bool settles)
+        {
+            var b = NewWithSupersede();
+            string? now = "The program's own, as it is now.";
+            b.RadioChosen();
+            b.Note(MicRepaired());
+            b.Note(new ConnectFact(ConnectFactKind.SystemWideKeyLeft, "The program's own.", "The program's own.",
+                VerbosityLevel.Critical, SpeechSubject.SystemWideKeyLeft) { OfTheProgram = () => now });
+            Assert.Contains("The program's own.", b.Reference);
+            if (settles) b.Settle("Connected.", null);
+            else { b.RadioGone(); b.FlowEndedWithoutRadio(); }
+            Assert.Equal(1, Texts.Count(t => t == now));
+            Assert.Equal(settles, Texts.Contains(MicRepaired().Brief));   // the radio's own went with it
+            b.RadioGone();
+            Assert.DoesNotContain(SpeechSubject.SystemWideKeyLeft, _retired);
+            b.RadioChosen();
+            b.Settle("Connected.", null);
+            Assert.Equal(1, Texts.Count(t => t == now));
+        }
+
+        /// <summary>What "At connect" keeps is what was said: the sentence as it stood then, or nothing. Its place is kept.</summary>
+        [Theory]
+        [InlineData(true, "Now.")]
+        [InlineData(true, null)]
+        [InlineData(false, "Now.")]
+        [InlineData(false, null)]
+        public void The_reference_follows_a_program_fact_asked_again(bool settles, string? now)
+        {
+            var b = New();
+            var fact = new ConnectFact(ConnectFactKind.SystemWideKeyLeft, "Then.", "Then.",
+                VerbosityLevel.Critical, SpeechSubject.SystemWideKeyLeft) { OfTheProgram = () => now };
+            if (settles)
+            {
+                b.FlowBegan();
+                b.RadioChosen();
+                b.Note(fact);
+                b.Note(MicRepaired());
+                b.Settle("Connected.", null);
+            }
+            else
+            {
+                b.Note(fact);
+                b.Note(MicRepaired());
+            }
+            Assert.Equal(new[] { now, MicRepaired().Full }.Where(t => t != null), b.Reference);
+        }
+
         [Fact]
         public void Every_brief_form_resolves_and_has_no_unfilled_placeholder()
         {

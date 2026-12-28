@@ -37,8 +37,17 @@ public sealed class CallsignGateTests : IDisposable
 {
     private readonly RadioConfigStaticsScope _scope = new(nameof(CallsignGateTests));
     private readonly CallsignCheckScope _checkOn = new(on: true);
+    private readonly Func<string>? _sourceWas = FlexBase.MicHoldCallsignSource;
+
+    // The application's own setup, both halves: the operator is read at the ask
+    // (GetOperatorCallsign), and the same reading is handed in for whatever is
+    // asked later from memory, with a notice at every change (#1477: a queued
+    // key asks that reading again when it runs).
+    public CallsignGateTests() => FlexBase.MicHoldCallsignSource = () => _call;
+
     public void Dispose()
     {
+        FlexBase.MicHoldCallsignSource = _sourceWas;
         _checkOn.Dispose();
         _scope.Dispose();
     }
@@ -57,7 +66,13 @@ public sealed class CallsignGateTests : IDisposable
     private static int Sent(RadioCase c, string fragment) =>
         c.F.Vendor.Transport.Commands.Count(x => x.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
-    private static string _call = "";
+    private static string s_call = "";
+    /// <summary>The current operator's callsign; a change is told, as the operator list tells it.</summary>
+    private static string _call
+    {
+        get => s_call;
+        set { s_call = value; FlexBase.NoteTransmitRefusalMayHaveChanged(); }
+    }
     private static RadioCase NoCallsign()
     {
         _call = "";

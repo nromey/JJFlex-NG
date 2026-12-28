@@ -1,0 +1,28 @@
+# The WDSP helper JJ Flexible ships (#1522). The helper itself is GPL and is
+# never committed here: scripts/stage-wdsp-helper.ps1 copies it in at build time.
+#
+# This file is what decides. The script and the packagers compare every shipped
+# file with the SHA-256 below, never with anything written beside the helper.
+#
+# WHEN THE HELPER IS REBUILT OR SIGNED its bytes change, even from the same
+# source, so staging refuses it until this file says otherwise:
+#   1. push the helper's main, so the source is public first;
+#   2. rebuild its x64 Release from that clean commit, and sign it there if it is
+#      to be signed: what is recorded is the finished file;
+#   3. put the commit and the exe's SHA-256 below (the script prints the ones it
+#      found when it refuses), and the notices' if the script says they changed;
+#   4. run the script, build, and commit this file.
+#
+# The file is not called jjflex-wdsp-helper.anything because .gitignore keeps
+# every such file out of this repository.
+#
+# WDSP 2.2.0 (92e842f90aa903f56f48a5df9a9375cdb1db7c38) and FFTW master
+# (a7b679c528330cf6258253d6dcf5ec90552e6c93) are inside that commit's
+# third_party folder. FFTW is linked into the helper, so there is no FFTW DLL.
+repository=https://github.com/nromey/jjflex-wdsp-helper
+commit=245351a72fbfc8411b5ffbcd75f134735b95e9c3
+jjflex-wdsp-helper.exe=bf1c70872c17c862d45f3ea60105d642608cf4e666f43ab011de3912e9d8f7fb
+jjflex-wdsp-helper.COPYING.txt=a6975d1debb764606e0bf3b5551487a84c16f78c8a4f8fdfbddea515a245c118
+jjflex-wdsp-helper.WDSP-NOTICE.txt=74f3c71a8ce097faaba8edf9c3c1ab147597e184b8d0f202fb88589f460c2d76
+jjflex-wdsp-helper.FFTW-COPYRIGHT.txt=8a74b35d541d93fdf58a22a3d3baa48ae3edbf6d715edfeb6457c21968ae43ac
+jjflex-wdsp-helper.FFTW-AUTHORS.txt=14e1b1c6a7d84613c85a4c457b4167fb4927ce239ec45123e85ba5eefca4e7bb

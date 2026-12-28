@@ -132,7 +132,7 @@ namespace JJTrace
             finally { Monitor.Exit(_gate); }
         }
 
-        private static bool SinkLiveLocked() => _sink != null && !_sink.IsClosed;
+        private static bool SinkLiveLocked() => _sink != null && _sink.Accepting;
 
         /// <summary>Caller holds the gate, no sink is live: keep this kept line for the next one, within the bound.</summary>
         private static void HoldKeptLocked(DeferredTraceLine line)
@@ -172,7 +172,7 @@ namespace JJTrace
             {
                 bool ok = WriteKeptLocked(_keptHeld[written]);
                 written++;               // attempted: a failed one is counted, not retried
-                if (!ok) break;
+                if (!ok || !SinkLiveLocked()) break;   // or this line reached the log's limit
             }
             _keptHeld.RemoveRange(0, written);
             _keptHeldCount = _keptHeld.Count;

@@ -200,6 +200,9 @@ namespace JJFlexWpf.Dialogs
             // reachable — the same rule DecorativeText states from the other
             // side.
             JJFlexHelp.SetNoteFor(PcAudioStatusText, PcAudioCheck);
+            // With no radio the button stands where the checkbox was, and the same
+            // status line explains it (#694).
+            JJFlexHelp.SetNoteFor(PcAudioStatusText, PcAudioForARadioButton);
 
             // Category navigation (task #134). Attached before anything else
             // touches SettingsTabs, so a tab selected later in this
@@ -434,6 +437,7 @@ namespace JJFlexWpf.Dialogs
             JJFlexHelp.SetText(EnforceTxRulesCheckbox, Lexicon.Get("settings.license.enforce_tx_rules_help"));
             EnforceTxRulesCheckbox.IsChecked = _licenseConfig.EnforceTxRules;
             LoadTransmitHoldSettings();   // #1161: see SettingsDialog.PowerCaps.cs
+            InitializePcAudioSettings();   // #694: see SettingsDialog.PcAudio.cs
 
             // Audio tab — master volume
             MasterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MasterVolume);
@@ -2316,10 +2320,12 @@ namespace JJFlexWpf.Dialogs
             string? licenseNote = NoRadioLicense == null ? null : LicenseWithoutRadio.CommitNote(NoRadioLicense.Commit());
             if (licenseNote != null) failed.Add(licenseNote);
 
+            _audioConfig.TakeSaveRefused();   // only this commit's own save counts
             SettingsApplied?.Invoke();
             VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
-            DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
+            bool audioSaved = NoteAudioSave(_audioConfig, failed);
+            if (audioSaved) DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
             ReevaluateTransmitHoldsIfChanged();   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved
@@ -2336,6 +2342,20 @@ namespace JJFlexWpf.Dialogs
             else
                 ScreenReaderOutput.Speak(said.Spoken!, VerbosityLevel.Terse, interrupt: said.Interrupt);
             return true;
+        }
+
+        /// <summary>
+        /// The audio settings were just saved, or not: a refusal (the file is locked, or the
+        /// write failed) joins what this commit could not save, so the receipt never says
+        /// everything was saved. False when it was refused. The sentence says nothing about
+        /// what is in use: a refused save whose file was free again took the file's values
+        /// into this config, which the window then applies, and one still locked did not.
+        /// </summary>
+        internal static bool NoteAudioSave(AudioOutputConfig config, List<string> failed)
+        {
+            if (!config.TakeSaveRefused()) return true;
+            failed.Add(Lexicon.Get("settings.audio.settings_not_saved"));
+            return false;
         }
 
         /// <summary>

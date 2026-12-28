@@ -128,7 +128,8 @@ namespace Radios.Tests
                 + "the manual tuner's delayed finish, the tune probe's end; and a stranded key's automatic unkey (#1452 J1), "
                 + "which asks its own question at the write, the admission and the bytes and is never owed"),
             ("Radios/FlexBase.OwnRelease.cs", "ClearBuffer", "own", 1, "StopCW's clear: F12, and the hand key taking over a CW message"),
-            ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 1, "a send's own release: voice message, slice send, box send"),
+            ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 2,
+                "a send's own release: voice message, slice send, box send; and one that failed as it began letting go of its own key alone (#1567)"),
             ("Radios/FlexBase.TeardownUnkey.cs", "SendMoxOff", "own", 1,
                 "UnkeyOwnCarrier: the teardown, and push to talk released at a dropped connection or the controller closing"),
             ("Radios/FlexBase.TeardownUnkey.cs", "ClearBuffer", "own", 1, "the teardown's clear of our CW queue"),
@@ -150,8 +151,9 @@ namespace Radios.Tests
                 "the hard kill, and the system-wide push to talk watchdogs"),
             ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in DropCarrierNow", 2,
                 "the keyboard hook's fault drop and process exit, which cannot wait"),
-            ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in SetTx", 1,
-                "the controller's safety stops: its time limits (HARD KILL) and its reflected-power cut"),
+            ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in SetTx", 2,
+                "the controller's safety stops: its time limits (HARD KILL) and its reflected-power cut, "
+                + "each dropping the key and then the tune carrier (#1492)"),
 
             // ── A key-ON the scan reads because it is a literal "xmit" ──
             ("Radios/FlexBase.cs", "raw carrier command", "other", 1,

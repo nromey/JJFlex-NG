@@ -42,6 +42,29 @@ namespace Radios.Tests
             Assert.True(rule > 0 && rule < transmit, "the rule must run before the dialog's first key handling");
         }
 
+        /// <summary>
+        /// Read, not run: the real calls would tie this thread to whatever
+        /// program is in front on the desk.
+        /// </summary>
+        [Fact]
+        public void The_real_raise_asks_once_attached_and_again_before_it_takes_the_foreground()
+        {
+            string activation = Read("Radios/WindowActivation.cs");
+            string raise = SourceMember.CSharp(activation, "public static void RaiseOver(IntPtr hWnd, Func<bool> stillWanted = null)");
+            const string ask = "if (stillWanted?.Invoke() == false) return;";
+            int from = 0;
+            foreach (string step in new[] { "AttachThreadInput(ourThread, theirThread, true)", "try", ask, "BringWindowToTop(hWnd);", ask,
+                                            "SetForegroundWindow(hWnd)", "finally", "AttachThreadInput(ourThread, theirThread, false)" })
+            {
+                int at = raise.IndexOf(step, from, StringComparison.Ordinal);
+                Assert.True(at >= 0, "missing or out of order: " + step);
+                from = at + step.Length;
+            }
+            Assert.Contains("Radios.WindowActivation.RaiseOver(window, stillWanted);", Read("JJFlexWpf/LayerForeground.cs"), StringComparison.Ordinal);
+            // Every other window of ours is raised as before.
+            Assert.Contains("RaiseOver(hWnd);", SourceMember.CSharp(activation, "public static void EnsureForeground(IntPtr hWnd)"), StringComparison.Ordinal);
+        }
+
         [Fact]
         public void A_help_surface_is_marked_before_it_can_take_the_keyboard()
         {

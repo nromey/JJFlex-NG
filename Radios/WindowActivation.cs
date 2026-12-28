@@ -113,7 +113,11 @@ namespace Radios
         /// program asks about that first. Whether it worked is for the caller
         /// to read from Windows.
         /// </summary>
-        public static void RaiseOver(IntPtr hWnd)
+        /// <param name="hWnd">The window to raise.</param>
+        /// <param name="stillWanted">Asked once attached, which may have taken a while, and
+        /// again before the foreground is taken. False: nothing more is done.
+        /// Null: always wanted.</param>
+        public static void RaiseOver(IntPtr hWnd, Func<bool> stillWanted = null)
         {
             var foreground = GetForegroundWindow();
             uint ourThread = GetCurrentThreadId();
@@ -126,7 +130,9 @@ namespace Radios
                             && AttachThreadInput(ourThread, theirThread, true);
             try
             {
+                if (stillWanted?.Invoke() == false) return;
                 BringWindowToTop(hWnd);
+                if (stillWanted?.Invoke() == false) return;
                 if (!SetForegroundWindow(hWnd))
                 {
                     Tracing.TraceLine(

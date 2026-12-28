@@ -354,4 +354,36 @@ public partial class FlexBase
         }
         q.Enqueue((FunctionDel)Release, "Mox (a send's own release)");
     }
+
+    /// <summary>
+    /// Let go of <paramref name="key"/> alone, a key asked for under
+    /// <paramref name="admission"/> (#1567): a send that failed as it began undoes
+    /// its own key, and no other. Not yet written, its ON never goes out. Written,
+    /// its OFF follows, unless the carrier is another key's: this one only continued
+    /// an earlier key's, or a newer key of ours (the operator's push to talk) has
+    /// taken it over, and then that key's own release ends it. Everything else is as
+    /// <see cref="TransmitAdmitted"/>'s release.
+    /// </summary>
+    internal void LetGoOfAdmittedKey(object admission, OwnKey key, string what)
+    {
+        if (!TransmitAdmissionStands(admission, what)) return;
+        var a = (TransmitAdmission)admission;
+        NoteKeyOffAsked(only: key);
+        // Asked when it runs: every key asked before this has settled by then, and
+        // one asked after it is queued behind it, so its ON follows this OFF.
+        bool Holds() => key.OwnOnMayBeOut && OwnKeyReleaseStillOwed(key);
+        void Release()
+        {
+            bool off = false;
+            long offMark = 0;
+            string? why = ReleaseOwnCarrier(a.Radio, a.Connection, "a send's release of its own key (" + what + ")",
+                () => Holds() ? null : "its key never went out, or the carrier up is another key's",
+                () => off = WriteOwnOff(a.Radio!, r => r.SendMoxOff(), out offMark),
+                stillOwed: Holds, again: Release, debtIdentity: key, transmissionsAtAsk: key.Origin);
+            if (why == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(key, offMark); return; }
+            Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
+                TraceLevel.Info);
+        }
+        q.Enqueue((FunctionDel)Release, "Mox (a send's release of its own key)");
+    }
 }

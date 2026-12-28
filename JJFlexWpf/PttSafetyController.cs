@@ -1291,8 +1291,10 @@ namespace JJFlexWpf
         /// (#1442, repair round 8): the one unkey here that is DELIBERATELY
         /// UNCONDITIONAL, through <see cref="TransmitKillSwitch.DropCarrier"/>,
         /// because a stop for safety must work over a radio report we cannot
-        /// trust. Every other unkey is our own release, which the rig refuses,
-        /// then owes, while another station's carrier is up.</param>
+        /// trust. It takes the tune carrier down as well as the key (#1492,
+        /// ruled by Noel). Every other unkey is our own release of the key
+        /// alone, which the rig refuses, then owes, while another station's
+        /// carrier is up.</param>
         private void SetTx(bool on, bool safetyStop)
         {
             _rfCommandedOn = on;
@@ -1313,7 +1315,13 @@ namespace JJFlexWpf
             // (#1442, repair round 8).
             if (!on && safetyStop)
             {
+                // Both carriers, the key's first (#1492, ruled by Noel, J5:
+                // "drop both"): the operator is told they are no longer
+                // transmitting, so a tune carrier of ours comes off too, as it
+                // does for the emergency kill. The tune's off writes nothing
+                // when no tune of ours is up.
                 TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
                 _safetyUnkeyAsked = true;
             }
             else if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
@@ -1321,7 +1329,8 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// A safety stop's unkey, asked BEFORE its trace line, earcon and words:
+        /// A safety stop's unkey, the key's off and then the tune carrier's,
+        /// asked BEFORE its trace line, earcon and words:
         /// the time limits and the reflected-power cut. Exactly the unkey
         /// <see cref="GoIdle"/> asks for a safety stop, on the same radio and
         /// thread, so what is unkeyed does not change; nothing that can wait on
@@ -3542,7 +3551,15 @@ namespace JJFlexWpf
             string sentence = held
                 ? Lexicon.Get("audio.ptt.hold_limit_approaching")
                 : Lexicon.Get("audio.ptt.timeout_approaching");
-            ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical);
+            // The time limit's own subject, as the last warning and the end have:
+            // at the shortest limit the second warning comes while this one is
+            // being said, and without a subject this one was said again after it
+            // (#1515). A copy cut by anything else is said again only while this
+            // transmission lasts.
+            ScreenReaderOutput.Speak(
+                sentence, Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitTimeLimit,
+                stillValid: _transmitEpisode.StillThisTransmission());
             Tracing.TraceLine("PTT: Warning1 (10s beeps)", TraceLevel.Info);
 
             RestartBeeps(TimeSpan.FromSeconds(10));
@@ -3565,7 +3582,11 @@ namespace JJFlexWpf
             string sentence = held
                 ? Lexicon.Get("audio.ptt.hold_limit_soon")
                 : Lexicon.Get("audio.ptt.timeout_soon");
-            ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical);
+            // It replaces the first one, by the subject they share (#1515).
+            ScreenReaderOutput.Speak(
+                sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitTimeLimit,
+                stillValid: _transmitEpisode.StillThisTransmission());
             Tracing.TraceLine("PTT: Warning2 (5s beeps)", TraceLevel.Info);
 
             RestartBeeps(TimeSpan.FromSeconds(5));

@@ -334,7 +334,7 @@ public sealed class NvidiaSurfaceTests
         Assert.Equal(NvidiaNoiseEngine.StrengthSetting, row.ReductionSetting);
         Assert.Equal(NvidiaNoiseEngine.SettingDescriptors, row.Settings);
         NvidiaRuntime.Default.Look("a test");
-        Assert.Equal(Unavailability.NoSupportedGpu, row.Availability()); // the test run's computer has no card
+        Assert.Equal(Unavailability.NoSupportedGpu, row.Availability(DenoiseDirection.Receive)); // the test run's computer has no card
         foreach (var direction in row.Directions)
         {
             using var engine = row.Factory!(new Dictionary<string, EngineSettingValue>(), direction);
@@ -393,7 +393,7 @@ public sealed class NvidiaSurfaceTests
         {
             Factory = (initial, _) => Make(initial, wait),
             OfflineFactory = (initial, _) => Make(initial, true),
-            Probe = () => runtime.Probe(),
+            Probe = _ => runtime.Probe(),
             LookAgain = then => runtime.LookBecauseChosen(then),
             TellHardware = slot => runtime.Tell(slot),
         };
@@ -543,7 +543,7 @@ public sealed class NvidiaSurfaceTests
         var ready = new ManualResetEventSlim();
         var row = live with { Factory = (initial, direction) => { var e = live.Factory!(initial, direction); if (afx.Created == 4) { Volatile.Write(ref allowed, afx.Runs); ready.Set(); } return e; } };
         var other = new DenoiseEngineEntry("a", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("a", 480, 1f), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("a", 480, 1f), _ => Unavailability.None);
         using var pipeline = new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(new[] { row, other }), 0, writer);
         var warnings = new List<EngineKeepUpResult>();
         pipeline.KeepUpResult += (_, w) => { lock (warnings) warnings.Add(w); };

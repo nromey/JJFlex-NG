@@ -286,6 +286,20 @@ namespace JJPortaudio
         public void Start() => StartPass(holdSilenceAtEnd: false);
 
         /// <summary>
+        /// <see cref="Start"/>, saying which pass it began: a number no other pass
+        /// has, or 0 when it began none (nothing loaded, or a pass already
+        /// playing). With <see cref="IsPass"/> a caller can tell its own pass from
+        /// one another caller started since (#1567).
+        /// </summary>
+        public long StartNumbered() => StartPass(holdSilenceAtEnd: false);
+
+        /// <summary>The latest pass begun is the one <see cref="StartNumbered"/> numbered <paramref name="pass"/>. Never true of 0.</summary>
+        public bool IsPass(long pass) => pass != 0 && Interlocked.Read(ref _passes) == pass;
+
+        /// <summary>Passes begun so far, a reference's included: up by one with each.</summary>
+        private long _passes;
+
+        /// <summary>
         /// <see cref="Start"/>, for a reference recording (Unified takes, round
         /// four, part 6): when this pass runs off its end the player holds
         /// SILENCE in place of the microphone, rather than ramping the
@@ -318,11 +332,11 @@ namespace JJPortaudio
         /// </remarks>
         public void StartHoldingSilenceAtEnd() => StartPass(holdSilenceAtEnd: true);
 
-        private void StartPass(bool holdSilenceAtEnd)
+        private long StartPass(bool holdSilenceAtEnd)
         {
-            if (_samples.Length == 0) return;
+            if (_samples.Length == 0) return 0;
             int s = _state;
-            if (s == StMicFadeOut || s == StFileFadeIn || s == StFile) return;
+            if (s == StMicFadeOut || s == StFileFadeIn || s == StFile) return 0;
             // From any file fade (a send's or a disarm's as well as a held
             // reference's), and from held silence, there is no microphone to
             // fade out: it is already off the encoder, and ramping it would
@@ -335,7 +349,9 @@ namespace JJPortaudio
             _playedFrames = 0;
             _fade = 0f;
             _stopFadeOnNextBuffer = false;   // a disarm before this start is superseded by it
+            long pass = Interlocked.Increment(ref _passes);
             _state = micOffTheEncoder ? StFileFadeIn : StMicFadeOut;
+            return pass;
         }
 
         /// <summary>Keep an armed source engaged but begin its next keyed pass at the start.</summary>

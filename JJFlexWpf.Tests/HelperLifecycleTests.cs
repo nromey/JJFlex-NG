@@ -200,7 +200,7 @@ public sealed partial class HelperLifecycleTests
     {
         string nowhere = Path.Combine(Path.GetTempPath(), "jjflex-no-such-helper-" + Guid.NewGuid().ToString("N"), "jjflex-wdsp-helper.exe");
         using var rig = new HelperTestRig(path: nowhere);
-        Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr"));
+        Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr", DenoiseDirection.Receive));
         Assert.Equal(0, rig.Host.StartsAttempted);
         var engine = rig.Engine("nnr");
         Assert.False(engine.IsAvailable);
@@ -211,7 +211,7 @@ public sealed partial class HelperLifecycleTests
         Thread.Sleep(600);
         Assert.Equal(1, rig.Host.StartsAttempted);
         Assert.Empty(rig.Host.LaunchedProcessIds);
-        Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr"));
+        Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr", DenoiseDirection.Receive));
         Assert.Equal(1, rig.Host.StartsAttempted);
         // A new selection tries again (and finds it still missing).
         using var again = rig.Engine("nr2");
@@ -242,7 +242,7 @@ public sealed partial class HelperLifecycleTests
             Thread.Sleep(600);
             Assert.Equal(1, rig.Host.StartsAttempted);
             Assert.Empty(rig.Host.LaunchedProcessIds);
-            Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr"));
+            Assert.Equal(Unavailability.HelperMissing, rig.Host.Probe("nnr", DenoiseDirection.Receive));
             Assert.Equal(1, rig.Host.StartsAttempted);
         }
         finally
@@ -267,7 +267,7 @@ public sealed partial class HelperLifecycleTests
         Assert.Equal(0, rig.Host.Failures);
         Thread.Sleep(600);
         Assert.Single(rig.Host.LaunchedProcessIds);
-        Assert.Equal(Unavailability.HelperVersionMismatch, rig.Host.Probe("nnr"));
+        Assert.Equal(Unavailability.HelperVersionMismatch, rig.Host.Probe("nnr", DenoiseDirection.Receive));
         Assert.Single(rig.Host.LaunchedProcessIds);
     }
 
@@ -282,9 +282,29 @@ public sealed partial class HelperLifecycleTests
         Assert.Contains("nnr", nnr.UnavailabilityDetail);
         Assert.True(nr2.IsAvailable);
         int launched = rig.Host.LaunchedProcessIds.Count;
-        Assert.Equal(Unavailability.HelperVersionMismatch, rig.Host.Probe("nnr"));
-        Assert.Equal(Unavailability.None, rig.Host.Probe("nr2"));
+        Assert.Equal(Unavailability.HelperVersionMismatch, rig.Host.Probe("nnr", DenoiseDirection.Receive));
+        Assert.Equal(Unavailability.None, rig.Host.Probe("nr2", DenoiseDirection.Receive));
         Assert.Equal(launched, rig.Host.LaunchedProcessIds.Count);
+    }
+
+    /// <summary>
+    /// #1319: WDSP's expander is offered for transmit only. Once the helper has
+    /// said hello, a question about it must ask for transmit, or the app says
+    /// "unavailable" about an engine that is running.
+    /// </summary>
+    [Fact]
+    public void A_transmit_only_engine_that_is_running_is_not_called_unavailable()
+    {
+        using var rig = new HelperTestRig();
+        using var trace = new HelperTestRig.TraceCapture();
+        using var dexp = new WdspHelperEngine(rig.Host, TxWdspExpander.EngineId, DenoiseDirection.Transmit, null);
+        Assert.True(dexp.IsAvailable, dexp.UnavailabilityDetail);
+        Assert.Equal(Unavailability.None, rig.Host.Probe(TxWdspExpander.EngineId, DenoiseDirection.Transmit));
+        // Asked for receive, where it is not offered, it still says so: the direction is what decides.
+        Assert.Equal(Unavailability.HelperVersionMismatch, rig.Host.Probe(TxWdspExpander.EngineId, DenoiseDirection.Receive));
+        // The start no longer claims to ignore an engine JJ Flexible is using.
+        Assert.True(trace.Has(l => l.Contains("WdspHost: offers dexp", StringComparison.Ordinal)));
+        Assert.False(trace.Has(l => l.Contains("ignoring offered engine dexp", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -335,8 +355,8 @@ public sealed partial class HelperLifecycleTests
     public void A_fresh_host_answers_the_probe_without_starting_anything()
     {
         using var rig = new HelperTestRig();
-        Assert.Equal(Unavailability.None, rig.Host.Probe("nnr"));
-        Assert.Equal(Unavailability.None, rig.Host.Probe("nr2"));
+        Assert.Equal(Unavailability.None, rig.Host.Probe("nnr", DenoiseDirection.Receive));
+        Assert.Equal(Unavailability.None, rig.Host.Probe("nr2", DenoiseDirection.Receive));
         Assert.Equal(0, rig.Host.StartsAttempted);
         Assert.Empty(rig.Host.LaunchedProcessIds);
         Assert.Equal(WdspHelperState.Idle, rig.Host.State);

@@ -26,6 +26,7 @@ namespace Radios.Tests
         [InlineData("Ctrl+J, Shift+F", Keys.F | Keys.Shift)]   // prefix stripped
         [InlineData("/", Keys.Oem2)]                            // the explorer's door (#519)
         [InlineData("Ctrl+J, /", Keys.Oem2)]
+        [InlineData("=", Keys.Oemplus)]                         // add an equaliser band (#1316)
         public void A_chord_string_parses_to_its_keys_value(string text, Keys expected)
         {
             Assert.True(LeaderChordParser.TryParseChord(text, out Keys chord), text);
@@ -86,6 +87,12 @@ namespace Radios.Tests
             Assert.Contains(Keys.Oem2, chords);
             Assert.Contains(Keys.Oem2 | Keys.Shift, chords);
             Assert.Equal(2, chords.Count);
+        }
+
+        [Fact]
+        public void The_equals_key_yields_both_arrival_forms()
+        {
+            Assert.Equal(new[] { Keys.Oemplus, Keys.Oemplus | Keys.Shift }, LeaderChordParser.ParseDisplay("="));
         }
 
         [Fact]

@@ -258,6 +258,21 @@ namespace Radios
 
             internal int State => Volatile.Read(ref _state);
 
+            /// <summary>
+            /// Let go of on its own (<see cref="LetGoOfAdmittedKey"/>, #1567): its ON
+            /// is not written any more. Set under <see cref="_keyReleaseGate"/>.
+            /// </summary>
+            internal bool LetGo { get => Volatile.Read(ref _letGo); set => Volatile.Write(ref _letGo, value); }
+            private bool _letGo;
+
+            /// <summary>
+            /// An ON of its own was written, or was handed to a writer that failed.
+            /// False for a key that never went out and for one that only continues
+            /// an earlier key's carrier. Set when the key settles.
+            /// </summary>
+            internal bool OwnOnMayBeOut { get => Volatile.Read(ref _ownOnMayBeOut); set => Volatile.Write(ref _ownOnMayBeOut, value); }
+            private bool _ownOnMayBeOut;
+
             /// <summary>The key never went out: nothing was transmitted, so no falling cue is owed for it.</summary>
             public bool NeverWent => State == NeverWentState;
 

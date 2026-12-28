@@ -55,7 +55,7 @@ public sealed class SwitchRendersTests
     private static float[] Render(float[] signal, int delayA, int delayB, bool shared, int switchAtBuffer, out long switchSample)
     {
         DenoiseEngineEntry Row(string id, int d, float a, float b) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label",
-            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), () => Unavailability.None);
+            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), _ => Unavailability.None);
         using var p = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", delayA, 0.85f, 0.15f), Row("b", delayB, 1.1f, -0.2f) }));
         var slot = p.NeuralSlot;
         if (shared) slot.SharedPlan = new SharedDelayPlan(Math.Max(delayA, delayB), new[] { new ReceiveSharedDelay.Member("rnnoise", null), new ReceiveSharedDelay.Member("b", null) });
@@ -164,7 +164,7 @@ public sealed class SwitchRendersTests
     private static float[] RenderRetime(float[] signal, int fromHeld, int toHeld, int atBuffer, out long retimeSample, out PcDenoiseSlot.RetimeNote? note)
     {
         DenoiseEngineEntry Row(string id, int d, float a, float b) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label",
-            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), () => Unavailability.None);
+            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), _ => Unavailability.None);
         using var p = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", 480, 0.85f, 0.15f), Row("b", 3408, 1.1f, -0.2f) }));
         var slot = p.NeuralSlot;
         static SharedDelayPlan Plan(int n) => new(n, new[] { new ReceiveSharedDelay.Member("rnnoise", null), new ReceiveSharedDelay.Member("b", null) });

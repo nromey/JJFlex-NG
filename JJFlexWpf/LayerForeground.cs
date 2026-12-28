@@ -28,10 +28,13 @@ internal interface ILayerDesktop
     bool IsWindow(IntPtr window);
     bool IsHung(IntPtr window);
 
-    /// <summary>Bring a window of ours forward over whatever is there, attached to that program's input meanwhile.</summary>
-    void RaiseAttached(IntPtr window);
+    /// <summary>Bring a window of ours forward over whatever is there, attached to that program's input meanwhile, if it is still wanted once attached.</summary>
+    void RaiseAttached(IntPtr window, Func<bool> stillWanted);
 
     bool SetForeground(IntPtr window);
+
+    /// <summary>A window opened from this one, and owned by it, is on screen.</summary>
+    bool OwnsOpenWindow(IntPtr window);
 }
 
 /// <summary>How an attempt to bring the layer window forward stands.</summary>
@@ -64,24 +67,42 @@ internal sealed class LayerForeground
 {
     private readonly ILayerDesktop _desktop;
 
-    internal LayerForeground(ILayerDesktop? desktop = null) => _desktop = desktop ?? new WindowsDesktop();
+    internal static ILayerDesktop RealDesktop { get; } = new WindowsDesktop();
+
+    internal LayerForeground(ILayerDesktop? desktop = null) => _desktop = desktop ?? RealDesktop;
+
+    /// <summary>Has the program in front, not this window, stopped answering?</summary>
+    internal bool ProgramInFrontIsHung(ILayerSurface window)
+    {
+        IntPtr front = _desktop.ForegroundWindow;
+        return front != IntPtr.Zero && front != window.Handle && _desktop.IsHung(front);
+    }
+
+    /// <summary>Windows brought it forward a moment after the attempt: WPF's half again.</summary>
+    internal void FocusIfInFront(ILayerSurface window, Func<bool> stillWanted)
+    {
+        if (window.Handle != IntPtr.Zero && _desktop.ForegroundWindow == window.Handle && stillWanted()) window.TakeFocus();
+    }
 
     /// <summary>One attempt, on a window that is already shown.</summary>
-    internal LayerForward Forward(ILayerSurface window)
+    /// <param name="stillWanted">Asked at each step that could take the keyboard: the one before it may have been slow.</param>
+    internal LayerForward Forward(ILayerSurface window, Func<bool> stillWanted)
     {
         IntPtr front = _desktop.ForegroundWindow;
         if (front != window.Handle)
         {
-            if (front != IntPtr.Zero && _desktop.IsHung(front)) return LayerForward.ProgramHung;
+            if (ProgramInFrontIsHung(window)) return LayerForward.ProgramHung;
+            if (!stillWanted()) return LayerForward.NotYet;
             try
             {
-                _desktop.RaiseAttached(window.Handle);
+                _desktop.RaiseAttached(window.Handle, stillWanted);
             }
             catch (Exception ex)
             {
                 Tracing.TraceLine("LayerForeground: raising the layer window failed: " + ex.Message, TraceLevel.Warning);
             }
         }
+        if (!stillWanted()) return LayerForward.NotYet;
         window.TakeFocus();
         return HasKeyboard(window) ? LayerForward.HasKeyboard : LayerForward.NotYet;
     }
@@ -116,8 +137,23 @@ internal sealed class LayerForeground
         public IntPtr FocusWindow => GetFocus();
         bool ILayerDesktop.IsWindow(IntPtr window) => IsWindow(window);
         public bool IsHung(IntPtr window) => IsHungAppWindow(window);
-        public void RaiseAttached(IntPtr window) => Radios.WindowActivation.RaiseOver(window);
+        public void RaiseAttached(IntPtr window, Func<bool> stillWanted) => Radios.WindowActivation.RaiseOver(window, stillWanted);
         public bool SetForeground(IntPtr window) => SetForegroundWindow(window);
+
+        public bool OwnsOpenWindow(IntPtr window)
+        {
+            IntPtr popup = GetWindow(window, GW_ENABLEDPOPUP);
+            return popup != IntPtr.Zero && popup != window && IsWindowVisible(popup);
+        }
+
+        private const uint GW_ENABLEDPOPUP = 6;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();

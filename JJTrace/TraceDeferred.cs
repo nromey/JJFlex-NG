@@ -199,6 +199,57 @@ namespace JJTrace
             }
         }
 
+        /// <summary>How many <see cref="DeferLinesOnThisThread"/> scopes are open on this thread.</summary>
+        [ThreadStatic] private static int _deferDepth;
+
+        /// <summary>This thread's ordinary lines are deferred just now.</summary>
+        internal static bool DeferringOnThisThread => _deferDepth > 0;
+
+        /// <summary>
+        /// Until Dispose, every ordinary line this thread writes
+        /// (<see cref="TraceLine(string)"/>, <see cref="TraceLine(string, TraceLevel)"/>
+        /// and the data records) is deferred, exactly as
+        /// <see cref="TraceLineDeferred(string, TraceLevel)"/> defers one. For a
+        /// stretch of code that must not wait on the log and calls code it does
+        /// not own, whose lines it cannot name one by one: the radio's command
+        /// worker, whose items raise the app's own handlers (#1486).
+        /// <para>A ref struct on purpose: it cannot be held across an await, so
+        /// it always ends on the thread it began on. Scopes nest.</para>
+        /// </summary>
+        public static DeferredLinesScope DeferLinesOnThisThread()
+        {
+            _deferDepth++;
+            return new DeferredLinesScope(true);
+        }
+
+        /// <summary>See <see cref="DeferLinesOnThisThread"/>.</summary>
+        public ref struct DeferredLinesScope
+        {
+            private bool _open;
+            internal DeferredLinesScope(bool open) { _open = open; }
+            public void Dispose()
+            {
+                if (!_open) return;
+                _open = false;
+                _deferDepth--;
+            }
+        }
+
+        /// <summary>The line of a writer inside <see cref="DeferLinesOnThisThread"/>: already past the switch, level and all.</summary>
+        private static void EmitDeferred(string str)
+        {
+            try
+            {
+                Enqueue(new DeferredTraceLine(TraceCoordinator.CurrentHandle?.SessionId ?? Guid.Empty, TracePrefix() + str,
+                                              newLine: true, kind: PendingRecordKind));
+                DeferredLineProbeForTests?.Invoke(str);
+            }
+            catch
+            {
+                // As TraceLineDeferred: a line never fails the work it describes.
+            }
+        }
+
         /// <summary>
         /// Tests only: called with the raw text after each deferred line is
         /// queued, on the queuing thread, so a test can hold a real callback

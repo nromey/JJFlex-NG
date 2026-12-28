@@ -57,6 +57,10 @@ namespace Radios
                 case TraceRecordingHealthChangeKind.SinkFailed:
                     {
                         TraceRecordingHealthSnapshot s = change.Snapshot;
+                        if (s != null && s.SinkStop != TraceRecordingStop.None)
+                            return (FailureKind.RecordingStopped,
+                                Lexicon.Get("logging.recording.health.stopped_at_limit_what", ("reason", LimitReason(s.SinkStop))),
+                                Lexicon.Get("logging.recording.health.stopped_at_limit_detail", ("reason", LimitReason(s.SinkStop))));
                         return (FailureKind.RecordingStopped,
                             Lexicon.Get("logging.recording.health.sink_failed_what"),
                             Lexicon.Get("logging.recording.health.sink_failed_detail",
@@ -67,6 +71,11 @@ namespace Radios
                     return null;
             }
         }
+
+        /// <summary>Which limit ended the log, as the clause its sentences share.</summary>
+        private static string LimitReason(TraceRecordingStop stop) => stop == TraceRecordingStop.LowSpace
+            ? Lexicon.Get("logging.recording.health.limit_reason_space")
+            : Lexicon.Get("logging.recording.health.limit_reason_size");
 
         /// <summary>
         /// Which of the three things is wrong with a ticket decides which
@@ -182,7 +191,12 @@ namespace Radios
         {
             if (s == null || !s.NeedsAttention) return string.Empty;
             string text = string.Empty;
-            if (s.SinkState == TraceSinkState.Failed)
+            if (s.SinkState == TraceSinkState.Failed && s.SinkStop != TraceRecordingStop.None)
+            {
+                text += " " + Lexicon.Get("logging.recording.health.status_stopped_at_limit",
+                    ("reason", LimitReason(s.SinkStop)));
+            }
+            else if (s.SinkState == TraceSinkState.Failed)
             {
                 text += " " + Lexicon.Get("logging.recording.health.status_sink_failed",
                     ("fault", s.SinkFault ?? Lexicon.Get("logging.recording.health.unknown_fault")));
@@ -217,6 +231,10 @@ namespace Radios
             {
                 case TraceSinkState.Recording:
                     sink = Lexicon.Get("logging.recording.health.snapshot_sink_recording");
+                    break;
+                case TraceSinkState.Failed when s.SinkStop != TraceRecordingStop.None:
+                    sink = Lexicon.Get("logging.recording.health.snapshot_sink_stopped_at_limit",
+                        ("reason", LimitReason(s.SinkStop)));
                     break;
                 case TraceSinkState.Failed:
                     sink = Lexicon.Get("logging.recording.health.snapshot_sink_failed",

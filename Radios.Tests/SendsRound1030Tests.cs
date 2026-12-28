@@ -104,9 +104,9 @@ namespace Radios.Tests
             Assert.DoesNotContain("SendRiding", hardKill);
 
             string sender = SendFixRoundTests.ReadSource("JJFlexWpf/VoiceMessageSender.cs");
-            string launch = SendFixRoundTests.Body(sender, "private static void Launch(");
-            Assert.Contains("if (!_send.WeKeyed && !_send.ViaVox && !_send.Boxed && ptt != null)", launch);
-            Assert.Contains("ptt.BeginRecordingSendRide(Name(info), () => ReferenceEquals(_send, riding) && !riding.Finished);", launch);
+            string launch = SendFixRoundTests.Body(sender, "private static void TellAndWatch(");
+            Assert.Contains("if (!send.WeKeyed && !send.ViaVox && !send.Boxed && ptt != null)", launch);
+            Assert.Contains("ptt.BeginRecordingSendRide(Name(info), () => ReferenceEquals(_send, send) && !send.Finished);", launch);
             string settle = SendFixRoundTests.Body(sender, "private static void Settle()");
             Assert.Contains("_riddenBy.EndRecordingSendRide(", settle);
         }

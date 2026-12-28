@@ -73,6 +73,22 @@ namespace Radios.Speech
         public const string PcAudio = "pc-audio";
 
         /// <summary>
+        /// A PC audio choice made on Settings' Audio tab for the connected radio
+        /// could not be saved to its settings file (#694 repair round 1): what it
+        /// does when the radio connects, or the on or off it remembers. A later
+        /// refusal there retires an unheard earlier one. Not <see cref="PcAudio"/>:
+        /// that is whether audio is playing now, which this does not change.
+        /// </summary>
+        public const string PcAudioChoiceNotSaved = "pc-audio-choice-not-saved";
+
+        /// <summary>
+        /// A meter, speech or VOX send box choice took effect and could not be
+        /// saved to the audio settings file (#1380). A later refusal retires an
+        /// unheard earlier one: one sentence covers whichever choices it was.
+        /// </summary>
+        public const string AudioChoiceNotSaved = "audio-choice-not-saved";
+
+        /// <summary>
         /// The SWR measured by the tune that just ended. The answer to a
         /// question the operator asked by keying up; covered only by the next
         /// tune's reading. Pressing Tune again is NOT what covers it — that
@@ -114,8 +130,9 @@ namespace Radios.Speech
         // condition, or it is not a replacement at all.
 
         /// <summary>
-        /// The transmit time limit: the warning that the transmission is about
-        /// to be ended, and the announcement that it HAS been ended, are one
+        /// The transmit time limit: the warnings that the transmission is about
+        /// to be ended (all three, since #1515, so a later one replaces an
+        /// earlier one), and the announcement that it HAS been ended, are one
         /// incident with one owner.
         ///
         /// <para>Sharing the subject is the point and is the only pairing of
@@ -283,8 +300,9 @@ namespace Radios.Speech
         /// back after the request, or why the request changed nothing (only
         /// one slice, no transmit slice, transmit unavailable here); and which
         /// slice is active or transmits after any key or menu row that changes
-        /// one, split said with it (#1547). The newest answer covers an
-        /// unheard older one.
+        /// one, split said with it (#1547); and that the transmit slice was not
+        /// released because the radio is transmitting (#1431). The newest
+        /// answer covers an unheard older one.
         /// </summary>
         public const string Split = "split";
 
@@ -499,6 +517,13 @@ namespace Radios.Speech
         public const string RunningInstrumentation = "running-instrumentation";
 
         /// <summary>
+        /// The saved audio settings file was damaged at start: what is in use
+        /// instead, and that the damaged file was kept (#1445). Said once for
+        /// one damaged file, and nothing else replaces it.
+        /// </summary>
+        public const string DamagedAudioSettings = "damaged-audio-settings";
+
+        /// <summary>
         /// The foreground watchdog's explanation after it takes the keyboard
         /// back from another program (#529): "Microsoft Teams had taken the
         /// keyboard. You are back in Select Radio." Only the newest is worth
@@ -660,12 +685,25 @@ namespace Radios.Speech
         public const string SystemWideKeyPicker = "system-wide-key-picker";
 
         /// <summary>
+        /// A system-wide key was left to another program at start, and where
+        /// to choose another (#1578). Said once a launch and true for all of
+        /// it, so nothing covers it.
+        /// </summary>
+        public const string SystemWideKeyLeft = "system-wide-key-left";
+
+        /// <summary>
         /// The system-wide JJ key was asked to open a layer from another
-        /// program, and the layer needs this window. One sentence, true until
-        /// the operator presses the JJ key again; the next JJ key press
-        /// covers it.
+        /// program, and it did not open. One sentence, true until the operator
+        /// presses the JJ key again; the next JJ key press covers it.
         /// </summary>
         public const string SystemWideLeaderRefusal = "system-wide-leader-refusal";
+
+        /// <summary>
+        /// What the last key pressed in the layer window said (#749), said
+        /// again in the program the operator has just gone back to, because
+        /// the screen reader dropped it on the way. A newer one covers it.
+        /// </summary>
+        public const string LayerWindowAnswer = "layer-window-answer";
 
         /// <summary>
         /// The fail-safe behind the system-wide push to talk ended a transmit

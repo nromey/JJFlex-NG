@@ -1154,7 +1154,11 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Null(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), new[] { new NoiseFavourite { EngineId = "nr4" } }));
         Assert.Null(AudioOutputConfig.ReadNoiseFavourites(_root));
         Assert.Equal(cut, File.ReadAllBytes(ConfigFile));
-        Assert.Null(AudioOutputConfig.Load(_root).NoiseFavouritesKnownOnDisk);   // the defaults are not the list on disk
+        using (HoldExclusively())
+            Assert.Null(AudioOutputConfig.Load(_root).NoiseFavouritesKnownOnDisk);   // the defaults are not the list on disk
+        // A load that can keep and replace the damaged file does (#1445), and then its empty list is the one there.
+        Assert.Empty(AudioOutputConfig.Load(_root).NoiseFavouritesKnownOnDisk!);
+        Assert.Empty(AudioOutputConfig.ReadNoiseFavourites(_root)!);
         // With no file at all there is nothing to fail to read: the empty list is the truth.
         File.Delete(ConfigFile);
         Assert.NotNull(AudioOutputConfig.ReadNoiseFavourites(_root));

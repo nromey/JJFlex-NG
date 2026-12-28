@@ -389,6 +389,7 @@ namespace JJFlexWpf
             if (_config() is { } config)
             {
                 config.RadioProcessorOffWithCompressor = on;
+                AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
                 _persist();
                 return;
             }
@@ -399,6 +400,7 @@ namespace JJFlexWpf
                 {
                     var file = AudioOutputConfig.Load(root);
                     file.RadioProcessorOffWithCompressor = on;
+                    AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
                     file.Save(root);
                 }
                 else AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;

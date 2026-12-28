@@ -2957,7 +2957,7 @@ namespace Radios.Tests
             Assert.Contains("SelectKey = Keys.V,", source);                  // slice volume
             Assert.Contains("Min = FlexBase.AudioGainMinValue", source);
             Assert.Contains("SwitchTarget(\"mute\", Keys.M | Keys.Control,", source);
-            Assert.Contains("rig.SliceMute = on;", source);
+            Assert.Contains("rig.SetVFOAudio(rig.RXVFO, !on);", source);
             Assert.Contains("SwitchTarget(\"pc-audio\", Keys.P | Keys.Control,", source);
             Assert.Contains("if (rig.PCAudio != on) _context.PCAudioToggle();", source);
             Assert.Contains("SwitchTarget(\"binaural\", Keys.B | Keys.Control,", source);
@@ -3081,14 +3081,19 @@ namespace Radios.Tests
 
             Assert.Contains("internal void EnterFilterLayer()", source);
             Assert.Contains("Selection = Radios.ValueLayerSelection.ByModifier", source);
-            Assert.Contains("ShiftSideNow = PhysicalKeys.ShiftSideNow", source);
+            // Which Shift is asked of the keyboard, except for a key that was held while
+            // the layer window was coming: that one brings the side it was typed with (#749).
+            Assert.Contains("ShiftSideNow = () => _heldShift ?? PhysicalKeys.ShiftSideNow()", source);
+            string held = ReadSource("JJFlexWpf/KeyCommands.LayerWindow.cs");
+            Assert.Contains("_keys._heldShift = press.Shift;", held);
+            Assert.Matches(@"finally\s*\{[^}]*_keys\._heldShift = null;", held);
             Assert.Contains("SpeakKey = Keys.S", source);
             Assert.Contains("[Keys.R] = \"receive\"", source);
             Assert.Contains("[Keys.T] = \"transmit\"", source);
             Assert.Contains("InitialGroup = \"receive\"", source);   // lands on receive (#516)
             Assert.Contains("FreqOutHandlers.FilterBoundsForMode(", source);
             Assert.Contains("FreqOutHandlers.MinFilterWidthHz", source);
-            Assert.Contains("rig.SetFilter(", source);
+            Assert.Contains("rig.SetVFOFilter(rig.RXVFO, ", source);
 
             // #527: ONE step rule, both sides and both doors. Three rules for
             // filter edges existed — the adaptive ladder, TXFilterLowIncrement

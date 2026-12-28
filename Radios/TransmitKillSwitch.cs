@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using JJTrace;
@@ -62,6 +63,10 @@ namespace Radios
             /// <summary>The watcher thread saw Escape held.</summary>
             EscapeKey,
 
+            /// <summary>Our keyboard hook kept an Escape from Windows (#749).
+            /// Stops only while an arm that was live at that press still is.</summary>
+            EscapeKept,
+
             /// <summary>The host asked — the page's Stop, its Escape, or the
             /// window closing, all of which reach us only when the dispatcher
             /// is free.</summary>
@@ -113,7 +118,17 @@ namespace Radios
         private static readonly object Gate = new object();
 
         private static int _arms;
-        private static int _escapeArms;
+
+        /// <summary>One <see cref="Arm(FlexBase, string, bool)"/> that Escape stops, for as long as it lasts.</summary>
+        private sealed class EscapeArm
+        {
+            /// <summary>Our keyboard hook kept an Escape while this was armed.</summary>
+            internal volatile bool Kept;
+        }
+
+        /// <summary>The live ones. Never changed in place: replaced under <see cref="Gate"/>, read by the hook without it.</summary>
+        private static volatile EscapeArm[] _escapeArms = Array.Empty<EscapeArm>();
+
         private static FlexBase _rig;
         private static string _what = "";
         private static bool _carrierRaised;
@@ -251,7 +266,7 @@ namespace Radios
         /// main window's and Escape pressed in the operator's logger must not
         /// end their message.
         /// </summary>
-        public static bool WatchesEscape { get { lock (Gate) { return _escapeArms > 0; } } }
+        public static bool WatchesEscape { get { lock (Gate) { return _escapeArms.Length > 0; } } }
 
         /// <summary>
         /// How many kills have fired in this process. Reported in the check
@@ -317,7 +332,8 @@ namespace Radios
         /// </summary>
         public static IDisposable Arm(FlexBase rig, string what, bool escapeStops)
         {
-            if (rig == null) return new Registration(false, false);
+            if (rig == null) return new Registration(false, null);
+            EscapeArm escape = escapeStops ? new EscapeArm() : null;
 
             lock (Gate)
             {
@@ -333,22 +349,22 @@ namespace Radios
                     _armEpisode++;
                 }
                 _arms++;
-                if (escapeStops) _escapeArms++;
+                if (escape != null) _escapeArms = _escapeArms.Append(escape).ToArray();
             }
 
             StartWatcher();
             Tracing.TraceLine("TransmitKillSwitch: armed for " + WhatIsArmed
                               + (escapeStops ? " — Escape stops it, from anywhere"
                                              : " — reflected-power cut armed; Escape is the window's"), TraceLevel.Info);
-            return new Registration(true, escapeStops);
+            return new Registration(true, escape);
         }
 
-        private static void Release(bool escapeStops)
+        private static void Release(EscapeArm escape)
         {
             bool last;
             lock (Gate)
             {
-                if (escapeStops && _escapeArms > 0) _escapeArms--;
+                _escapeArms = _escapeArms.Where(a => a != escape).ToArray();
                 if (_arms > 0) _arms--;
                 last = _arms == 0;
                 if (last)
@@ -374,14 +390,14 @@ namespace Radios
         private sealed class Registration : IDisposable
         {
             private bool _live;
-            private readonly bool _escapeStops;
-            internal Registration(bool live, bool escapeStops) { _live = live; _escapeStops = escapeStops; }
+            private readonly EscapeArm _escape;
+            internal Registration(bool live, EscapeArm escape) { _live = live; _escape = escape; }
 
             public void Dispose()
             {
                 if (!_live) return;
                 _live = false;
-                Release(_escapeStops);
+                Release(_escape);
             }
         }
 
@@ -758,6 +774,9 @@ namespace Radios
             {
                 if (_arms == 0) return;
                 if (_killRequested) return;   // a held Escape is one kill, not forty
+                // Asked in the same step that latches the kill, so it cannot
+                // be true of one check and stop the next.
+                if (source == Source.EscapeKept && !_escapeArms.Any(a => a.Kept)) return;
                 _killRequested = true;
                 _killEpoch++;   // under the latch's own lock: a warning's capture is ordered with it
                 rig = _rig;
@@ -982,6 +1001,18 @@ namespace Radios
         }
 
         /// <summary>
+        /// Our keyboard hook has kept an Escape from every program (#749), so
+        /// Windows will never call it down and the watcher has to be told. It
+        /// counts for the transmits armed at this moment and for no later one.
+        /// From inside the hook: takes no lock, and leaves the stopping to the
+        /// watcher.
+        /// </summary>
+        public static void EscapeKeptFromWindows()
+        {
+            foreach (EscapeArm arm in _escapeArms) arm.Kept = true;
+        }
+
+        /// <summary>
         /// Asks Windows whether Escape is down, and reads the transmit meters,
         /// on a thread of its own.
         /// </summary>
@@ -1017,6 +1048,7 @@ namespace Radios
 
                     if (WatchesEscape && PhysicalKeyState.IsDown(VkEscape))
                         Request(Source.EscapeKey);
+                    Request(Source.EscapeKept);   // it asks whether there was one
 
                     sinceMeters += KeyPollMs;
                     if (sinceMeters >= MeterPollMs)
@@ -1410,7 +1442,7 @@ namespace Radios
             lock (Gate)
             {
                 _arms = 0;
-                _escapeArms = 0;
+                _escapeArms = Array.Empty<EscapeArm>();
                 _rig = null;
                 _what = "";
                 _carrierRaised = false;

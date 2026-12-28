@@ -22,6 +22,14 @@ namespace JJTrace
         public string VerbosityLevel { get; set; }
 
         /// <summary>
+        /// Bytes in the parts this session has already closed, by rotation or
+        /// for a problem report's snapshot. It lives here, not on the sink,
+        /// because a snapshot gives the same session a new sink, and the size
+        /// limit is the session's. Changed only under the coordinator's gate.
+        /// </summary>
+        internal long BytesInClosedParts { get; set; }
+
+        /// <summary>
         /// True once size-based rotation has split this session into parts.
         /// </summary>
         public bool HasParts { get; private set; }

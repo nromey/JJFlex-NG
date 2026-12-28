@@ -99,6 +99,27 @@ public sealed class LayerKeyListTests : IDisposable
         Assert.Equal("Standard NR, on, N", list.Rows[list.Index].Text);
     }
 
+    /// <summary>
+    /// #1316: the row's key is the layer's key, so Enter on the row and the key
+    /// itself, with Shift or without, all add a band.
+    /// </summary>
+    [Fact]
+    public void Enter_on_Add_an_equaliser_band_adds_one_as_the_equals_key_does()
+    {
+        var (_, list) = NoiseList();
+        int Bands() => _noise.Noise.EqualizerSetup(DenoiseDirection.Receive).Bands.Count;
+        list.Index = RowNamed(list, Lexicon.Get("leader.help.name.noise_band_add"));
+        Assert.Equal("=", list.Rows[list.Index].KeyText);
+        Assert.Equal(NoiseLayerKeys.AddBandKey, list.Rows[list.Index].Chord);
+
+        Assert.Equal(Answer.Handled, list.Press(Keys.Return));
+        Assert.Equal(1, Bands());
+        Assert.Empty(_said);
+        Assert.Equal(Answer.Handled, list.Press(Keys.Oemplus));
+        Assert.Equal(Answer.Handled, list.Press(Keys.Oemplus | Keys.Shift));
+        Assert.Equal(3, Bands());
+    }
+
     [Fact]
     public void The_plain_letter_acts_from_any_row_and_moves_nothing()
     {

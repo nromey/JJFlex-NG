@@ -191,16 +191,7 @@ namespace Radios
 
                     while (q.Count > 0)
                     {
-                        q_t.QItem_t el = q.Dequeue();
-                        try
-                        {
-                            RunQueuedItem(el);
-                        }
-                        catch (Exception ex)
-                        {
-                            Tracing.TraceLine("mainLoop exception:" +
-                                ex.Message + Environment.NewLine + ex.StackTrace, TraceLevel.Error);
-                        }
+                        RunQueuedItemOrSayWhyNot(q.Dequeue());
                     }
 
 #if KeepAlive
@@ -260,8 +251,30 @@ namespace Radios
             }
         }
 
+        /// <summary>One queued item on the command worker, whose failure is written up and never stops the loop.</summary>
+        internal void RunQueuedItemOrSayWhyNot(q_t.QItem_t el)
+        {
+            try { RunQueuedItem(el); }
+            catch (Exception ex)
+            {
+                // Deferred (#1486): the next item may be an off.
+                Tracing.TraceLineDeferred("mainLoop exception:" +
+                    ex.Message + Environment.NewLine + ex.StackTrace, TraceLevel.Error);
+            }
+        }
+
         internal void RunQueuedItem(q_t.QItem_t el)
         {
+            // Every line an item writes is deferred (#1486). This is the thread
+            // that writes the safety stops' offs, and a direct line waits for the
+            // log's lock and the disk, so one line anywhere in an item holds every
+            // off behind it. It is the whole item, not the two lines round it:
+            // FlexLib raises the app's own handlers from inside a write (the Mox
+            // report and everything that listens to a transmit change stand
+            // between a stop's two offs), and a start refused at its run or its
+            // bytes says so here too (#1477). Each line keeps the time it was
+            // written and its order among them.
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             if (el.Item is FunctionDel)
             {
                 Tracing.TraceLine("mainLoop:" + el.Name, TraceLevel.Info);
@@ -277,21 +290,30 @@ namespace Radios
                     stopCW();
                     return;
                 }
-                // Admitted before a drop or a teardown, or on another
-                // connection (#596 N4): dropped, not sent.
-                string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
-                // While an Audio Check holds the transmitter (#1444, repair round
-                // nine): CW asked before the hold is held at its run, silently,
-                // and asked again at the bytes.
-                if (CheckHoldsTransmitterSilently(cwWhat)) return;
-                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
-                {
-                    if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
-                    else sendCWString(cwt.Text);
-                }, () => CheckHoldingTransmitterWhy());
+                try { RunQueuedCw(cwt); }
+                finally { CwSendLeftTheQueue(); }
             }
             // A raw char item (sent without an admission check) is no longer
             // accepted: characters are admitted cwText items (integration fix).
+        }
+
+        private void RunQueuedCw(cwText cwt)
+        {
+            // Admitted before a drop or a teardown, or on another
+            // connection (#596 N4): dropped, not sent.
+            string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
+            // While an Audio Check holds the transmitter (#1444, repair round
+            // nine): CW asked before the hold is held at its run, silently,
+            // and asked again at the bytes.
+            if (CheckHoldsTransmitterSilently(cwWhat)) return;
+            // Nor under an operator with no callsign (#1477), asked again at
+            // the bytes. The stop above is never asked.
+            if (HeldForNoCallsignSilently(cwWhat)) return;
+            SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
+            {
+                if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
+                else sendCWString(cwt.Text);
+            }, () => NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy());
         }
 
         /// <summary>
@@ -928,6 +950,7 @@ namespace Radios
                 written = false;
             }
             if (written) System.Threading.Interlocked.Increment(ref _cwSends);
+            if (written) NoteCwGiven(text.Length);
             // A CW send keys our transmitter by its own road: written, it
             // replaces an early zero's watch as a key ON does (#1452 repair
             // round 6, Codex's stranded recheck 5).

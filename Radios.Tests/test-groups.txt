@@ -91,6 +91,7 @@ Radios.Tests.BoxSendTests : check-your-audio
 Radios.Tests.BuildIdentityTests : connecting
 Radios.Tests.CallsignCheckSwitchTests : facts-and-settings
 Radios.Tests.CallsignGateTests : facts-and-settings
+Radios.Tests.CancelledConnectTeardownSpeechTests : connecting
 Radios.Tests.CapabilityGateTests : connecting
 Radios.Tests.CaptureArchiveNoticeTests : facts-and-settings
 Radios.Tests.CaptureArchiveTests : facts-and-settings
@@ -323,6 +324,7 @@ Radios.Tests.KeyRepeatTimingTests : keys-and-tuning
 Radios.Tests.KeyerSpeedSettingTests : keys-and-tuning
 Radios.Tests.KillDisarmsSourcesTests : transmit-safety
 Radios.Tests.KillSwitchBlockedTraceTests : transmit-safety
+Radios.Tests.KillSwitchDeskRefusalTests : transmit-safety
 Radios.Tests.KillSwitchWarningSpeechTests : transmit-safety
 Radios.Tests.KnownRadioRosterTests : connecting
 Radios.Tests.LastConnectedRadioTests : connecting
@@ -424,6 +426,7 @@ Radios.Tests.OffAirSetupPowerTicketTests : check-your-audio
 Radios.Tests.OffAirTakeRestoreOwnerTests : check-your-audio
 Radios.Tests.OffAirTakeRestoreTransmitTests : check-your-audio
 Radios.Tests.OffAudioWriterTests : receive-audio
+Radios.Tests.OldCopyInstallerTests : facts-and-settings
 Radios.Tests.OldOperatorFileTuningModeTests : keys-and-tuning
 Radios.Tests.OneTuningModelSweepTests : keys-and-tuning
 Radios.Tests.OpenAntennaPortRuleTests : tune-and-power
@@ -443,6 +446,7 @@ Radios.Tests.OwnReleaseInventoryTests : transmit-safety
 Radios.Tests.PaTemperatureSpanTests : alarms-and-meters
 Radios.Tests.PacedSpeechDeliveryTests : speech-and-sounds
 Radios.Tests.PanConfigUnreadableTests : connecting
+Radios.Tests.PcAudioConnectChoiceTests : receive-audio
 Radios.Tests.PcMicHealerOwnershipTests : alone-busy
 Radios.Tests.PendingChoiceTargetTests : takes-and-recordings
 Radios.Tests.PendingOverwriteChoiceTests : takes-and-recordings
@@ -495,6 +499,9 @@ Radios.Tests.QsoSignalCaptureStoreTests : takes-and-recordings
 Radios.Tests.QsoSignalCoverageTests : takes-and-recordings
 Radios.Tests.QsoSignalHeadlineTests : takes-and-recordings
 Radios.Tests.QualifiedUdpObservationTests : smartlink
+Radios.Tests.QueuedCommandTraceTests : transmit-safety
+Radios.Tests.QueuedKeyCallsignTests : transmit-safety
+Radios.Tests.QuietRunTests : speech-and-sounds
 Radios.Tests.RadioCarrierMarksTests : tune-and-power
 Radios.Tests.RadioConfigReadFailureTests : connecting
 Radios.Tests.RadioConfigStaticsIsolationTests : connecting
@@ -569,6 +576,8 @@ Radios.Tests.RxCatchUpQueueTests : receive-audio
 Radios.Tests.RxGapConcealmentTests : receive-audio
 Radios.Tests.RxLagShifterTests : receive-audio
 Radios.Tests.RxSeamJoinTests : receive-audio
+Radios.Tests.SendRefusedBySourceSaysWhyTests : transmit-safety
+Radios.Tests.SendUndoOwnershipTests : transmit-safety
 Radios.Tests.SettingsTabAccessKeyTests : facts-and-settings
 Radios.Tests.SMeterBandCalibrationTests : alarms-and-meters
 Radios.Tests.SMeterFromDbmTests : alarms-and-meters
@@ -668,6 +677,7 @@ Radios.Tests.SpeechDeliveryTests : speech-and-sounds
 Radios.Tests.SpeechDeliveryTraceLevelTests : speech-and-sounds
 Radios.Tests.SpeechFailureAlertTests : speech-and-sounds
 Radios.Tests.SpeechHistoryWalkTests : speech-and-sounds
+Radios.Tests.SpeechLibraryNotLoadedTests : speech-and-sounds
 Radios.Tests.SpeechOutcomeTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthHarnessTests : speech-and-sounds
 Radios.Tests.SpeechQueueDepthRuleTests : speech-and-sounds
@@ -739,6 +749,7 @@ Radios.Tests.TNFLimitAgreementTests : keys-and-tuning
 Radios.Tests.TakePlaybackAndInjectionPathTests : takes-and-recordings
 Radios.Tests.TakePlaybackSelectorTests : takes-and-recordings
 Radios.Tests.TakePowerFactsTests : takes-and-recordings
+Radios.Tests.TakeRecordsAcceptedPowerTests : takes-and-recordings
 Radios.Tests.TakeRestoreCacheTests : takes-and-recordings
 Radios.Tests.TaskNumbersStayOutOfShippedTextTests : help-and-words
 Radios.Tests.TeardownAtTheWriteTests : connecting
@@ -746,6 +757,7 @@ Radios.Tests.TeardownMechanismTests : connecting
 Radios.Tests.TeardownUnkeyTests : connecting
 Radios.Tests.TestGroupListTests : help-and-words
 Radios.Tests.TestSettingsRootTests : facts-and-settings
+Radios.Tests.ThrownPowerSendTests : tune-and-power
 Radios.Tests.TierEditingMovedTests : smartlink
 Radios.Tests.TierOfferAtGiveUpTests : smartlink
 Radios.Tests.TierOfferReplanRetireTests : smartlink
@@ -876,6 +888,7 @@ Radios.Tests.WanSessionOwnerTests : smartlink
 Radios.Tests.WarningDuckDeadlineTests : speech-and-sounds
 Radios.Tests.WarningDuckScopeTests : speech-and-sounds
 Radios.Tests.WavWriterTests : takes-and-recordings
+Radios.Tests.WdspHelperPackagingTests : facts-and-settings
 Radios.Tests.WithheldNoticeCloseDeliveryTests : speech-and-sounds
 Radios.Tests.WithheldTextTests : speech-and-sounds
 Radios.Tests.ZeroBeatPickTests : receive-audio

@@ -58,21 +58,61 @@ public sealed class AudioConfigBeforeLoadTests
             Assert.True(after.AutoEnableOnTune);
         });
 
+    /// <summary>
+    /// After the load too, the verbosity is written as that one choice. The engine can
+    /// hold the defaults of a file that could not be read as the radio connected, and
+    /// capturing it whole wrote those over the file once it could be read again.
+    /// </summary>
     [Fact]
-    public void Once_the_saved_config_is_in_the_engine_a_verbosity_save_captures_everything()
+    public void A_verbosity_change_after_the_load_saves_the_verbosity_and_nothing_else()
         => WithSavedFile((dir, saved) =>
         {
-            // Positive control: after the load, the capture is whole, so the
-            // guard above is the load state and not a capture that never runs.
             AudioOutputConfig.EngineHoldsSavedConfig = true;
-            ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
-
-            FlushVerbositySave(dir);
+            var inUse = new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty };
+            var held = JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource;
+            JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource = () => inUse;
+            try
+            {
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+                FlushVerbositySave(dir);
+            }
+            finally { JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource = held; }
 
             var after = AudioOutputConfig.Load(dir);
             Assert.Equal((int)VerbosityLevel.Terse, after.SpeechVerbosity);
-            Assert.Equal(3, after.MeterSpeechIntervalSeconds);   // the engine's value, captured
-            Assert.Empty(after.Meters);                          // the engine's (test) slot list
+            Assert.Equal(5, after.MeterSpeechIntervalSeconds);   // the operator's, not the engine's
+            Assert.Equal("Operator's SWR", Assert.Single(after.Meters).Name);
+            Assert.False(after.PeakWatcherEnabled);
+            // And in the settings in use, so a later save of those does not undo it.
+            Assert.Equal((int)VerbosityLevel.Terse, inUse.SpeechVerbosity);
+        });
+
+    /// <summary>
+    /// The verbosity key's save, in both states, with the file damaged: it is left as it
+    /// is and the operator is told.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_verbosity_change_never_replaces_a_file_that_cannot_be_read(bool loaded)
+        => WithSavedFile((dir, saved) =>
+        {
+            Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+            string path = Path.Combine(dir, "audioConfig.xml");
+            File.WriteAllText(path, "not a settings file");
+            AudioOutputConfig.EngineHoldsSavedConfig = loaded;
+            ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+
+            // The key's save runs on a timer's thread, which has no dispatcher.
+            var timer = new System.Threading.Thread(() => FlushVerbositySave(dir));
+            timer.Start();
+            timer.Join();
+
+            Assert.Equal("not a settings file", File.ReadAllText(path));
+            Assert.Equal(1, ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker)
+                .Count(m => m == Lexicon.Get("settings.audio.choice_not_saved")));
         });
 
     [Fact]
@@ -82,7 +122,7 @@ public sealed class AudioConfigBeforeLoadTests
             DateTime before = File.GetLastWriteTimeUtc(Path.Combine(dir, "audioConfig.xml"));
             string text = File.ReadAllText(Path.Combine(dir, "audioConfig.xml"));
 
-            bool persisted = MetersPanel.PersistMeterChoices(() => null, null, dir,
+            bool persisted = MetersPanel.PersistMeterChoices(() => null, dir,
                 c => c.Meters = MeterToneEngine.ExportDefinitions());
 
             Assert.False(persisted);
@@ -160,29 +200,40 @@ public sealed class AudioConfigBeforeLoadTests
             Assert.Equal(saved.Meters[0].Name, Assert.Single(after.Meters).Name);
         }, inSettingsRoot: true);
 
+    /// <summary>
+    /// Until #1380 this test held that the tones key left the file alone once the
+    /// saved config had loaded, "to the ordinary saves". There was none: with a
+    /// radio open nothing saved it, and the next start undid the choice. Now the
+    /// key saves its own field and no other.
+    /// </summary>
     [Fact]
-    public void Once_the_saved_config_is_loaded_the_roads_leave_the_file_to_the_ordinary_saves()
+    public void Once_the_saved_config_is_loaded_the_tones_key_saves_its_own_field_and_nothing_else()
         => WithSavedFile((dir, saved) =>
         {
             AudioOutputConfig.EngineHoldsSavedConfig = true;
-            string before = File.ReadAllText(Path.Combine(dir, "audioConfig.xml"));
+            string file = Path.Combine(dir, "audioConfig.xml");
+            AudioOutputConfig.Load(dir).Save(dir);   // so loading's own upgrades are not read as the key's
+            Assert.False(AudioOutputConfig.Load(dir).MeterTonesEnabled);   // control: the other value is on disk
+            string before = File.ReadAllText(file);
+
+            MeterToneEngine.PeakWatcherEnabled = true;   // the bare setter: its doors save, it does not
+            Assert.Equal(before, File.ReadAllText(file));
 
             MeterToneEngine.ToggleEnabled();
-            MeterToneEngine.PeakWatcherEnabled = true;
-
-            Assert.Equal(before, File.ReadAllText(Path.Combine(dir, "audioConfig.xml")));
+            Assert.Equal(before.Replace("<MeterTonesEnabled>false<", "<MeterTonesEnabled>true<"), File.ReadAllText(file));
         }, inSettingsRoot: true);
 
     [Fact]
-    public void The_exit_prompts_stop_keeps_meter_tones_off_before_the_first_connect()
+    public void The_exit_prompts_stop_keeps_meter_tones_off_before_the_first_connect_and_after()
     {
         // VB, in the app project: a source pin.
         NoiseReductionPerChannelTests.AssertWindowless();
         string globals = File.ReadAllText(Path.Combine(Repo(), "globals.vb"));
         int at = globals.IndexOf("JJFlexWpf.MeterToneEngine.Enabled = False", StringComparison.Ordinal);
         Assert.True(at >= 0, "the meter tones running cost no longer stops the tones");
-        Assert.Contains("JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)",
-            globals.Substring(at, 200));
+        string stop = globals.Substring(at, globals.IndexOf("End Sub", at, StringComparison.Ordinal) - at);
+        Assert.Contains("JJFlexWpf.AudioOutputConfig.KeepChoiceBeforeLoad(Sub(c) c.MeterTonesEnabled = False)", stop);
+        Assert.Contains("JJFlexWpf.Controls.MetersPanel.PersistMeterTones(False)", stop);
     }
 
     private static void Invoke(object target, string method) =>
@@ -203,16 +254,21 @@ public sealed class AudioConfigBeforeLoadTests
         Assert.True(apply >= 0 && capture > apply, "Apply and CaptureFromEngine are not where this test reads them");
         string applyToCapture = source.Substring(apply, capture - apply);
         int meters = applyToCapture.IndexOf("MeterToneEngine.LoadDefinitions(Meters);", StringComparison.Ordinal);
-        int raised = applyToCapture.IndexOf("EngineHoldsSavedConfig = true;", StringComparison.Ordinal);
+        int raised = applyToCapture.IndexOf("NoteEngineApplied();", StringComparison.Ordinal);
         Assert.True(meters >= 0 && raised > meters, "Apply must mark the config loaded after the meters reach the engine");
 
-        int writers = 0;
+        // NoteEngineApplied leaves it down for settings loaded while the file was
+        // locked (SavedAudioSettingsFileTests holds that half).
+        int writers = 0, callers = 0;
         foreach (string file in Directory.EnumerateFiles(Path.Combine(Repo(), "JJFlexWpf"), "*.cs", SearchOption.AllDirectories))
         {
             if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)) continue;
-            writers += System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"EngineHoldsSavedConfig\s*=\s*true").Count;
+            string code = File.ReadAllText(file);
+            writers += System.Text.RegularExpressions.Regex.Matches(code, @"EngineHoldsSavedConfig\s*=(?!=)").Count;
+            callers += System.Text.RegularExpressions.Regex.Matches(code, @"NoteEngineApplied\(\);").Count;
         }
         Assert.Equal(1, writers);
+        Assert.Equal(1, callers);
     }
 
     private static string Repo()

@@ -572,6 +572,20 @@ namespace Radios
         // ── Host hooks ──
 
         /// <summary>
+        /// Offered the entry sentence before it is spoken; true means the host
+        /// says it. A layer opened from another program (#749) has it read out
+        /// by the screen reader, as the name of what lands in its window.
+        /// </summary>
+        public Func<string, bool>? TakeEntrySentence;
+
+        /// <summary>
+        /// Offered the sentence Enter or Escape closes with; true means the
+        /// host says it, later: a screen reader drops what it is saying when
+        /// the foreground goes back to another program (#749).
+        /// </summary>
+        public Func<string, bool>? TakeClosingSentence;
+
+        /// <summary>
         /// Which Shift is physically down right now. Required by ByModifier;
         /// the host reads it at the instant of the press and never tracks a
         /// hold (the JAWS held-key divergence).
@@ -1193,9 +1207,14 @@ namespace Radios
                 + (_group != null ? " group " + _group : ""), TraceLevel.Info);
             _def.Cues.Entered?.Invoke();
             if (_def.DescribeLayerEntry != null)
-                EmitSay(_def.DescribeLayerEntry(this));
+                SayEntry(_def.DescribeLayerEntry(this));
             else if (_def.DescribeEntry != null && _current != null)
-                EmitSay(_def.DescribeEntry(_current.Shadow, _current.Entry));
+                SayEntry(_def.DescribeEntry(_current.Shadow, _current.Entry));
+
+            void SayEntry(string text)
+            {
+                if (_def.TakeEntrySentence?.Invoke(text) != true) EmitSay(text);
+            }
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -1943,12 +1962,22 @@ namespace Radios
         /// <summary>Switch the active group and announce it.</summary>
         public void SwitchGroup(string group)
         {
-            if (!_live) return;
+            string said = SwitchGroupUnsaid(group);
+            if (said.Length > 0) EmitSay(said);
+        }
+
+        /// <summary>
+        /// Switch the active group and hand back what it would have announced,
+        /// for a host whose own sentence comes first (the slice jump, #1575).
+        /// </summary>
+        public string SwitchGroupUnsaid(string group)
+        {
+            if (!_live) return "";
             _group = group;
             _addressed = null;
             Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): group " + group, TraceLevel.Info);
             if (_current != null && !InGroup(_current)) _current = null;
-            if (_def.DescribeGroup != null) EmitSay(_def.DescribeGroup(group));
+            return _def.DescribeGroup?.Invoke(group) ?? "";
         }
 
         /// <summary>
@@ -2032,9 +2061,14 @@ namespace Radios
             if (speak)
             {
                 _def.Cues.Closed?.Invoke();
-                EmitSay(_def.DescribeClosed!());
+                SayClosing(_def.DescribeClosed!());
             }
             _def.Exited?.Invoke(ValueLayerExit.Confirmed);
+        }
+
+        private void SayClosing(string text)
+        {
+            if (_def.TakeClosingSentence?.Invoke(text) != true) EmitSay(text);
         }
 
         /// <summary>
@@ -2077,7 +2111,7 @@ namespace Radios
                     text = _def.DescribeRestored(_current.Entry);
                 else
                     text = _def.DescribeClosed!();
-                EmitSay(text);
+                SayClosing(text);
             }
             _def.Exited?.Invoke(ValueLayerExit.Cancelled);
         }
@@ -2117,7 +2151,19 @@ namespace Radios
         /// </summary>
         public void Rebind(Func<ValueTarget, bool> affected)
         {
-            if (!_live) return;
+            string said = RebindUnsaid(affected);
+            if (said.Length > 0) EmitAnswer(said, SubjectOf(_current!));
+        }
+
+        /// <summary>
+        /// <see cref="Rebind"/>, handing back what it would have announced
+        /// (empty when the current target was not affected), for a host whose
+        /// own sentence comes first (the slice jump, #1575).
+        /// </summary>
+        public string RebindUnsaid(Func<ValueTarget, bool> affected)
+        {
+            string said = "";
+            if (!_live) return said;
             foreach (var s in _slots.Where(s => affected(s.Def)).ToList())
             {
                 s.Seeded = false;
@@ -2126,9 +2172,10 @@ namespace Radios
                 if (s == _current)
                 {
                     EnsureSeeded(s);
-                    EmitAnswer(DescribeSelection(s), SubjectOf(s));
+                    said = DescribeSelection(s);
                 }
             }
+            return said;
         }
 
         // ────────────────────────────────────────────────────────────────

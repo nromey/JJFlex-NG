@@ -1930,17 +1930,17 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
     }
 
     [Fact]
-    public void Both_release_rows_join_the_noise_answer_to_the_release_sentence()
+    public void The_release_row_joins_the_noise_answer_to_the_release_sentence()
     {
         string menu = Source("JJFlexWpf", "NativeMenuBar.cs");
-        foreach (string row in new[] { "AddWired(selSub, \"Release Active Slice\"", "AddWired(parent, \"Release Slice\"" })
+        foreach (string row in new[] { "AddWired(selSub, \"Release Active Slice\"" })
         {
             int at = menu.IndexOf(row, StringComparison.Ordinal);
             Assert.True(at > 0, row);
             string body = menu.Substring(at, 2200);
             int hold = body.IndexOf("_window.Noise.HoldModeAnswer();", StringComparison.Ordinal);
             Assert.True(hold > 0, row + ": no hold");
-            Assert.True(hold < body.IndexOf("RemoveSlice(", StringComparison.Ordinal), row + ": the hold must be taken before the slice goes");
+            Assert.True(hold < body.IndexOf("ReleaseActiveSlice(", StringComparison.Ordinal), row + ": the hold must be taken before the slice goes");
             Assert.Contains("SaySliceAfterMenuClose(", body);
         }
     }

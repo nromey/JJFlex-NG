@@ -1087,7 +1087,7 @@ namespace JJFlexWpf
         }
 
         /// <summary>Whether WDSP's expander can run here, and if not why (the catalog's probe: never starts the helper).</summary>
-        public static Unavailability WdspExpanderAvailability => WdspHelperEngine.Probe(TxWdspExpander.EngineId);
+        public static Unavailability WdspExpanderAvailability => WdspHelperEngine.Probe(TxWdspExpander.EngineId, DenoiseDirection.Transmit);
 
         /// <summary>WDSP's expander told the intent and the threshold in force: the mode, and its settings at the unkey.</summary>
         private static void SyncWdsp() => SyncWdsp(Conditioner, _rig?.TransmitKeyedOrInterlock ?? false);

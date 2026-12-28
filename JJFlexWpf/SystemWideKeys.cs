@@ -256,10 +256,17 @@ namespace JJFlexWpf
         public static Action? LeaderCancelled { get; set; }
 
         /// <summary>
-        /// The key after the JJ key, with its modifiers, and whether another
-        /// program had the keyboard when it was pressed.
+        /// Escape before a layer asked for from another program had its window.
+        /// What was transmitting has been stopped by then.
         /// </summary>
-        public static Action<WinFormsKeys, bool>? LeaderKey { get; set; }
+        public static Action<SystemWideLayerRequest>? LayerCalledOff { get; set; }
+
+        /// <summary>
+        /// The key after the JJ key, with its modifiers, whether another
+        /// program had the keyboard when it was pressed, and, when it opens a
+        /// layer from there, the request that goes with the keys held for it.
+        /// </summary>
+        public static Action<WinFormsKeys, bool, SystemWideLayerRequest?>? LeaderKey { get; set; }
 
         /// <summary>The help-armed layer was let go by a key that was not H, slash or Escape.</summary>
         public static Action? LeaderHelpLetGo { get; set; }
@@ -288,6 +295,96 @@ namespace JJFlexWpf
                 installOnHookThread: InstallOnHookThread,
                 unhookOnHookThread: UnhookOnHookThread);
         }
+
+        /// <summary>Asks Windows about one chord. The shipped one is <see cref="HotkeyOwnershipProbe.Probe"/>.</summary>
+        internal delegate HotkeyOwnershipProbe.Verdict AskOwner(WinFormsKeys chord, out int win32Error);
+
+        /// <summary>The keys left to another program at this start, for this run only. Never saved.</summary>
+        private static volatile SystemWideRole[] _leftAtStart = Array.Empty<SystemWideRole>();
+
+        /// <summary>The same keys, less any the operator has changed or switched off since: what there is to tell.</summary>
+        private static volatile SystemWideRole[] _leftToTell = Array.Empty<SystemWideRole>();
+        private static int _leftNoticeTaken;
+
+        /// <summary>
+        /// At start, once: a key still at its default that another program has
+        /// already reserved with Windows is left to that program for this run
+        /// (#1578; an operator's JAWS start key). A key the operator chose is
+        /// theirs, because the check at choosing told them, so it is not asked
+        /// about. When Windows cannot say, nothing changes. A second copy of
+        /// this program takes its keys with a hook, which Windows does not
+        /// report, so it never looks like another program here.
+        /// </summary>
+        /// <returns>The set to put in force. The operator's file is not touched.</returns>
+        internal static SystemWideKeySet LeaveTakenKeys(SystemWideKeySet set, AskOwner ask)
+        {
+            var left = new List<SystemWideRole>();
+            foreach (var role in SystemWideKeySet.AllRoles)
+            {
+                var chord = set.For(role);
+                if (chord == WinFormsKeys.None || !set.IsOn(role) || chord != SystemWideKeySet.Defaults.For(role)) continue;
+
+                HotkeyOwnershipProbe.Verdict verdict;
+                int error = 0;
+                try { verdict = ask(chord, out error); }
+                catch (Exception ex)
+                {
+                    verdict = HotkeyOwnershipProbe.Verdict.CouldNotCheck;
+                    Tracing.TraceLine("SystemWideKeys: asking about " + Describe(chord) + " failed: " + ex.Message, TraceLevel.Warning);
+                }
+                bool taken = verdict == HotkeyOwnershipProbe.Verdict.OwnedByAnotherProgram;
+                Tracing.TraceLine("SystemWideKeys: at start Windows says " + verdict + " for " + Describe(chord)
+                    + " (" + role + (error != 0 ? ", error " + error : "") + ")"
+                    + (taken ? "; left to the other program for this run" : ""), TraceLevel.Info);
+                if (!taken) continue;
+
+                left.Add(role);
+            }
+
+            _leftAtStart = _leftToTell = left.ToArray();
+            System.Threading.Volatile.Write(ref _leftNoticeTaken, 0);
+            return WithoutKeysLeftAtStart(set);
+        }
+
+        /// <summary>
+        /// <paramref name="set"/> less any key left at start and still at its
+        /// default: changing another key in Settings must not take it back.
+        /// </summary>
+        internal static SystemWideKeySet WithoutKeysLeftAtStart(SystemWideKeySet set)
+        {
+            foreach (var role in _leftAtStart)
+                if (set.For(role) == SystemWideKeySet.Defaults.For(role))
+                    set = set.With(role, WinFormsKeys.None);
+            return set;
+        }
+
+        /// <summary>
+        /// Put the operator's own choice in force, from Settings: a key left at
+        /// start and still at its default stays left, and one they have changed
+        /// or switched off is no longer told of.
+        /// </summary>
+        internal static void ApplyChosen(SystemWideKeySet set)
+        {
+            _leftToTell = Array.FindAll(_leftToTell, role => set.IsOn(role) && set.For(role) == SystemWideKeySet.Defaults.For(role));
+            Apply(WithoutKeysLeftAtStart(set));
+        }
+
+        /// <summary>What to tell the operator about the keys left at start, as it stands now. Null when there is nothing.</summary>
+        internal static string? LeftNotice()
+        {
+            var roles = _leftToTell;
+            if (roles.Length == 0) return null;
+            var said = new List<string>();
+            foreach (var role in roles)
+                said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start",
+                    ("chord", KeyManifest.FormatKey(SystemWideKeySet.Defaults.For(role))), ("role", RoleName(role))));
+            said.Add(Lexicon.Get("settings.systemwide_keys.left_at_start_where"));
+            return string.Join(" ", said);
+        }
+
+        /// <summary><see cref="LeftNotice"/>, handed over once a launch, then null.</summary>
+        internal static string? TakeLeftNotice() =>
+            LeftNotice() is { } notice && System.Threading.Interlocked.Exchange(ref _leftNoticeTaken, 1) == 0 ? notice : null;
 
         /// <summary>
         /// Put a new set of chords in force. Live, from the dialog's OK; a
@@ -381,6 +478,16 @@ namespace JJFlexWpf
         // ── the bridge to a layer window (#749) ──────────────────────────
 
         /// <summary>
+        /// The bridge's clock: every time the bridge is given, and the layer
+        /// window's own ten seconds. It counts sleep, which
+        /// <see cref="Environment.TickCount64"/> does not on .NET 11, so a
+        /// laptop that slept in the middle does not wake with a bridge still
+        /// holding keys. The bare Control gestures and the waiting JJ key stay
+        /// on the other clock (see <see cref="WatchClockMs"/>). Replaced by tests.
+        /// </summary>
+        internal static Func<long> BridgeClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
+        /// <summary>
         /// From now on, hold the keys that follow a layer's door key pressed in
         /// another program, for the layer window to take. Until this is called
         /// the hook holds nothing: held keys that no window takes are lost.
@@ -400,13 +507,12 @@ namespace JJFlexWpf
         internal static bool RetainedSpaceAfterHookLoss(bool down)
         {
             lock (_gate)
-                return _decider.RetainedSpaceAfterHookLoss(down, Environment.TickCount64);
+                return _decider.RetainedSpaceAfterHookLoss(down, BridgeClockMs());
         }
 
         /// <summary>
         /// Called on the dispatcher with the complete hook decision. An old
-        /// callback cannot open a cancelled or superseded window. Part two
-        /// will use this same request for handoff and return.
+        /// callback cannot open a cancelled or superseded window.
         /// </summary>
         private static void DispatchLeaderKey(SystemWideDecision decision)
         {
@@ -415,7 +521,17 @@ namespace JJFlexWpf
                 lock (_gate)
                     if (request != _decider.PendingRequest) return;
             }
-            LeaderKey?.Invoke(decision.Key, decision.FromOutside);
+            LeaderKey?.Invoke(decision.Key, decision.FromOutside, decision.Request);
+        }
+
+        /// <summary>
+        /// Is the operator still waiting for this one? Not once its half second
+        /// is over: they may be typing in the other program again, and a window
+        /// that came forward now would take the keyboard out of their hands.
+        /// </summary>
+        internal static bool StillWaitedFor(SystemWideLayerRequest request)
+        {
+            lock (_gate) return request == _decider.PendingRequest && _decider.HoldingAt(BridgeClockMs());
         }
 
         /// <summary>
@@ -427,20 +543,48 @@ namespace JJFlexWpf
         internal static IReadOnlyList<SystemWideHeldKey>? TakeHeldKeys(SystemWideLayerRequest request)
         {
             IReadOnlyList<SystemWideHeldKey>? keys;
-            lock (_gate) keys = _decider.TakeHeldKeys(request, Environment.TickCount64);
+            lock (_gate) keys = _decider.TakeHeldKeys(request, BridgeClockMs());
             Tracing.TraceLineDeferred("SystemWideKeys: " + (keys == null
                 ? "the layer request expired or is no longer current"
                 : keys.Count + " held keys handed to the layer window"), TraceLevel.Info);
             return keys;
         }
 
-        /// <summary>The layer window did not get the keyboard: drop the held keys and hold no more.</summary>
+        /// <summary>
+        /// No layer will have these keys: drop them, and hold no more. A newer
+        /// request is left alone.
+        /// </summary>
         internal static void DropHeldKeys(SystemWideLayerRequest request)
         {
             lock (_gate)
                 if (!_decider.DropHeldKeys(request)) return;
             Tracing.TraceLineDeferred("SystemWideKeys: the held keys are dropped, no layer window took them", TraceLevel.Info);
         }
+
+        /// <summary>
+        /// The layer window has lost the keyboard, or is about to give it back:
+        /// see the bridge.
+        /// </summary>
+        /// <param name="keysDownAreItsOwn">The keys down now were pressed in the window, not in the program in front.</param>
+        internal static void LayerWindowLostTheKeyboard(SystemWideLayerRequest request, bool keysDownAreItsOwn)
+        {
+            lock (_gate)
+                _decider.LayerWindowLostTheKeyboard(request, keysDownAreItsOwn ? KeysDownNow() : Array.Empty<uint>(), BridgeClockMs());
+        }
+
+        /// <summary>The keys Windows says are down now, as virtual-key codes. Replaced by tests.</summary>
+        internal static Func<IReadOnlyList<uint>> KeysDownNow { get; set; } = static () =>
+        {
+            var down = new List<uint>();
+            for (int vk = 0x08; vk < 0xFF; vk++)   // below that are the mouse buttons
+                if (PhysicalKeyState.IsDown(vk)) down.Add((uint)vk);
+            // Leaving by Alt+Tab: a held Tab goes on through the open windows.
+            if (PhysicalKeyState.IsDown(VK_MENU)) down.Remove((uint)WinFormsKeys.Tab);
+            return down;
+        };
+
+        /// <summary>The window in front, as the bridge records it to go back to. Replaced by tests.</summary>
+        internal static Func<IntPtr> ForegroundNow { get; set; } = GetForegroundWindow;
 
         /// <summary>Which Shift is down, as the hook sees it, before the event reaches any window.</summary>
         private static ShiftSide ShiftSideAtTheHook()
@@ -578,16 +722,17 @@ namespace JJFlexWpf
                 uint secondKeyPid;
                 BareControlRelease? bare;
                 long now = Environment.TickCount64;
+                long bridgeNow = BridgeClockMs();
                 lock (_gate)
                 {
                     // One foreground for the bridge, queued action and trace.
                     // Bare Control observes its own edge after the decision.
-                    IntPtr under = isDown && _decider.Waiting ? GetForegroundWindow() : IntPtr.Zero;
+                    IntPtr under = isDown && _decider.Waiting ? ForegroundNow() : IntPtr.Zero;
                     secondKeyPid = ProcessOf(under);
                     // A key already down in Windows' eyes, before this event
                     // counts, was pressed in the other program.
-                    bool holding = isDown && _decider.HoldingAt(now);
-                    _decider.NoteMoment(now, secondKeyPid != (uint)_ownPid,
+                    bool holding = isDown && _decider.HoldingAt(bridgeNow);
+                    _decider.NoteMoment(bridgeNow, secondKeyPid != (uint)_ownPid,
                         holding ? ShiftSideAtTheHook() : ShiftSide.None, under,
                         madeUp: (data.flags & LLKHF_INJECTED) != 0,
                         alreadyDown: holding && (GetAsyncKeyState((int)data.vkCode) & 0x8000) != 0);
@@ -662,6 +807,16 @@ namespace JJFlexWpf
                         break;
                     case SystemWideAction.LeaderCancelled:
                         Post(() => LeaderCancelled?.Invoke());
+                        break;
+                    case SystemWideAction.LayerCalledOff:
+                        // For a check that keys on the UI thread: a post cannot
+                        // reach it, and Windows never saw this Escape.
+                        TransmitKillSwitch.EscapeKeptFromWindows();
+                        Tracing.TraceLineDeferred("SystemWideKeys: Escape before the layer had its window; it is called off", TraceLevel.Info);
+                        // Posted like the push to talk edges, so it stops what
+                        // was keyed before it and nothing keyed after it.
+                        Post(() => DialogTransmitKeys.EscapeStopsTransmitting());
+                        Post(() => LayerCalledOff?.Invoke(d.Request!));
                         break;
                     case SystemWideAction.LeaderKey:
                         {

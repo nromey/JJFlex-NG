@@ -69,7 +69,7 @@ public sealed class AlignedSwitchTests
         {
             DenoiseEngineEntry Row(string id, int delay, float gain) =>
                 new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new DelayGainEngine(id, delay, gain), () => Unavailability.None);
+                    (_, _) => new DelayGainEngine(id, delay, gain), _ => Unavailability.None);
             P = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", delayA, 1f), Row("b", delayB, gainB) }));
             if (shared)
                 Slot.SharedPlan = new SharedDelayPlan(Math.Max(delayA, delayB),
@@ -342,7 +342,7 @@ public sealed class AlignedSwitchTests
         var catalog = new DenoiseEngineCatalog(new[]
         {
             new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit },
-                (_, _) => new DelayGainEngine("rnnoise", 960, 0.7f), () => Unavailability.None),
+                (_, _) => new DelayGainEngine("rnnoise", 960, 0.7f), _ => Unavailability.None),
         });
         var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, catalog, DenoiseDirection.Transmit);
         slot.SharedPlan = new SharedDelayPlan(4000, new[] { new ReceiveSharedDelay.Member("rnnoise", null) });

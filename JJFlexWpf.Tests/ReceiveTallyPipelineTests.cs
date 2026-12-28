@@ -30,7 +30,7 @@ public sealed class ReceiveTallyPipelineTests
 
     private static DenoiseEngineEntry Row(string id, DenoiseFamily family, Func<IDenoiseEngine> make) =>
         new(id, DenoiseSide.Pc, family, "audio.denoise." + id, new[] { DenoiseDirection.Receive },
-            (_, _) => make(), () => Unavailability.None);
+            (_, _) => make(), _ => Unavailability.None);
 
     private sealed class Rig : IDisposable
     {

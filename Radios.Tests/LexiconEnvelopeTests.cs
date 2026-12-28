@@ -1162,6 +1162,9 @@ namespace Radios.Tests
                 "settings.systemwide_keys.transmit_enabled_help",
                 "settings.keys.editor.systemwide_route",             // Sprint 48 Track E, #307 Item 6
                 "settings.systemwide_keys.reset_help",               // Sprint 48 Track E, #307 Item 6
+                "settings.systemwide_keys.left_at_start",            // Junk box batch 38, #1578: placeholders for Codex to word
+                "settings.systemwide_keys.left_at_start_where",
+                "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
 
                 // #726, the capability gate, 2026-10-17. Classified rather
                 // than frozen because they were written here, not inherited
@@ -4909,6 +4912,7 @@ namespace Radios.Tests
                 "logging.radio_pane.keys",
                 // 4.3 repair lane 5 (#749): the title of the little layer window.
                 "leader.systemwide.window_title",
+                "leader.systemwide.layer_did_not_open",
                 // #1429 step 7: the JJ key's jump to Home, refused. DRAFT.
                 "leader.home.needs_window",
                 "leader.home.close_window_first",
@@ -5101,6 +5105,64 @@ namespace Radios.Tests
                 "audio.noise_help.row.unavailable",
                 "audio.noise_help.row.selected",
                 "audio.noise_help.row.unselected",
+                // Junk box #694 (2026-12-18): PC audio set for a radio with no
+                // radio connected, on Per-radio settings, and the Audio tab's
+                // route to it. DRAFT.
+                "settings.profile.pc_audio_group",
+                "settings.profile.pc_audio_label",
+                "settings.profile.pc_audio_item_on_then_left",
+                "settings.profile.pc_audio_item_off_then_left",
+                "settings.profile.pc_audio_item_always_on",
+                "settings.profile.pc_audio_item_always_off",
+                "settings.profile.pc_audio_item_not_chosen",
+                "settings.profile.pc_audio_combo_name",
+                "settings.profile.pc_audio_combo_name_no_radio",
+                "settings.profile.pc_audio_combo_help",
+                "settings.profile.pc_audio_unreadable_note",
+                "settings.profile.describe_pc_audio_on_then_left",
+                "settings.profile.describe_pc_audio_off_then_left",
+                "settings.profile.describe_pc_audio_always_on",
+                "settings.profile.describe_pc_audio_always_off",
+                "settings.profile.describe_pc_audio_not_saved",
+                "settings.profile.describe_pc_audio_unreadable",
+                "settings.profile.saved_pc_audio_on_then_left",
+                "settings.profile.saved_pc_audio_off_then_left",
+                "settings.profile.saved_pc_audio_always_on",
+                "settings.profile.saved_pc_audio_always_off",
+                "settings.audio.pc_audio_choose_radio_button",
+                "settings.audio.pc_audio_choose_radio_help",
+                "settings.audio.pc_audio_no_radio",
+                "settings.audio.pc_audio_next_pending",
+                // The connected status line, by outcome (#694 words, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "settings.audio.pc_audio_next_remember_on",
+                "settings.audio.pc_audio_next_remember_off",
+                "settings.audio.pc_audio_next_automatic",
+                "settings.audio.pc_audio_next_every_connect_on",
+                "settings.audio.pc_audio_next_every_connect_off",
+                "settings.audio.pc_audio_next_unavailable",
+                // An audio choice that could not be saved (#1380, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.choice_not_saved",
+                // Settings' OK or Apply could not write them (#1445, 2026-12-28).
+                // WORDING PLACEHOLDER.
+                "settings.audio.settings_not_saved",
+                // The audio settings file was damaged at start (#1445, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "connect.startup.audio_settings_damaged_defaults",
+                "connect.startup.audio_settings_damaged_older_copy",
+                // The diagnostic log stopping at a limit (#1471, 2026-12-28).
+                // WORDING PLACEHOLDERS.
+                "logging.recording.health.limit_reason_size",
+                "logging.recording.health.limit_reason_space",
+                "logging.recording.health.snapshot_sink_stopped_at_limit",
+                "logging.recording.health.status_stopped_at_limit",
+                "logging.recording.health.stopped_at_limit_detail",
+                "logging.recording.health.stopped_at_limit_what",
+                // Repair round 1 (2026-12-18): a PC audio choice on the Audio
+                // tab whose save was refused. DRAFT.
+                "settings.audio.pc_audio_mode_not_saved",
+                "settings.audio.pc_audio_remembered_not_saved",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -5227,7 +5289,11 @@ namespace Radios.Tests
             // whether or not anything was found.
             // Seventeen fewer (2948 to 2931): #851 made the program's name JJ Flexible
             // in seventeen legacy entries, so they are classified.
-            Assert.Equal(2931, unclassified);
+            // Six fewer (2931 to 2925): #1431 retired settings.slice.maximum_reached,
+            // cannot_release_only and release_failed, audio.fields.slice_released_one
+            // and _many, and audio.fields.release_slice_name with the second pair of
+            // slice rows and the button's wrong slice. No user is left.
+            Assert.Equal(2925, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

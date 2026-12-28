@@ -88,7 +88,7 @@ public sealed class LagShifterRendersTests
     private static float[] Slot(float[] signal, string evt, bool shifter)
     {
         DenoiseEngineEntry Row(string id, int d, float a, float b) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label",
-            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), () => Unavailability.None);
+            new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), _ => Unavailability.None);
         bool reverse = evt.EndsWith("back");
         int a0 = evt.StartsWith("switch") ? (reverse ? 5024 : 480) : 480, b0 = evt.StartsWith("switch") ? (reverse ? 480 : 5024) : 1440;
         using var p = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", a0, 0.85f, 0.15f), Row("b", b0, 1.1f, -0.2f) }));

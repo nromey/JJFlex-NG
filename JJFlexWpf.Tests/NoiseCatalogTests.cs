@@ -222,7 +222,7 @@ public sealed class NoiseCatalogTests
         using var p = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[]
         {
             new DenoiseEngineEntry("deepfilternet3", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.deepfilternet3",
-                new[] { DenoiseDirection.Receive }, null, () => Unavailability.None,
+                new[] { DenoiseDirection.Receive }, null, _ => Unavailability.None,
                 SettingDescriptors: DeepFilterNet3Engine.SettingDescriptors),
         }));
         p.NeuralSlot.RestoreSettings(new[] { new DenoiseEngineSettings {
@@ -300,7 +300,7 @@ public sealed class NoiseCatalogTests
             new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr4",
                 new[] { DenoiseDirection.Receive },
                 (initial, _) => { var est = SpecbleachEngine.EstimatorFrom(initial); built.Enqueue(est); return new PassEngine(); },
-                () => Unavailability.None, SettingDescriptors: SpecbleachEngine.SettingDescriptors),
+                _ => Unavailability.None, SettingDescriptors: SpecbleachEngine.SettingDescriptors),
         }));
         Assert.True(p.SpectralSlot.Select("nr4", out _));
         p.SpectralEnabled = true;
