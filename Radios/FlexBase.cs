@@ -9742,8 +9742,7 @@ namespace Radios
         {
             Tracing.TraceLine("charSent:" + id, TraceLevel.Info);
             if (firstCharID == -1) firstCharID = id;
-            // The radio reports any station's; only ours keeps ours going.
-            if (_cwSentThisConnection) NoteCwSending();
+            NoteCwCharacterReported();
         }
 
         // ── S-meter units: one switch, remembered per radio (#337) ──
@@ -10411,7 +10410,7 @@ namespace Radios
                         // still lands on the slice the user addressed, not on
                         // whatever occupies that position later. (QB Track J)
                         Slice s = VFOToSlice(value);
-                        if (s != null) q.Enqueue((FunctionDel)(() => { s.Active = true; }), "Active");
+                        if (s != null) q.Enqueue((FunctionDel)(() => { if (StillOurs(s)) s.Active = true; }), "Active");
                         //await(() => { return (_RXVFO == value); }, 1000);
                     }
                     // else we don't reset it.

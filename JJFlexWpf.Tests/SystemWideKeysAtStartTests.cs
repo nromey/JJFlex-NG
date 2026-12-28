@@ -252,7 +252,9 @@ public sealed class SystemWideKeysAtStartTests : IDisposable
             Welcome();
             SystemWideKeys.ApplyChosen(mine);
             Briefing.RadioGone();
-            Assert.Equal(Left(Ptt, SystemWideRole.PushToTalk) + " " + Where, FrequencyRowRig.Said(Briefing.FlowEndedWithoutRadio)[^1]);
+            string pttLeft = Left(Ptt, SystemWideRole.PushToTalk) + " " + Where;
+            Assert.Equal(pttLeft, FrequencyRowRig.Said(Briefing.FlowEndedWithoutRadio)[^1]);
+            Assert.Equal(new[] { pttLeft }, Briefing.Reference);   // what "At connect" shows
 
             Start(SystemWideKeySet.Defaults);
             Briefing.RadioChosen();

@@ -3999,6 +3999,7 @@ public partial class NativeMenuBar : IDisposable
 
         var rig = Rig;
         string? radioName = null;
+        bool wasSilent = false;
 
         // Sprint 33 Track K. The offer goes HERE and not inside
         // FlexBase.Disconnect, which is the obvious-looking place and is wrong:
@@ -4021,7 +4022,7 @@ public partial class NativeMenuBar : IDisposable
             // own message exists for UNEXPECTED drops, where nothing else is
             // explaining what happened; here we are the explanation, and two
             // voices racing is worse than either alone.
-            try { rig.SuppressSpeech = true; } catch { /* never block the disconnect */ }
+            try { wasSilent = rig.SuppressSpeech; rig.SuppressSpeech = true; } catch { /* never block the disconnect */ }
         }
 
         _disconnectInFlight = true;
@@ -4066,6 +4067,9 @@ public partial class NativeMenuBar : IDisposable
             }
             finally
             {
+                // The teardown failed and the radio stayed: what it refuses is
+                // said again (#1337).
+                if (rig != null && ReferenceEquals(Rig, rig) && rig.IsConnected) rig.SuppressSpeech = wasSilent;
                 _disconnectInFlight = false;
             }
         });

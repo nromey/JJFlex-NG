@@ -476,10 +476,25 @@ namespace Radios
             if (SentenceNow(fact, text) is { } now) EmitAsserting(Utterance(now, fact), aboutTheRadio: fact.OfTheProgram == null);
         }
 
-        private static string? SentenceNow(ConnectFact fact, string text)
+        /// <summary>
+        /// The sentence as it stands now, null when there is nothing to say.
+        /// The text kept for reference follows it, so it never says what is no
+        /// longer so.
+        /// </summary>
+        private string? SentenceNow(ConnectFact fact, string text)
         {
             if (fact.OfTheProgram == null) return text;
-            try { return fact.OfTheProgram(); }
+            try
+            {
+                string? now = fact.OfTheProgram();
+                lock (_gate)
+                {
+                    int kept = _reference.IndexOf(fact.Full);
+                    if (kept >= 0 && now == null) _reference.RemoveAt(kept);
+                    else if (kept >= 0) _reference[kept] = now!;
+                }
+                return now;
+            }
             catch (Exception ex)
             {
                 Tracing.TraceLine("ConnectBriefing: asking for a program fact's sentence failed: " + ex.Message, System.Diagnostics.TraceLevel.Error);

@@ -202,6 +202,39 @@ public sealed class LayerSliceJumpSentenceTests : IDisposable
         Assert.Equal((50, 85), (s.Slices[0].AudioPan, s.Slices[1].AudioPan));
     });
 
+    /// <summary>B ends after the key and before our own list knows: its number may be another slice's, so nothing is written.</summary>
+    [Fact]
+    public void Nothing_is_written_to_a_slice_whose_life_has_ended() => On(tx: 1, (s, keys) =>
+    {
+        keys.EnterAudioLayer(onPan: false);
+        Press(keys, Keys.V);
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, Keys.Up);
+        Press(keys, Keys.P);
+        Press(keys, Keys.Up);
+        s.Rig.SetVFOFilter(1, 400, 2200);
+        Set(s.Slices[1], "_lifeEnded", true);
+        Assert.Empty(Run(s));
+        Assert.Equal((35, 80, 300, 2400), (s.Slices[1].AudioGain, s.Slices[1].AudioPan, s.Slices[1].FilterLow, s.Slices[1].FilterHigh));
+    });
+
+    /// <summary>Both slices on Wide, and the bracket pressed on each before the radio has either: one step each. Twice on B is two.</summary>
+    [Theory]
+    [InlineData(1, 3100)]
+    [InlineData(2, 4100)]
+    public void Each_slice_steps_its_own_presets(int pressesOnB, int expected) => On(tx: 1, (s, keys) =>
+    {
+        Set(s.Slices[1], "_filterLow", 100);
+        Set(s.Slices[1], "_filterHigh", 2800);
+        keys.EnterFilterLayer();
+        Press(keys, Keys.OemCloseBrackets | Keys.Alt);
+        Press(keys, Keys.B | Keys.Shift);
+        for (int i = 0; i < pressesOnB; i++) Press(keys, Keys.OemCloseBrackets | Keys.Alt);
+        FrequencyRowRig.Said(() => Run(s));
+        Assert.Equal((100, 3100), (s.Slices[0].FilterLow, s.Slices[0].FilterHigh));
+        Assert.Equal((100, expected), (s.Slices[1].FilterLow, s.Slices[1].FilterHigh));
+    });
+
     /// <summary>A jump that goes nowhere keeps its own sentence with nothing after it.</summary>
     [Theory]
     [InlineData(Keys.A, "Slice A active, 14.100.")]
