@@ -150,8 +150,9 @@ namespace Radios.Tests
                 "the hard kill, and the system-wide push to talk watchdogs"),
             ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in DropCarrierNow", 2,
                 "the keyboard hook's fault drop and process exit, which cannot wait"),
-            ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in SetTx", 1,
-                "the controller's safety stops: its time limits (HARD KILL) and its reflected-power cut"),
+            ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in SetTx", 2,
+                "the controller's safety stops: its time limits (HARD KILL) and its reflected-power cut, "
+                + "each dropping the key and then the tune carrier (#1492)"),
 
             // ── A key-ON the scan reads because it is a literal "xmit" ──
             ("Radios/FlexBase.cs", "raw carrier command", "other", 1,

@@ -120,10 +120,10 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
 
     // ── The controller's own safety stops: the time limits and the cut ──
     //
-    // Each asks the unkey GoIdle(safetyStop: true) asks, the key's off and only
-    // that (the tune carrier is not this controller's), BEFORE its trace line,
-    // earcon and words. With the listener blocking the calling thread, the
-    // key's off must already be asked.
+    // Each asks the unkey GoIdle(safetyStop: true) asks, the key's off and then
+    // the tune's (#1492, ruled by Noel: a safety stop drops both carriers),
+    // BEFORE its trace line, earcon and words. With the listener blocking the
+    // calling thread, both offs must already be asked.
 
     [Fact]
     public void The_lock_timeout_asks_the_unkey_while_the_trace_listener_is_blocked()
@@ -132,9 +132,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         _controller.ToggleLock();
         Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);   // positive control: locked
         MethodInfo kill = Private("EnterHardKillFromTimeout");
-        Blocked(() => kill.Invoke(_controller, null), false, out _, out long released, out int queued, out _, offs: 1);
+        Blocked(() => kill.Invoke(_controller, null), false, out _, out long released, out int queued, out _);
         Assert.Equal(1, released);
-        Assert.Equal(1, queued);
+        Assert.Equal(2, queued);
     }
 
     [Fact]
@@ -148,9 +148,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         Assert.NotNull(timer);   // positive control: locking started the fifteen-minute timer
         var tick = (EventHandler?)typeof(System.Windows.Threading.DispatcherTimer).GetField("Tick", Any)!.GetValue(timer);
         Assert.NotNull(tick);
-        Blocked(() => tick!(timer, EventArgs.Empty), false, out _, out long released, out int queued, out _, offs: 1);
+        Blocked(() => tick!(timer, EventArgs.Empty), false, out _, out long released, out int queued, out _);
         Assert.Equal(1, released);
-        Assert.Equal(1, queued);
+        Assert.Equal(2, queued);
     }
 
     [Fact]
@@ -160,9 +160,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         _controller.PttDown();
         Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
         MethodInfo end = Private("EndHoldAtLimit");
-        Blocked(() => end.Invoke(_controller, null), false, out _, out long released, out int queued, out _, offs: 1);
+        Blocked(() => end.Invoke(_controller, null), false, out _, out long released, out int queued, out _);
         Assert.Equal(1, released);
-        Assert.Equal(1, queued);
+        Assert.Equal(2, queued);
     }
 
     [Fact]
@@ -178,9 +178,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         // Read inside the blocked call: a reading is judged by its real age, and
         // on a busy computer it was too old by the time the call came (#1561).
         MethodInfo check = Private("CheckReflectedPower");
-        Blocked(() => { ReflectedCutReading(); check.Invoke(_controller, new object[] { _rig }); }, false, out _, out long released, out int queued, out _, offs: 1);
+        Blocked(() => { ReflectedCutReading(); check.Invoke(_controller, new object[] { _rig }); }, false, out _, out long released, out int queued, out _);
         Assert.Equal(1, released);
-        Assert.Equal(1, queued);
+        Assert.Equal(2, queued);
     }
 
     [Fact]
@@ -227,9 +227,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         MethodInfo tick = Private("AlcTimerTick");
         // Read inside the blocked call, for the reason above (#1561).
         Blocked(() => { ReflectedCutReading(); tick.Invoke(_controller, new object?[] { null, EventArgs.Empty }); }, false,
-            out _, out long released, out int queued, out _, offs: 1);
+            out _, out long released, out int queued, out _);
         Assert.Equal(1, released);
-        Assert.Equal(1, queued);
+        Assert.Equal(2, queued);
         // The watch was stepped on that tick and answered: consumed, and the
         // key it confirmed recorded, as before.
         Assert.Null(typeof(PttSafetyController).GetField("_radioRefusalWatch", Any)!.GetValue(_controller));
@@ -253,7 +253,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         int queuedBefore = QueueCount();
         Private("EnterHardKillFromTimeout").Invoke(_controller, null);
         Assert.Equal(1, _rig.KeyReleasesAsked - releasesBefore);   // the key's off, asked once
-        Assert.Equal(1, QueueCount() - queuedBefore);
+        Assert.Equal(2, QueueCount() - queuedBefore);              // and the tune's, asked once
 
         // The comparison: the same stop on its own radio, with GoIdle made to
         // ask its unkey again, as it did before this round (the early ask, then
@@ -364,7 +364,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
             tick = new Thread(() => { try { k.Tick(); } catch (Exception ex) { tickFailed = ex; } }) { IsBackground = true };
             tick.Start();
             var until = DateTime.UtcNow.AddSeconds(2);
-            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 1))
+            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 2))
                 Thread.Sleep(2);
             long released = k.Released - releasesBefore;
             int queued = k.Queued - queuedBefore;
@@ -374,7 +374,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
 
             Assert.True(stillHeld, "the slice roster was let go before the off was measured, so this proves nothing");
             Assert.Equal(1, released);   // the key's off, asked while the roster was held
-            Assert.Equal(1, queued);
+            Assert.Equal(2, queued);
             Assert.Null(tickFailed);
             Assert.Equal(PttSafetyController.PttState.Idle, k.Controller.State);
             // The cut ended the transmission: its keying line is not said.
@@ -425,7 +425,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
             listener.Watch(tick);
             tick.Start();
             var until = DateTime.UtcNow.AddSeconds(2);
-            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 1))
+            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 2))
                 Thread.Sleep(2);
             long released = k.Released - releasesBefore;
             int queued = k.Queued - queuedBefore;
@@ -435,7 +435,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
 
             Assert.True(heldOnTheTick, "positive control: the tick's own thread reached a held speech line");
             Assert.Equal(1, released);
-            Assert.Equal(1, queued);
+            Assert.Equal(2, queued);
             Assert.Null(tickFailed);
             Assert.Equal(PttSafetyController.PttState.Idle, k.Controller.State);
             Assert.Equal(0, k.Controller.KeyingLinesConfirmed);

@@ -266,6 +266,7 @@ JJFlexWpf.Tests.RulingsRepairOneTests : transmit-audio
 JJFlexWpf.Tests.RulingsRoundTests : transmit-audio
 JJFlexWpf.Tests.RxContentClassifierTests : noise-engines
 JJFlexWpf.Tests.RxDuckTimingTests : needs-a-window
+JJFlexWpf.Tests.SafetyStopsDropTheTuneCarrierTests : transmit-safety
 JJFlexWpf.Tests.SameFileStopSaidOnceTests : check-your-audio
 JJFlexWpf.Tests.SendLoadSkipsMeasureTests : check-your-audio
 JJFlexWpf.Tests.SendPieceLoaderTests : check-your-audio
