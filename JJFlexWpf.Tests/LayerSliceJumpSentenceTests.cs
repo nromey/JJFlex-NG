@@ -59,7 +59,8 @@ public sealed class LayerSliceJumpSentenceTests : IDisposable
         // FlexLib finds the active slice in its own list, which the fixture leaves empty.
         ((List<Slice>)typeof(Radio).GetField("_slices", Any)!.GetValue(s.R.Radio)!).AddRange(s.Slices);
         Assert.Equal((100, 2800, 20), (s.Rig.FilterLow, s.Rig.FilterHigh, s.Rig.AudioGain));   // the fixture has an active slice
-        var keys = new KeyCommands(new KeyCommandContext { GetRigControl = () => s.Rig, GetPower = () => true }, setDefault: true);
+        var keys = new KeyCommands(new KeyCommandContext { GetRigControl = () => s.Rig, GetPower = () => true, GetMainWindow = () => s.Main }, setDefault: true);
+        s.Tuning.FilterPresets = new FilterPresets();
         body(s, keys);
         keys.LiveValueLayer?.Drop();
     });
@@ -112,6 +113,93 @@ public sealed class LayerSliceJumpSentenceTests : IDisposable
     {
         keys.EnterAudioLayer(onPan: false);
         Assert.Equal(new[] { B }, Press(keys, Keys.B | Keys.Shift));
+    });
+
+    // ── and everything the layer does from there is for the new slice (repair 1) ──
+
+    /// <summary>The write commands, once the queue has run. Slice A reports itself active throughout.</summary>
+    private static string[] Run(TuningDoorTargetTests.Station s)
+    {
+        Assert.True(s.Slices[0].Active, "slice A still says it is active, as it does until the radio answers");
+        lock (s.R.Transport.Written) s.R.Transport.Written.Clear();
+        s.RunQueue();
+        Assert.True(s.Slices[0].Active);
+        lock (s.R.Transport.Written) return s.R.Transport.Written.ToArray();
+    }
+
+    [Fact]
+    public void The_volume_arrow_after_a_jump_moves_the_new_slices_volume() => On(tx: 1, (s, keys) =>
+    {
+        keys.EnterAudioLayer(onPan: false);
+        Press(keys, Keys.V);
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, Keys.Up);
+        Run(s);
+        Assert.Equal((20, 40), (s.Slices[0].AudioGain, s.Slices[1].AudioGain));
+        Press(keys, Keys.Escape);
+        Run(s);
+        Assert.Equal((20, 35), (s.Slices[0].AudioGain, s.Slices[1].AudioGain));
+    });
+
+    [Fact]
+    public void The_mute_key_after_a_jump_mutes_the_new_slice() => On(tx: 1, (s, keys) =>
+    {
+        keys.EnterAudioLayer(onPan: false);
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, Keys.M | Keys.Control);
+        Run(s);
+        Assert.Equal((false, true), (s.Slices[0].Mute, s.Slices[1].Mute));
+    });
+
+    /// <summary>The keys, then the edges B ends with. The bracket goes to a preset, the arrows move the filter.</summary>
+    [Theory]
+    [InlineData(Keys.Right)]
+    [InlineData(Keys.Up | Keys.Control)]
+    [InlineData(Keys.OemCloseBrackets | Keys.Alt)]
+    public void A_filter_key_after_a_jump_moves_the_new_slices_filter_and_Escape_puts_that_back(Keys key) => On(tx: 1, (s, keys) =>
+    {
+        keys.EnterFilterLayer();
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, key);
+        FrequencyRowRig.Said(() => Run(s));
+        Assert.Equal((100, 2800), (s.Slices[0].FilterLow, s.Slices[0].FilterHigh));
+        Assert.NotEqual((300, 2400), (s.Slices[1].FilterLow, s.Slices[1].FilterHigh));
+        Press(keys, Keys.Escape);
+        Run(s);
+        Assert.Equal((100, 2800), (s.Slices[0].FilterLow, s.Slices[0].FilterHigh));
+        Assert.Equal((300, 2400), (s.Slices[1].FilterLow, s.Slices[1].FilterHigh));
+    });
+
+    /// <summary>B is on lower sideband, where the filter lies below zero: A's limits would push it to the other side.</summary>
+    [Fact]
+    public void The_limits_after_a_jump_are_the_new_slices_modes() => On(tx: 1, (s, keys) =>
+    {
+        Set(s.Slices[1], "_demodMode", "LSB");
+        Set(s.Slices[1], "_filterLow", -2400);
+        Set(s.Slices[1], "_filterHigh", -300);
+        keys.EnterFilterLayer();
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, Keys.Left);
+        FrequencyRowRig.Said(() => Run(s));
+        Assert.True(s.Slices[1].FilterLow < -2400, "the low edge is " + s.Slices[1].FilterLow);
+        Assert.True(s.Slices[1].FilterHigh < -300, "the high edge is " + s.Slices[1].FilterHigh);
+    });
+
+    /// <summary>Pressed on B, and by the time the queue runs B stands at another position: still B's.</summary>
+    [Fact]
+    public void The_slice_is_the_one_you_were_on_when_you_pressed() => On(tx: 1, (s, keys) =>
+    {
+        keys.EnterAudioLayer(onPan: false);
+        Press(keys, Keys.V);
+        Press(keys, Keys.B | Keys.Shift);
+        Press(keys, Keys.Up);
+        Press(keys, Keys.P);
+        Press(keys, Keys.Up);
+        var ours = (List<Slice>)typeof(FlexBase).GetField("mySlices", Any)!.GetValue(s.Rig)!;
+        lock (ours) ours.Reverse();
+        Run(s);
+        Assert.Equal((20, 40), (s.Slices[0].AudioGain, s.Slices[1].AudioGain));
+        Assert.Equal((50, 85), (s.Slices[0].AudioPan, s.Slices[1].AudioPan));
     });
 
     /// <summary>A jump that goes nowhere keeps its own sentence with nothing after it.</summary>

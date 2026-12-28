@@ -2957,7 +2957,7 @@ namespace Radios.Tests
             Assert.Contains("SelectKey = Keys.V,", source);                  // slice volume
             Assert.Contains("Min = FlexBase.AudioGainMinValue", source);
             Assert.Contains("SwitchTarget(\"mute\", Keys.M | Keys.Control,", source);
-            Assert.Contains("rig.SliceMute = on;", source);
+            Assert.Contains("rig.SetVFOAudio(rig.RXVFO, !on);", source);
             Assert.Contains("SwitchTarget(\"pc-audio\", Keys.P | Keys.Control,", source);
             Assert.Contains("if (rig.PCAudio != on) _context.PCAudioToggle();", source);
             Assert.Contains("SwitchTarget(\"binaural\", Keys.B | Keys.Control,", source);
@@ -3093,7 +3093,7 @@ namespace Radios.Tests
             Assert.Contains("InitialGroup = \"receive\"", source);   // lands on receive (#516)
             Assert.Contains("FreqOutHandlers.FilterBoundsForMode(", source);
             Assert.Contains("FreqOutHandlers.MinFilterWidthHz", source);
-            Assert.Contains("rig.SetFilter(", source);
+            Assert.Contains("rig.SetVFOFilter(rig.RXVFO, ", source);
 
             // #527: ONE step rule, both sides and both doors. Three rules for
             // filter edges existed — the adaptive ladder, TXFilterLowIncrement

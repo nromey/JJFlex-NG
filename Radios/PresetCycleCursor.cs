@@ -50,13 +50,14 @@ namespace Radios
             => string.Join("|", list.ConvertAll(p => p.Name + ":" + p.Low + ":" + p.High));
 
         /// <summary>As above, handing the caller the applied result too.</summary>
-        public void Cycle(FlexBase rig, FilterPresets presets, string mode, int direction, Action<string, FilterApplied> say, Action<bool> boundary)
+        /// <param name="vfo">The slice it is for; the active one when not given.</param>
+        public void Cycle(FlexBase rig, FilterPresets presets, string mode, int direction, Action<string, FilterApplied> say, Action<bool> boundary, int? vfo = null)
         {
             var list = presets.GetPresetsForMode(mode);
             // The default lists are built fresh on every call, so the list is
             // recognised by its contents, not by reference.
             string shape = Shape(list);
-            int liveLow = rig.FilterLow, liveHigh = rig.FilterHigh;
+            var (liveLow, liveHigh) = vfo is int v ? rig.GetVFOFilter(v) : (rig.FilterLow, rig.FilterHigh);
             FilterPreset? preset;
             long press;
             lock (_gate)
@@ -108,7 +109,7 @@ namespace Radios
                     }
                 }
                 say(said, applied);
-            });
+            }, vfo);
         }
     }
 }
