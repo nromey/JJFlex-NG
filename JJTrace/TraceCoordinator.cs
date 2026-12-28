@@ -735,6 +735,8 @@ namespace JJTrace
             {
                 if (stop == TraceRecordingStop.None)
                     TraceRecordingHealth.NoteSink(TraceSinkState.Failed, fault, path, sessionId, generation);
+                else if (Volatile.Read(ref _shuttingDown))   // off for good, and the file says why it ended
+                    TraceRecordingHealth.NoteSink(TraceSinkState.Off, null, null, Guid.Empty, generation);
                 else
                     TraceRecordingHealth.NoteStopped(stop, fault, path, sessionId, generation);
             }
@@ -1757,7 +1759,7 @@ namespace JJTrace
             // A log that would open by itself is a new part like any other: not on
             // a drive already short of space. That ends the recording, not this
             // file, so the reason follows the caller's own.
-            bool standing = request.Resume == TraceResumeIntent.Standing || limit != TraceRecordingStop.None;
+            bool foundByCaller = limit != TraceRecordingStop.None;
             bool wantStanding = request.Resume == TraceResumeIntent.Standing && _standingKeep && !_shuttingDown;
             TraceRecordingStop reached = limit != TraceRecordingStop.None ? limit
                 : sink.WriteFault == null ? sink.Stop : TraceRecordingStop.None;
@@ -1772,8 +1774,8 @@ namespace JJTrace
             if (reached == TraceRecordingStop.None && limit != TraceRecordingStop.None)
                 archiving.MarkOutcome(TraceSessionOutcome.RecordingStopped, StopDetail(limit));
             // The operator is told of the limit only where it is what leaves the
-            // log stopped: not when they switched the log off, or the app is closing.
-            TraceRecordingStop settled = standing ? limit : TraceRecordingStop.None;
+            // log stopped: not when the log is off by choice, or the app is closing.
+            TraceRecordingStop settled = !_shuttingDown && (wantStanding || foundByCaller) ? limit : TraceRecordingStop.None;
 
             // The caller's last observations, written into the file they belong
             // to and nowhere else — and each write's result kept, because a
@@ -2161,10 +2163,21 @@ namespace JJTrace
             // start a new part, so the part is asked for afterwards.
             DrainDeferredLocked();
 
+            // Why this part ends, for a reader of the part alone (#625), then
+            // the machine-readable checkpoint record. Written below, but made
+            // first, because they count towards the limit.
+            int part = sink.PartNumber;
+            string closing = Tracing.TracePrefix() + TraceSelfDescription.CheckpointClosing(part);
+            string record = Tracing.TracePrefix()
+                + "TraceCheckpoint: part " + part.ToString("D3")
+                + " frozen for a problem report; this session continues in part "
+                + (part + 1).ToString("D3");
+
             // The snapshot goes on in a new part, so the limits are asked for
             // here as they are where a part fills up. At one, the log ends with
             // this part, and the bundle carries that.
-            TraceRecordingStop limit = sink.LimitBeforeNewFile();
+            TraceRecordingStop limit = sink.LimitBeforeNewFile(
+                closing.Length + record.Length + 2 * Environment.NewLine.Length);
             if (limit != TraceRecordingStop.None)
             {
                 TraceTransitionResult ended = ArchiveLocked(new TraceArchiveRequest
@@ -2177,20 +2190,9 @@ namespace JJTrace
                 return ended;
             }
 
-            int part = sink.PartNumber;
             string sourcePath = sink.FilePath;
-
-            // Why this part ends, for a reader of the part alone (#625), then
-            // the machine-readable checkpoint record.
-            bool tailUncertain = !sink.WriteTerminalLine(Tracing.TracePrefix()
-                + TraceSelfDescription.CheckpointClosing(part));
-            if (!sink.WriteTerminalLine(Tracing.TracePrefix()
-                + "TraceCheckpoint: part " + part.ToString("D3")
-                + " frozen for a problem report; this session continues in part "
-                + (part + 1).ToString("D3")))
-            {
-                tailUncertain = true;
-            }
+            bool tailUncertain = !sink.WriteTerminalLine(closing);
+            if (!sink.WriteTerminalLine(record)) tailUncertain = true;
 
             string fileTag = session.ResolvePartFileTag();
             TraceSessionEntry entry = FreezeEntry(session, isFinalPart: false);

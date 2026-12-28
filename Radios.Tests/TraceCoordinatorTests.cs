@@ -3790,6 +3790,78 @@ namespace Radios.Tests
                 Assert.Equal(1, CountOf(Assert.Single(ArchivedParts(live)), SpaceReason));
             });
 
+        /// <summary>
+        /// The records that close a snapshot's part count too. Where they would reach the
+        /// limit, no new part is opened past it: the log ends there, once, with one
+        /// reason, and the bundle still gets the part. With room for them it goes on.
+        /// </summary>
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(10000, false)]
+        public void A_snapshot_whose_closing_records_reach_the_limit_opens_no_new_part(long room, bool stops)
+            => WithLimits(part: 1024 * 1024, session: 1024 * 1024, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                for (int i = 0; i < 20; i++) Write(Numbered(i));
+                Tracing.SessionLimitBytes = Tracing.LiveListener.BytesInCurrentPart + room;
+                Assert.True(TraceCoordinator.Recording);
+
+                TraceTransitionResult snap = TraceCoordinator.SnapshotForBundle(live);
+
+                Assert.Equal(TraceTransition.Accepted, snap.Status);
+                Assert.True(TraceEvidencePins.IsPinned(snap.Ticket.SourcePath));
+                string part = File.ReadAllText(snap.Ticket.SourcePath);
+                TraceEvidencePins.Release(snap.Ticket.SourcePath);
+                Assert.Equal(20, AssertEveryLineUpToTheStop(part));
+                Assert.Equal(!stops, snap.TracingOn);
+                Assert.Equal(!stops, TraceCoordinator.Recording);
+                Assert.Equal(!stops, File.Exists(_livePath));
+                Assert.Equal(stops ? 0 : 1, CountOf(part, "TraceCheckpoint:"));   // no promise of a next part
+                Assert.Equal(stops ? 1 : 0, CountOf(part, SizeReason));
+                if (!stops) return;
+                Assert.Equal(1, CountOf(part, ClosingLine));
+                Assert.Null(TraceCoordinator.CurrentHandle);
+                Assert.Equal(TraceRecordingStop.SizeLimit, TraceRecordingHealth.Snapshot().SinkStop);
+                Assert.Single(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                Assert.Single(ArchivedParts(live));
+            });
+
+        /// <summary>
+        /// Nobody is told that recording stopped where no log would have opened anyway:
+        /// the app closing, or the log the operator does not keep. The file still says
+        /// why it ended.
+        /// </summary>
+        [Theory]
+        [InlineData("closing", "drop")]
+        [InlineData("closing", "retirement")]
+        [InlineData("log off", "drop")]
+        public void A_limit_is_not_reported_where_no_log_would_have_followed(string state, string closer)
+            => WithLimits(part: 1024 * 1024, session: 4096, body: () =>
+            {
+                using var changes = new HealthChanges();
+                TraceSessionHandle live = Open();
+                using var held = new HeldFaultRetire();
+                for (int i = 0; i < 100; i++) Write(Numbered(i));
+                Assert.True(held.Captured);
+                if (state == "closing") TraceCoordinator.LatchShutdown();
+                else TraceCoordinator.SetStandingIntent(false, TraceLevel.Info);
+
+                if (closer == "drop")
+                    TraceCoordinator.TryArchive(new TraceArchiveRequest
+                    {
+                        Expected = live, OperationId = Guid.NewGuid(), Outcome = TraceSessionOutcome.ConnectionDropped,
+                        Resume = TraceResumeIntent.Standing,
+                    });
+                held.Run();
+
+                Assert.Null(TraceCoordinator.CurrentHandle);
+                Assert.False(TraceCoordinator.Recording);
+                Assert.DoesNotContain(changes.All, c => c.Kind == TraceRecordingHealthChangeKind.SinkFailed);
+                Assert.Equal(TraceSinkState.Off, TraceRecordingHealth.Snapshot().SinkState);
+                Assert.Equal(1, CountOf(Assert.Single(ArchivedParts(live)), SizeReason));
+            });
+
         /// <summary>The same where a drop would have opened the next log by itself.
         /// The file still says the connection dropped, and then why no log followed.</summary>
         [Fact]

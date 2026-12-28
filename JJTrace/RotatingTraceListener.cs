@@ -207,12 +207,13 @@ namespace JJTrace
         /// The limit that forbids opening another file after this one, or none:
         /// the one already reached, or one a new part would meet now.
         /// </summary>
-        internal TraceRecordingStop LimitBeforeNewFile()
+        /// <param name="closing">What closing this file will still write into it.</param>
+        internal TraceRecordingStop LimitBeforeNewFile(long closing = 0)
         {
             lock (_sync)
             {
                 if (_closed) return TraceRecordingStop.None;
-                return _stop != TraceRecordingStop.None ? _stop : LimitReached(newPartDue: true);
+                return _stop != TraceRecordingStop.None ? _stop : LimitReached(newPartDue: true, closing);
             }
         }
 
@@ -222,9 +223,9 @@ namespace JJTrace
         /// from the last figure taken: a line may be written on a thread that
         /// must not wait for a disk to answer (<see cref="TraceFreeSpace"/>).
         /// </summary>
-        private TraceRecordingStop LimitReached(bool newPartDue)
+        private TraceRecordingStop LimitReached(bool newPartDue, long closing = 0)
         {
-            if ((Stamp?.Session?.BytesInClosedParts ?? 0) + _bytesInPart >= Tracing.SessionLimitBytes)
+            if ((Stamp?.Session?.BytesInClosedParts ?? 0) + _bytesInPart + closing >= Tracing.SessionLimitBytes)
                 return TraceRecordingStop.SizeLimit;
             return newPartDue && TraceFreeSpace.LastKnownAt(FilePath) < Tracing.MinimumFreeBytes
                 ? TraceRecordingStop.LowSpace : TraceRecordingStop.None;
