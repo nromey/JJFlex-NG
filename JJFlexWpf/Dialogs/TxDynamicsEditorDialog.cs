@@ -111,7 +111,7 @@ namespace JJFlexWpf
         private void BuildClaritySections()
         {
             var clarity = Section("audio.clarity.editor.section_clarity");
-            Toggle(_clarityOn, "audio.clarity.editor.on", "audio.clarity_help.on", on => _noise?.SetClarityOn(on, _source), clarity);
+            Toggle(_clarityOn, "audio.clarity.editor.on", "audio.clarity_help.on", () => _noise?.ToggleClarity(_source), clarity);
             foreach (var p in NoiseController.ClarityPresetList) _clarityPreset.Items.Add(NoiseController.ClarityPresetName(p));
             clarity.Children.Add(Labelled("audio.clarity.editor.preset", "audio.clarity_help.preset", _clarityPreset));
             clarity.Children.Add(Button("audio.clarity.editor.load_preset", () =>
@@ -134,7 +134,7 @@ namespace JJFlexWpf
                 bool band = high;
                 var combo = harmonics;
                 var section = Section(headerKey);
-                Toggle(box, onKey, onHelp, on => _noise?.SetClarityBandOn(band, on, _source), section);
+                Toggle(box, onKey, onHelp, () => _noise?.ToggleClarityBand(band, _source), section);
                 foreach (var word in TxClarityHarmonics.All) combo.Items.Add(NoiseController.ClarityHarmonicsName(word));
                 combo.SelectionChanged += (_, _) =>
                 {
@@ -154,7 +154,7 @@ namespace JJFlexWpf
             // ── The compressor ──
             var compressor = Section("audio.dynamics.editor.section_compressor");
             Toggle(_compressorOn, "audio.dynamics.editor.compressor_on", "audio.dynamics_help.compressor_on",
-                on => _noise?.SetCompressorOn(on, _source), compressor);
+                () => _noise?.ToggleCompressor(_source), compressor);
             foreach (var p in NoiseController.CompressorPresets) _preset.Items.Add(NoiseController.CompressorPresetName(p));
             compressor.Children.Add(Labelled("audio.dynamics.editor.preset", "audio.dynamics_help.preset", _preset));
             compressor.Children.Add(Button("audio.dynamics.editor.load_preset", () =>
@@ -172,7 +172,7 @@ namespace JJFlexWpf
             // SAID, as Home's button and the menu's item say it, and shown on the reading line.
             compressor.Children.Add(Button("audio.dynamics.editor.say_compressor", () => { _noise?.SayCompressorNow(); Status(_noise?.CompressorNowSentence()); }));
             Toggle(_handoff, "audio.dynamics.editor.handoff", "audio.dynamics_help.handoff",
-                on => _noise?.SetProcessorHandoffSetting(on, _source), compressor);
+                () => _noise?.SetProcessorHandoffSetting(_handoff.IsChecked == true, _source), compressor);
 
             // ── The split band's crossovers and its three bands ──
             var split = Section("audio.dynamics.editor.section_split");
@@ -192,7 +192,7 @@ namespace JJFlexWpf
             // ── The limiter ──
             var limiter = Section("audio.dynamics.editor.section_limiter");
             Toggle(_limiterOn, "audio.dynamics.editor.limiter_on", "audio.dynamics_help.limiter_on",
-                on => _noise?.SetLimiterOn(on, _source), limiter);
+                () => _noise?.ToggleLimiter(_source), limiter);
             foreach (var lever in NoiseController.LimiterLevers) limiter.Children.Add(Field(lever));
             limiter.Children.Add(Button("audio.dynamics.editor.say_limiter", () => { _noise?.SayLimiterNow(); Status(_noise?.LimiterNowSentence()); }));
         }
@@ -218,13 +218,19 @@ namespace JJFlexWpf
             return panel;
         }
 
-        private void Toggle(CheckBox box, string labelKey, string helpKey, Action<bool> set, Panel into)
+        /// <summary>
+        /// A box and what a press of it asks for. The switches that wait for
+        /// the unkey ask for the other way from the LAST REQUEST, as the
+        /// Transmit menu does (#1531), never for what the box now shows: while
+        /// keyed it goes on showing what is in force.
+        /// </summary>
+        private void Toggle(CheckBox box, string labelKey, string helpKey, Action press, Panel into)
         {
             box.Content = Lexicon.Get(labelKey);
             AutomationProperties.SetName(box, (string)box.Content);
             JJFlexHelp.SetText(box, Lexicon.Get(helpKey));
-            box.Checked += (_, _) => { if (!_filling) { set(true); Refresh(); } };
-            box.Unchecked += (_, _) => { if (!_filling) { set(false); Refresh(); } };
+            box.Checked += (_, _) => { if (!_filling) { press(); Refresh(); } };
+            box.Unchecked += (_, _) => { if (!_filling) { press(); Refresh(); } };
             into.Children.Add(box);
         }
 

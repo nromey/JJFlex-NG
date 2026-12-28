@@ -871,6 +871,14 @@ namespace JJPortaudio
             // ── #1145: a stream that ends on its own ──
             /// <summary>Set by PortAudio's finished callback when the stream ended while still Active. Cleared at each start.</summary>
             public volatile bool Died;
+            public long LastInputTick;
+            public int InputTimeoutMs;
+
+            // The worker saw a first buffer, but the hand-over may run much later.
+            // Use the same three periods plus slack as the old stream's hand-over.
+            public bool InputStopped => Died || (InputTimeoutMs > 0 &&
+                (!System.Threading.Volatile.Read(ref Active) ||
+                 Environment.TickCount64 - System.Threading.Volatile.Read(ref LastInputTick) >= InputTimeoutMs));
             /// <summary>Called on PortAudio's thread when <see cref="Died"/> is set. Must only signal; it must not block or call PortAudio.</summary>
             public volatile Action DiedHook;
             public bool FinishedCallbackRegistered;
@@ -1228,9 +1236,10 @@ namespace JJPortaudio
         /// already completed, so this stream is the one feeding the chain.
         /// One compare-and-swap; never waits.
         /// </summary>
-        internal bool WithdrawTakeOver()
+        internal bool WithdrawTakeOver() => WithdrawStandby(CBData);
+
+        private static bool WithdrawStandby(StreamCB cb)
         {
-            var cb = CBData;
             var handover = cb?.Handover;
             if (handover == null) return false;
             while (true)
@@ -1287,6 +1296,7 @@ namespace JJPortaudio
             {
                 int s = System.Threading.Volatile.Read(ref handover.State);
                 if (s == TxCaptureHandover.Withdrawn || s == TxCaptureHandover.TookOver) return;
+                if (cb.InputStopped) { WithdrawTakeOver(); return; }
                 if (System.Threading.Interlocked.CompareExchange(ref handover.State, TxCaptureHandover.TookOver, s) == s) break;
             }
             System.Threading.Volatile.Write(ref handover.Next, null);
@@ -1338,6 +1348,9 @@ namespace JJPortaudio
 
         /// <summary>True when the stream ended on its own since it last started (#1145).</summary>
         internal bool Died { get { var cb = CBData; return cb != null && cb.Died; } }
+        internal bool InputStopped => CBData?.InputStopped ?? true;
+        public static int HandoverWaitMs(int callbacksPerSecond) =>
+            3000 / Math.Max(1, callbacksPerSecond > 0 ? callbacksPerSecond : AudioBuffering.DefaultCallbacksPerSecond) + 50;
 
         /// <summary>What to call, on PortAudio's thread, when the stream dies. Signal only.</summary>
         internal Action DiedHook
@@ -1735,6 +1748,7 @@ namespace JJPortaudio
             }
             Tracing.TraceLine("Audio.Open buffer size set to:" + bufSZ, TraceLevel.Info);
             CBData.BufferSize = bufSZ;
+            CBData.InputTimeoutMs = HandoverWaitMs(cbPerSec);
 
             // ── #473: the playback queue gets a policy, not just a meter ──
             //
@@ -2391,6 +2405,11 @@ namespace JJPortaudio
                 StreamCB data = queues.getQ((int)userData);
                 if (data == null) return;
                 if (!StreamEnd.IsDeath(finishedFired: true, active: data.Active)) return;
+                // Retire a dying standby through the same decision as a key
+                // withdrawal. Death of the running stream must still allow a force.
+                var handover = System.Threading.Volatile.Read(ref data.Handover);
+                if (handover != null && !ReferenceEquals(System.Threading.Volatile.Read(ref handover.Active), data))
+                    WithdrawStandby(data);
                 data.Died = true;
                 data.DiedHook?.Invoke();
             }
@@ -2460,14 +2479,14 @@ namespace JJPortaudio
                     try { keyed = keySource(); }
                     catch { keyed = true; }
                 }
-                if (keyed)
+                var next = System.Threading.Volatile.Read(ref handover.Next);
+                if (keyed || next == null || next.InputStopped)
                 {
                     System.Threading.Interlocked.CompareExchange(ref handover.State, TxCaptureHandover.Withdrawn, TxCaptureHandover.Requested);
                 }
                 else if (System.Threading.Interlocked.CompareExchange(ref handover.State, TxCaptureHandover.TookOver, TxCaptureHandover.Requested)
                          == TxCaptureHandover.Requested)
                 {
-                    StreamCB next = System.Threading.Volatile.Read(ref handover.Next);
                     System.Threading.Volatile.Write(ref handover.Next, null);
                     System.Threading.Volatile.Write(ref handover.Active, next);
                 }
@@ -2487,8 +2506,8 @@ namespace JJPortaudio
             // callback): tell PortAudio to stop calling us.
             if (data == null) return PortAudio.PaStreamCallbackResult.paAbort;
 
-            // Threads Track: read the glitch report before anything else —
-            // a final callback can carry flags too.
+            // Count standby deliveries too, before the producer gate can return.
+            System.Threading.Volatile.Write(ref data.LastInputTick, Environment.TickCount64);
             noteStatusFlags(data, statusFlags, data.StreamName);
             noteDeviceLatency(data, ref timeInfo, true);
 

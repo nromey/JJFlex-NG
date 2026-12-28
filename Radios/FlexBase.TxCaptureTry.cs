@@ -18,6 +18,16 @@ namespace Radios
         // receiving, never keyed, never during a microphone check or a
         // recording, once per connection. The environment override still wins.
         //
+        // #1536: a machine that already HOLDS a pass comes through here too. The
+        // capture opens at connect, normally before the helper has said what it
+        // costs, so it opened at 10 whatever was held, and NR2 and NNR answered
+        // late on transmit for the whole first connection. When the cost arrives
+        // the same step hands the capture over to 50 (_txTryPassHeld): the same
+        // conditions, open and swap, and nothing measured, so the stream is
+        // judged as it closes like any opened at 50, and never sent back to 10
+        // by a microphone check. If the faster stream will not open, the pass is
+        // kept, since it is a measurement of the rate and this is not.
+        //
         // HOW THE MICROPHONE IS NEVER LEFT SILENT. Make before break: the faster
         // stream is OPENED while the running one carries on (two streams on one
         // capture device; PortAudio's WASAPI shared mode and MME both allow it).
@@ -93,6 +103,7 @@ namespace Radios
         private long _txTryNextCheckTick;
         private object _txTryChannel;           // the connection (input channel) the try state belongs to
         private bool _txTryDone;                 // one try per connection
+        private bool _txTryPassHeld;             // this one uses a pass already held (#1536): nothing to measure
         private bool _txTryRunning;
         private bool _txTryDisturbed;
         private bool _txTryFallbackDue;
@@ -151,8 +162,8 @@ namespace Radios
         //
         // THE SWAP IS ADMITTED, NOT ASSUMED. After every open (the try's and the
         // fall back's), on the loop, under the capture admission lock: keyed (our
-        // Mox, the interlock, or a key-down admitted in the last
-        // TxKeyAdmissionFreshMs that the radio has not yet reported), any key-down
+        // Mox, the interlock, a check's hold, a recent admission or an
+        // unsettled key or tune regardless of age), any key-down
         // admitted since the open began, a microphone check, a recording, a
         // generated source, a stopped capture, or a changed connection each
         // refuse it; the new stream is closed (off the loop) and the try waits for
@@ -173,7 +184,7 @@ namespace Radios
         // carries the over, and nothing captured is fed twice into it. The
         // key-down's own part is one compare-and-swap; it still never waits.
 
-        /// <summary>A key-down we admitted counts as keyed for this long, until the radio's own report says so (or not).</summary>
+        /// <summary>Short admission grace. An outstanding key still blocks a hand-over after this expires.</summary>
         internal const int TxKeyAdmissionFreshMs = 2000;
 
         /// <summary>How long a swap's new stream, started beside the running one, may take to deliver its first buffer (on its worker) before it counts as not starting (repair 1).</summary>
@@ -186,7 +197,7 @@ namespace Radios
         /// by force (repair 1).
         /// </summary>
         internal static int TxHandoverWaitMs(int runningCallbacksPerSecond) =>
-            3000 / Math.Max(1, runningCallbacksPerSecond > 0 ? runningCallbacksPerSecond : TxCallbackRate.Shipped) + 50;
+            JJPortaudio.Audio.HandoverWaitMs(runningCallbacksPerSecond);
 
         private object _txCaptureAdmissionObject;
         private object TxCaptureAdmission =>
@@ -233,8 +244,31 @@ namespace Radios
         /// </summary>
         private readonly TxChainGate txChainGate = new TxChainGate();
 
-        /// <summary>Our unkey: a key-down admitted earlier no longer counts. Never waits.</summary>
+        /// <summary>Our unkey ends the admission grace. The key record still owns its release. Never waits.</summary>
         private void NoteTxKeyUpRequested() => System.Threading.Volatile.Write(ref _txKeyAdmittedTick, 0);
+
+        // The admission clock covers the gap before the key record is published.
+        // After that, use the same lifetime as a transmit-chain restore, including
+        // an OFF still owed or awaiting receive. A check can outlive a newer ask.
+        private bool TxCaptureKeyPending
+        {
+            get
+            {
+                if (TxKeyRecentlyAdmitted) return true;
+                try
+                {
+                    var connection = theRadio?.CurrentCommandConnection;
+                    if (connection == null) return LatestOwnKey?.Live == true;
+                    if (OwnCarrierNotEnded(connection) != null) return true;
+                    foreach (var claim in System.Threading.Volatile.Read(ref s_lineClaims))
+                        if (claim.IsOpen && ReferenceEquals(claim.Connection, connection)) return true;
+                    foreach (var pair in System.Threading.Volatile.Read(ref s_lineKeys))
+                        if (CheckKeyHolds(pair.Key, pair.Value, connection, record: false)) return true;
+                    return false;
+                }
+                catch { return true; }
+            }
+        }
 
         private bool TxKeyRecentlyAdmitted
         {
@@ -271,6 +305,7 @@ namespace Radios
             public JJAudioStream Beside;         // Try and Fallback: the running stream it is to replace, make before break (repair 1)
             public bool StartFailed;             // Try and Fallback: it opened but would not start, or started and produced nothing
             public string StartFailedWhy = "";
+            public bool StoppedAfterDelivering;  // StartFailed, but it did deliver beside the running one first: no verdict on this device
             public int State;   // 0 opening, 1 opened and waiting for the loop, 2 taken by the loop, 3 abandoned
             public bool Fallback => Kind == TxOpenKind.Fallback;
         }
@@ -447,10 +482,11 @@ namespace Radios
                 try { producing = opened.WaitUntilProducing(TxStandbyProducingMs); } catch { producing = false; }
                 job.OpenMs = Environment.TickCount64 - t0;
                 var standing = opened;
-                if (!producing)
+                if (!producing || standing.InputStopped)
                 {
                     job.StartFailed = true;
-                    job.StartFailedWhy = "it started but delivered no audio within " + TxStandbyProducingMs + " ms";
+                    job.StoppedAfterDelivering = producing;
+                    job.StartFailedWhy = producing ? "it stopped delivering audio" : "it started but delivered no audio within " + TxStandbyProducingMs + " ms";
                     opened = null;
                     if (!JJPortaudio.Audio.RunOnServer(job.Server, null, () => { try { standing.Close(); } catch { } }))
                         Tracing.TraceLine("TxCallbackRate: a standing-by stream's close found its audio server already ended; nothing posted", TraceLevel.Info);
@@ -578,7 +614,7 @@ namespace Radios
 
             if (_txTryFallbackDue)
             {
-                if (keyed || TxKeyRecentlyAdmitted || busy || sourceEngaged || !channel.Started) return; // at once, as soon as it is allowed
+                if (keyed || TxCaptureKeyPending || busy || sourceEngaged || !channel.Started) return; // at once, as soon as it is allowed
                 StartTxOpenJob(TxCallbackRate.Shipped, TxOpenKind.Fallback, channel);
                 TakeReturnedTxOpen(channel);
                 return;
@@ -588,11 +624,12 @@ namespace Radios
             TxCallbackVerdict verdict = null;
             try { verdict = TxCallbackRate.Store?.Find(capture, TxCallbackRate.Fast); } catch { verdict = null; }
             var decision = TxCallbackRate.ShouldTry(AudioBuffering.ConfiguredTxCallbacksPerSecond(), TxCallbackRate.HelperFrameCostP99Nanos,
-                verdict, DateTime.UtcNow, _txCallbackRateThisStream, _txTryDone, keyed || TxKeyRecentlyAdmitted, busy, channel.Started && !sourceEngaged);
+                verdict, DateTime.UtcNow, _txCallbackRateThisStream, _txTryDone, keyed || TxCaptureKeyPending, busy, channel.Started && !sourceEngaged);
             if (decision.Answer != TxTryAnswer.Try) return;
 
             _txTryDone = true;
             _txTryReason = decision.Reason;
+            _txTryPassHeld = decision.PassHeld;
             StartTxOpenJob(TxCallbackRate.Fast, TxOpenKind.Try, channel);
             TakeReturnedTxOpen(channel); // a worker that ran inline (the windowless tests) is already back
         }
@@ -615,6 +652,22 @@ namespace Radios
                 PublishTxCaptureReplacement(job, channel);
                 return;
             }
+            if (fresh != null && fresh.InputStopped)
+            {
+                CloseTxStreamOffLoop(fresh, job.Server);
+                fresh = null;
+                job.StartFailed = true;
+                job.StoppedAfterDelivering = true;
+                job.StartFailedWhy = "it stopped delivering audio before the hand-over";
+            }
+            if (fresh == null && !job.Fallback && _txTryPassHeld)
+            {
+                // #1536: the pass stands, and the next connection opens at it.
+                Tracing.TraceLine("TxCallbackRate: the hand-over to " + TxCallbackRate.Fast + " a second (" + _txTryReason + ") did not happen: the faster stream "
+                    + (job.StartFailed ? job.StartFailedWhy + " beside the running one" : "would not open alongside the running one") + " (" + job.OpenMs
+                    + " ms, off the receive loop); the microphone carried on at " + _txCallbackRateThisStream + " untouched, and the pass is kept", TraceLevel.Warning);
+                return;
+            }
             if (fresh == null && job.StartFailed)
             {
                 // Repair 1: it opened but would not start (or delivered nothing)
@@ -632,6 +685,16 @@ namespace Radios
                         + " (" + job.OpenMs + " ms); the microphone carries on at " + TxCallbackRate.Fast
                         + " untouched, asked again in " + TxTryFallbackRetryMs / 1000 + " seconds", TraceLevel.Error);
                     _txTryNextCheckTick = Environment.TickCount64 + TxTryFallbackRetryMs;
+                    return;
+                }
+                if (job.StoppedAfterDelivering)
+                {
+                    // It ran beside the other stream and then stopped, so it is
+                    // no evidence that this device cannot run two at once.
+                    // Nothing is recorded; the next connection may try again.
+                    Tracing.TraceLine("TxCallbackRate: (" + _txTryReason + "): the faster stream delivered audio beside the running one, then " + job.StartFailedWhy
+                        + " (" + job.OpenMs + " ms, off the receive loop); the microphone carried on at " + _txCallbackRateThisStream
+                        + " untouched; nothing recorded, and not tried again on this connection", TraceLevel.Warning);
                     return;
                 }
                 var failedCapture = ExpectedTxCapture(OpusTxSampleRateSetting);
@@ -672,12 +735,12 @@ namespace Radios
                 return;
             }
             _txTryOpenMs = job.OpenMs;
-            string why = job.Fallback ? "fall back after the automatic try: " + _txTryFallbackWhy : "the automatic try";
+            string why = job.Fallback ? "fall back after the automatic try: " + _txTryFallbackWhy : _txTryPassHeld ? _txTryReason : "the automatic try";
             var result = SwapTxCaptureStreamAdmitted(fresh, job.Beside, job.Rate, why, job.KeyDownsAtStart, out string refusal);
             if (result == TxSwapResult.Refused)
             {
                 CloseTxStreamOffLoop(fresh, job.Server);
-                Tracing.TraceLine("TxCallbackRate: the " + (job.Fallback ? "fall back" : "automatic try") + " at " + job.Rate
+                Tracing.TraceLine("TxCallbackRate: the " + (job.Fallback ? "fall back" : _txTryPassHeld ? "hand-over on a held pass" : "automatic try") + " at " + job.Rate
                     + " a second opened (" + job.OpenMs + " ms) but was not swapped in: " + refusal
                     + "; the microphone carries on as it was, and it is asked again at the next unkeyed moment", TraceLevel.Info);
                 if (!job.Fallback) _txTryDone = false; // abandoned before it began: ask again later
@@ -688,6 +751,7 @@ namespace Radios
                 _txTryFallbackDue = false;
                 return;
             }
+            if (_txTryPassHeld) return; // already measured: judged as it closes, like a stream opened at this rate (#1536)
             _txTryRunning = true;
             _txTryDisturbed = false;
         }
@@ -834,7 +898,7 @@ namespace Radios
         private bool TxKeyedSinceSwapAdmitted(long keyDownsAtStart)
         {
             if (System.Threading.Interlocked.Read(ref _txKeyDownAdmissions) != keyDownsAtStart) return true;
-            try { return TransmitKeyedOrInterlock; } catch { return true; }
+            return TransmitKeyedOrInterlock || TxCaptureKeyPending;
         }
 
         /// <summary>
@@ -867,7 +931,7 @@ namespace Radios
                 bool sourceEngaged;
                 try { sourceEngaged = !TxInputSources.Idle; } catch { sourceEngaged = true; }
                 if (System.Threading.Interlocked.Read(ref _txKeyDownAdmissions) != keyDownsAtStart) refusal = "a key-down arrived while it opened";
-                else if (keyed || TxKeyRecentlyAdmitted) refusal = "the radio is keyed";
+                else if (keyed || TxCaptureKeyPending) refusal = "the transmitter is in use";
                 else if (TxCheckOrRecordingRunning) refusal = "a microphone check or recording holds the device";
                 else if (sourceEngaged) refusal = "a generated source is engaged";
                 else if (!opusInputAvailable || !ReferenceEquals(opusInputChannel, channel)) refusal = "the connection changed";
@@ -907,7 +971,10 @@ namespace Radios
                                     // key-down's withdrawal can still win the race.
                                     fresh.ForceTakeOver();
                                     forced = fresh.HasTakenOver;
-                                    abandoned = !forced;
+                                    // Asked of the outcome itself: the running
+                                    // stream may have said "took over" and not
+                                    // yet named this one, which is completed too.
+                                    abandoned = fresh.WithdrawTakeOver();
                                     break;
                                 }
                                 System.Threading.Thread.Sleep(1);
@@ -921,7 +988,8 @@ namespace Radios
                         // The running stream was never touched and carries on;
                         // the caller closes the new one and asks again at the
                         // next unkeyed moment.
-                        refusal = "a key-down arrived before the hand-over completed (" + handoverMs + " ms in); the running stream carried on";
+                        refusal = fresh.InputStopped ? "the new stream stopped delivering audio" :
+                            "a key-down arrived before the hand-over completed (" + handoverMs + " ms in); the running stream carried on";
                         return TxSwapResult.Refused;
                     }
                     channel.PortAudioStream = fresh;

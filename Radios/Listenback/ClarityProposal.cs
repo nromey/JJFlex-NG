@@ -53,6 +53,38 @@ public sealed record ClarityProposal(
     double MiddleDeviationDb,
     IReadOnlyList<BandDeviation> Deviations)
 {
+    /// <summary>
+    /// What a band this pass proposes nothing for is LEFT AS (#1539): the
+    /// operator's own setting now, its switch included, so keeping the offer
+    /// never changes a band the report says to keep. Apart from
+    /// <see cref="Current"/>, which is what the measurement is counted up from
+    /// and reads a band that was adding nothing as off. The same as
+    /// <see cref="Current"/> until <see cref="LeavingTheRestAs"/> says otherwise.
+    /// </summary>
+    public ClaritySettings LeftAs { get => _leftAs ?? Current; private init => _leftAs = value; }
+    private readonly ClaritySettings _leftAs;
+
+    /// <summary>
+    /// This proposal with every band it proposes nothing for left as
+    /// <paramref name="now"/> has it. <paramref name="live"/> is the same
+    /// settings as they act now, every band off with the stage off
+    /// (<see cref="ClaritySuggestInput.EffectiveCurrent"/>).
+    /// </summary>
+    public ClarityProposal LeavingTheRestAs(ClaritySettings now, ClaritySettings live) => this with
+    {
+        LeftAs = now,
+        Proposed = new ClaritySettings(
+            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High, live.High) : now.High,
+            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low, live.Low) : now.Low),
+    };
+
+    // The take supplies the amount to aim for. The operator supplies the
+    // sound. Keep the rule's initial tune only when the band added nothing in
+    // the take and adds nothing today; a tune in use today is the operator's.
+    private static ClarityBand Offer(ClarityBand measured, ClarityBand proposed, ClarityBand now, ClarityBand live) =>
+        now.WithEnabled(true).WithTune(measured.AddsNothing && live.AddsNothing ? proposed.TuneHz : now.TuneHz)
+            .WithMix(proposed.MixPercent);
+
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;
     public bool ProposesFullness => Fullness == ClarityJudgement.Proposed;
 

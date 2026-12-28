@@ -338,6 +338,7 @@ namespace JJFlexWpf
                 parts.Add(r.Refusal switch
                 {
                     ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.refused.no_take"),
+                    ClaritySuggestRefusal.NoClaritySettings => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
                     ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.refused.not_playable"),
                     ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.refused.no_speech_render"),
                     ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.refused.passband_holds_no_band"),
@@ -450,6 +451,12 @@ namespace JJFlexWpf
                     parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
                 }
                 else parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on_without_playback" : "audio.clarity_suggest.can_keep_without_playback"));
+                // #1539: Keep leaves a band it suggests nothing for as it is set, so switching JJ Clarity on
+                // starts that band adding too, though the report has just said to keep it.
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesBrightness && !o.Offer.Proposed.High.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.comes_on_with_keep"));
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesFullness && !o.Offer.Proposed.Low.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.comes_on_with_keep"));
             }
             // "Suggests keeping your settings" only when the final outcome found no band short (repair 3).
             else if (NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
@@ -581,7 +588,7 @@ namespace JJFlexWpf
                 d.Add(r.Refusal switch
                 {
                     ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.details.refused.no_take"),
-                    ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
+                    ClaritySuggestRefusal.NotPlayable or ClaritySuggestRefusal.NoClaritySettings => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
                     ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.details.refused.no_speech_render", ("mode", Fact(o.TakeMode))),
                     ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.details.refused.passband_holds_no_band"),
                     ClaritySuggestRefusal.NoTransmitFilter => Lexicon.Get("audio.clarity_suggest.details.refused.no_transmit_filter"),

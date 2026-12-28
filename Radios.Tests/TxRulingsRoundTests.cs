@@ -53,7 +53,12 @@ namespace Radios.Tests
             Assert.Equal(TxTryAnswer.NotNow, Ask(running: false).Answer);
             Assert.Equal(TxTryAnswer.NotNow, Ask(cost: null).Answer);                         // engines not yet qualified
             Assert.Equal(TxTryAnswer.NotNow, Ask(cost: TxCallbackRate.CostBudgetNanos).Answer);
-            Assert.Equal(TxTryAnswer.NotThisConnection, Ask(verdict: Verdict(true, Now.AddDays(-1))).Answer);
+            // #1536: a held pass is used now, by the same step; this asserted "not this connection" until 2026-12-27.
+            var held = Ask(verdict: Verdict(true, Now.AddDays(-1)));
+            Assert.Equal(TxTryAnswer.Try, held.Answer);
+            Assert.True(held.PassHeld);
+            Assert.False(Ask().PassHeld);
+            Assert.Equal(TxTryAnswer.NotNow, Ask(keyed: true, verdict: Verdict(true, Now.AddDays(-1))).Answer);
             Assert.Equal(TxTryAnswer.NotThisConnection, Ask(verdict: Verdict(false, Now.AddDays(-1))).Answer);
             Assert.Equal(TxTryAnswer.NotThisConnection, Ask(tried: true).Answer);
             Assert.Equal(TxTryAnswer.NotThisConnection, Ask(rate: TxCallbackRate.Fast).Answer);

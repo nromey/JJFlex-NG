@@ -88,6 +88,44 @@ public sealed class TxSplitRepairOneTests
         Assert.Same(p.FreshCb, p.Handover.Next);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_standby_that_dies_after_the_request_cannot_take_the_chain(bool force)
+    {
+        using var p = new Pair();
+        p.Fresh.RequestTakeOver();
+        p.FreshCb.Died = true;
+        if (force) p.Fresh.ForceTakeOver();
+        else
+        {
+            Assert.True(Audio.EnterTxChain(p.Handover, p.Gate, p.OldCb));
+            Audio.LeaveTxChain(p.Handover, p.Gate, p.OldCb, mayHandOver: true);
+        }
+        Assert.True(p.Fresh.TakeOverWithdrawn);
+        Assert.Same(p.OldCb, p.Handover.Active);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_standby_that_stops_delivering_without_a_death_signal_is_withdrawn(bool force)
+    {
+        using var p = new Pair();
+        p.FreshCb.Active = true;
+        p.FreshCb.InputTimeoutMs = FlexBase.TxHandoverWaitMs(TxCallbackRate.Fast);
+        p.FreshCb.LastInputTick = Environment.TickCount64 - p.FreshCb.InputTimeoutMs;
+        p.Fresh.RequestTakeOver();
+        if (force) p.Fresh.ForceTakeOver();
+        else
+        {
+            Assert.True(Audio.EnterTxChain(p.Handover, p.Gate, p.OldCb));
+            Audio.LeaveTxChain(p.Handover, p.Gate, p.OldCb, mayHandOver: true);
+        }
+        Assert.True(p.Fresh.TakeOverWithdrawn);
+        Assert.Same(p.OldCb, p.Handover.Active);
+    }
+
     [Fact]
     public void A_forced_take_over_never_lets_two_callbacks_into_the_chain()
     {
@@ -159,7 +197,8 @@ public sealed class TxSplitRepairOneTests
                 // force, a buffer it had already begun may still finish: only the
                 // overlap is asked of that case.)
                 if (!forced) Volatile.Write(ref handedOver, true);
-                Thread.Sleep(20);
+                Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref freshFed) > 0, TimeSpan.FromSeconds(5)),
+                    "the replacement callback did not feed the chain");
             }
             finally
             {

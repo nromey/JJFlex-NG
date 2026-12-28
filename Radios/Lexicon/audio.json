@@ -2919,6 +2919,8 @@
   "audio.clarity_suggest.can_keep_switches_on": {"text": "Compare Hear Before and Hear After. Then choose Keep, Adjust or Discard. Keep also switches on JJ Clarity.", "delivery": null},
   "audio.clarity_suggest.can_keep_without_playback": {"text": "The preview couldn't be saved for playback. You can still choose Keep, Adjust or Discard.", "delivery": null},
   "audio.clarity_suggest.can_keep_switches_on_without_playback": {"text": "The preview couldn't be saved for playback. You can still choose Keep, Adjust or Discard. Keep also switches on JJ Clarity.", "delivery": null},
+  "audio.clarity_suggest.brightness.comes_on_with_keep": {"text": "WORDING PLACEHOLDER: Your brightness setting is on, so it starts working too when Keep switches on JJ Clarity.", "delivery": null},
+  "audio.clarity_suggest.fullness.comes_on_with_keep": {"text": "WORDING PLACEHOLDER: Your fullness setting is on, so it starts working too when Keep switches on JJ Clarity.", "delivery": null},
   "audio.clarity_suggest.nothing_needed": {"text": "JJ Clarity suggests keeping your settings for the parts of your voice it could measure.", "delivery": null},
   "audio.clarity_suggest.changes_nothing": {"text": "Your settings are as you left them.", "delivery": null},
   "audio.clarity_suggest.kept": {"text": "JJ Clarity suggestion kept.", "delivery": null},

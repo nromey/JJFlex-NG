@@ -1641,8 +1641,18 @@ namespace JJFlexWpf
         }
 
         /// <summary>One band of JJ Clarity on or off (the high band adds brightness, the low band fullness): a switch (S2).</summary>
-        public static TxChangeResult SetClarityBandEnabled(bool high, bool on) => ShapingSwitch(
-            s => { s.Clarity.Band(high).Enabled = on; s.Clarity.PresetId = ""; }, RequestClarityBands);
+        public static TxChangeResult SetClarityBandEnabled(bool high, bool on)
+        {
+            // While edits wait, the loaded preset is still in force. A second
+            // press can undo the first. Restore its name only on a full match,
+            // never by guessing a preset from a custom setting.
+            var preset = JJPortaudio.ClarityPresets.Find(ClaritySetup.PresetId ?? "");
+            return ShapingSwitch(s =>
+            {
+                s.Clarity.Band(high).Enabled = on;
+                s.Clarity.PresetId = preset != null && s.Clarity.ToSettings().Equals(preset.Settings) ? preset.Id : "";
+            }, RequestClarityBands);
+        }
 
         /// <summary>The harmonics one band makes (a word of <see cref="TxClarityHarmonics"/>): a switch (S2), because it changes the sound's character and the band the shaper is fed.</summary>
         public static TxChangeResult SetClarityHarmonics(bool high, string harmonics)
@@ -1908,15 +1918,20 @@ namespace JJFlexWpf
             var c = s.Compressor.ToSettings();
             var l = s.Limiter.ToSettings();
             bool bypassed = Conditioner?.BypassAll == true;
-            var cl = s.Clarity.ToSettings();
+            string clarity = DescribeClarity(s.Clarity);
+            return FormattableString.Invariant(
+                $"setup={(name.Length > 0 ? name : "none")} ({applied}); stages={(stages.Count > 0 ? string.Join(",", stages) : "none")}{(bypassed ? " (standing aside: CW or digital)" : "")}; clarity=[{clarity}]; compressor={(c.Enabled ? (c.SplitBand ? "split band, crossovers " + c.CrossoverLowHz.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " and " + c.CrossoverHighHz.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " Hz, " : "") + FormattableString.Invariant($"threshold {c.ThresholdDb:0.#} dBFS peak, ratio {c.RatioToOne:0.##}, attack {c.AttackMs:0.#} ms, release {c.ReleaseMs:0} ms, knee {c.KneeDb:0.#} dB, makeup {c.MakeupDb:0.#} dB, drive {c.DriveDb:0.#} dB, rotator {c.RotatorStages}") + (s.Compressor.PresetId.Length > 0 ? ", preset " + s.Compressor.PresetId : "") : "off")}; limiter={(l.Enabled ? FormattableString.Invariant($"ceiling {l.CeilingDb:0.#} dBFS, release {l.ReleaseMs:0} ms, look-ahead {l.LookAheadMs:0.#} ms") : "off")}");
+        }
+
+        internal static string DescribeClarity(TxClaritySetup setup)
+        {
+            var cl = setup.ToSettings();
             static string ClarityBandText(JJPortaudio.ClarityBand b) => b.Enabled
                 ? FormattableString.Invariant($"tune {b.TuneHz:0} Hz, drive {b.DriveDb:0.#} dB, mix {b.MixPercent:0.#} percent, {TxClarityHarmonics.ToWord(b.Harmonics)} harmonics")
                 : "off";
-            string clarity = s.Clarity.Enabled
-                ? "high band " + ClarityBandText(cl.High) + "; low band " + ClarityBandText(cl.Low) + (s.Clarity.PresetId.Length > 0 ? "; preset " + s.Clarity.PresetId : "")
+            return setup.Enabled
+                ? "high band " + ClarityBandText(cl.High) + "; low band " + ClarityBandText(cl.Low) + (setup.PresetId.Length > 0 ? "; preset " + setup.PresetId : "")
                 : "off";
-            return FormattableString.Invariant(
-                $"setup={(name.Length > 0 ? name : "none")} ({applied}); stages={(stages.Count > 0 ? string.Join(",", stages) : "none")}{(bypassed ? " (standing aside: CW or digital)" : "")}; clarity=[{clarity}]; compressor={(c.Enabled ? (c.SplitBand ? "split band, crossovers " + c.CrossoverLowHz.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " and " + c.CrossoverHighHz.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " Hz, " : "") + FormattableString.Invariant($"threshold {c.ThresholdDb:0.#} dBFS peak, ratio {c.RatioToOne:0.##}, attack {c.AttackMs:0.#} ms, release {c.ReleaseMs:0} ms, knee {c.KneeDb:0.#} dB, makeup {c.MakeupDb:0.#} dB, drive {c.DriveDb:0.#} dB, rotator {c.RotatorStages}") + (s.Compressor.PresetId.Length > 0 ? ", preset " + s.Compressor.PresetId : "") : "off")}; limiter={(l.Enabled ? FormattableString.Invariant($"ceiling {l.CeilingDb:0.#} dBFS, release {l.ReleaseMs:0} ms, look-ahead {l.LookAheadMs:0.#} ms") : "off")}");
         }
 
         // ------------------------------------------------------------------
