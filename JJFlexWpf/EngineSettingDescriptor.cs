@@ -8,7 +8,9 @@ namespace JJFlexWpf
     {
         None, LibraryMissing, ModelMissing, InitFailed, HelperNotRunning,
         HelperMissing, HelperVersionMismatch, NoSupportedGpu, GpuTooOld,
-        NotDownloaded, LicenceNotAccepted, NotOn32Bit
+        NotDownloaded, LicenceNotAccepted, NotOn32Bit,
+        // NVIDIA noise reduction's own (#768), added at the end: the numbers above do not move.
+        CardLost, DriverTooOld, RuntimeMissing, RuntimeTooOld
     }
 
     public enum EngineSettingKind { Number, Choice }

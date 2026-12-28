@@ -1166,6 +1166,10 @@ namespace JJFlexWpf
                 Unavailability.NotDownloaded => "audio.noise_surface.unavailable.notdownloaded",
                 Unavailability.LicenceNotAccepted => "audio.noise_surface.unavailable.licencenotaccepted",
                 Unavailability.NotOn32Bit => "audio.noise_surface.unavailable.noton32bit",
+                Unavailability.CardLost => "audio.noise_surface.unavailable.cardlost",
+                Unavailability.DriverTooOld => "audio.noise_surface.unavailable.drivertooold",
+                Unavailability.RuntimeMissing => "audio.noise_surface.unavailable.runtimemissing",
+                Unavailability.RuntimeTooOld => "audio.noise_surface.unavailable.runtimetooold",
                 Unavailability.None => "audio.noise_surface.unavailable.none",
                 _ => "audio.noise_surface.unavailable.initfailed",
             };
@@ -1173,7 +1177,8 @@ namespace JJFlexWpf
             if (transmit && replaced != null) text += " " + L("audio.noise_surface.replaced_clause", ("other", TxName(replaced)));
             bool canComeTrue = reason is Unavailability.HelperNotRunning or Unavailability.HelperMissing or Unavailability.HelperVersionMismatch
                 or Unavailability.LibraryMissing or Unavailability.ModelMissing or Unavailability.NotDownloaded
-                or Unavailability.LicenceNotAccepted or Unavailability.NoSupportedGpu;
+                or Unavailability.LicenceNotAccepted or Unavailability.NoSupportedGpu
+                or Unavailability.CardLost or Unavailability.DriverTooOld or Unavailability.RuntimeMissing or Unavailability.RuntimeTooOld;
             if (kept && canComeTrue && Chatty) text += " " + L("audio.noise_surface.choice_kept");
             // A transmit refusal is not a receive mode sentence's business (#1117's facts are receive's).
             if (!transmit) NoteSaidCannotRun(e.Id, reason);

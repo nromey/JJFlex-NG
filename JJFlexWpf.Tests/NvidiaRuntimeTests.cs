@@ -1,0 +1,290 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, step 1: where NVIDIA's runtime is looked for, and the first reason that
+/// keeps NVIDIA noise reduction from running. Over a pretend computer, so the
+/// tests mean the same on one with no card; nothing of NVIDIA's is loaded.
+/// </summary>
+public sealed class NvidiaRuntimeTests
+{
+    public NvidiaRuntimeTests() => NoiseReductionPerChannelTests.AssertWindowless();
+
+    private static readonly string ProgramFilesFolder = Path.Combine(@"X:\Program Files", "NVIDIA Corporation", "NVIDIA Audio Effects SDK");
+    private static Unavailability Reason(NvidiaRuntime r) => r.Look("test").Reason;
+
+    [Fact]
+    public void Every_rung_gives_its_own_reason_and_putting_it_right_reaches_the_next()
+    {
+        // Everything wrong at once; then the reasons are put right in order.
+        var e = new PretendNvidiaEnvironment { Adapters = new() { new(PretendNvidiaEnvironment.OtherAdapter, "31.0.101.5590") } };
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.NoSupportedGpu, Reason(r));
+
+        e.Adapters = new() { new(PretendNvidiaEnvironment.OtherAdapter, "31.0.101.5590"), new(PretendNvidiaEnvironment.Card, "32.0.15.7260") };
+        Assert.Equal(Unavailability.CardLost, r.NoteFailure(Unavailability.CardLost, "status 14").Reason);
+        // The operator asks again: the card is given another chance, and is then found too old.
+        AskedAgain(r);
+        Assert.Equal(Unavailability.GpuTooOld, r.NoteFailure(Unavailability.GpuTooOld, "status 11").Reason);
+        // Asking again does not make a card newer; another card does.
+        AskedAgain(r);
+        Assert.Equal(Unavailability.GpuTooOld, r.Probe());
+        e.Adapters = new() { new(PretendNvidiaEnvironment.Card + "9", "32.0.15.7260") };
+        Assert.Equal(Unavailability.DriverTooOld, Reason(r));
+        e.Adapters = new() { new(PretendNvidiaEnvironment.Card + "9", "32.0.15.7261") };
+        Assert.Equal(Unavailability.RuntimeMissing, Reason(r));
+        e.Install(ProgramFilesFolder, "1.6.1.1", model: false);
+        Assert.Equal(Unavailability.RuntimeTooOld, Reason(r));
+        e.Install(ProgramFilesFolder, "1.6.1.2", model: false);
+        Assert.Equal(Unavailability.ModelMissing, Reason(r));
+        e.Install(ProgramFilesFolder);
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.Equal(ProgramFilesFolder, r.Last!.Folder);
+        // An engine that could not start is the last reason of all, and trying again forgets it.
+        Assert.Equal(Unavailability.InitFailed, r.NoteFailure(Unavailability.InitFailed, "status 8").Reason);
+        AskedAgain(r);
+        Assert.Equal(Unavailability.None, r.Probe());
+    }
+
+    private static void AskedAgain(NvidiaRuntime r)
+    {
+        using var looked = new ManualResetEventSlim();
+        r.LookBecauseChosen(looked.Set);
+        Assert.True(looked.Wait(10_000));
+    }
+
+    [Fact]
+    public void A_card_that_is_gone_outranks_the_failure_it_caused_and_the_failure_goes_with_it()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.CardLost, r.NoteFailure(Unavailability.CardLost, "status 14").Reason);
+        var card = e.Adapters!;
+        e.Adapters = new();
+        Assert.Equal(Unavailability.NoSupportedGpu, Reason(r));
+        e.Adapters = card;
+        Assert.Equal(Unavailability.None, Reason(r));
+    }
+
+    [Fact]
+    public void What_Windows_does_not_answer_is_passed_over_and_never_reads_as_no_card()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        e.Adapters = null;
+        Assert.Equal(Unavailability.None, Reason(new NvidiaRuntime(e)));
+        e.Adapters = new() { new(PretendNvidiaEnvironment.Card, null) };
+        Assert.Equal(Unavailability.None, Reason(new NvidiaRuntime(e)));
+        e.Adapters = new() { new(PretendNvidiaEnvironment.Card, "not a version") };
+        Assert.Equal(Unavailability.None, Reason(new NvidiaRuntime(e)));
+        e.Files[Path.Combine(PretendNvidiaEnvironment.Folder, NvidiaRuntime.LibraryFileName)] = null;   // there, its version not readable
+        Assert.Equal(Unavailability.None, Reason(new NvidiaRuntime(e)));
+        // The control: Windows answering "none" is a reason.
+        e.Adapters = new();
+        Assert.Equal(Unavailability.NoSupportedGpu, Reason(new NvidiaRuntime(e)));
+    }
+
+    [Theory]
+    [InlineData("32.0.15.7261", 57261)]   // 572.61
+    [InlineData("32.0.16.2124", 62124)]   // 621.24
+    [InlineData("31.0.15.0061", 50061)]   // 500.61: the last part keeps its leading zeros
+    [InlineData("27.21.14.5671", 45671)]
+    [InlineData("32.0.15", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void A_Windows_driver_version_reads_as_NVIDIAs_own_number(string? windows, int? nvidia) =>
+        Assert.Equal(nvidia, NvidiaRuntime.DriverNumber(windows));
+
+    [Theory]
+    [InlineData("1.6.1.2", Unavailability.None)]
+    [InlineData("1.6.2.0", Unavailability.None)]
+    [InlineData("1.7.0.0", Unavailability.None)]
+    [InlineData("1.6.1.1", Unavailability.RuntimeTooOld)]
+    [InlineData("0.8.1.0", Unavailability.RuntimeTooOld)]
+    [InlineData("2.0.0.0", Unavailability.RuntimeTooOld)]
+    public void The_runtime_is_1_6_1_2_or_a_later_1_x(string version, Unavailability expected)
+    {
+        var e = PretendNvidiaEnvironment.Ready().Install(version: version);
+        Assert.Equal(expected, Reason(new NvidiaRuntime(e)));
+    }
+
+    [Fact]
+    public void The_FILE_version_is_read_and_the_product_version_is_not()
+    {
+        // The app's own reader, on a library whose two versions differ: whatever it
+        // answers is the file's number, not the product's.
+        string file = Directory.EnumerateFiles(Environment.SystemDirectory, "*.dll").First(f =>
+        {
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(f);
+            return info.FileMajorPart > 0 && (info.FileMajorPart != info.ProductMajorPart || info.FileMinorPart != info.ProductMinorPart
+                || info.FileBuildPart != info.ProductBuildPart || info.FilePrivatePart != info.ProductPrivatePart);
+        });
+        var both = System.Diagnostics.FileVersionInfo.GetVersionInfo(file);
+        var read = new WindowsNvidiaEnvironment().FileVersion(file);
+        Assert.Equal(new Version(both.FileMajorPart, both.FileMinorPart, both.FileBuildPart, both.FilePrivatePart), read);
+        Assert.NotEqual(new Version(both.ProductMajorPart, both.ProductMinorPart, both.ProductBuildPart, both.ProductPrivatePart), read);
+    }
+
+    [Theory]
+    [InlineData(EnvironmentVariableTarget.Process)]
+    [InlineData(EnvironmentVariableTarget.Machine)]
+    [InlineData(EnvironmentVariableTarget.User)]
+    public void Each_place_the_variable_is_kept_works_alone(EnvironmentVariableTarget where)
+    {
+        var e = new PretendNvidiaEnvironment { Adapters = PretendNvidiaEnvironment.Ready().Adapters, ProgramFiles = null };
+        e.Install();
+        Assert.Equal(Unavailability.RuntimeMissing, Reason(new NvidiaRuntime(e)));   // the control: nothing points there yet
+        e.Set(where, PretendNvidiaEnvironment.Folder);
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.Equal(PretendNvidiaEnvironment.Folder, r.Last!.Folder);
+    }
+
+    [Fact]
+    public void The_installers_own_folder_works_with_no_variable_at_all()
+    {
+        var e = new PretendNvidiaEnvironment { Adapters = PretendNvidiaEnvironment.Ready().Adapters };
+        e.Install(ProgramFilesFolder);
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.Equal(ProgramFilesFolder, r.Last!.Folder);
+    }
+
+    [Fact]
+    public void The_variable_is_a_list_and_the_first_absolute_folder_holding_the_library_is_the_one()
+    {
+        var e = new PretendNvidiaEnvironment { Adapters = PretendNvidiaEnvironment.Ready().Adapters };
+        e.Install(@"X:\Second").Install(@"X:\Third").Install(ProgramFilesFolder)
+         .Install(Path.GetFullPath("relative")).Install(Path.GetFullPath("C:drive relative"));   // what either would mean if it were followed
+        e.Set(EnvironmentVariableTarget.Process, "relative;C:drive relative; ;X:\\Empty;\"X:\\Second\\\";X:\\Third");
+        var r = new NvidiaRuntime(e);
+        Reason(r);
+        Assert.Equal(@"X:\Second", r.Last!.Folder);
+        // The process's own value comes before the machine's, and the machine's before the user's.
+        e.Set(EnvironmentVariableTarget.Process, @"X:\Empty").Set(EnvironmentVariableTarget.Machine, @"X:\Third").Set(EnvironmentVariableTarget.User, @"X:\Second");
+        Reason(r);
+        Assert.Equal(@"X:\Third", r.Last!.Folder);
+    }
+
+    [Fact]
+    public void A_library_in_the_apps_folder_PATH_or_the_current_folder_is_never_the_one()
+    {
+        // Real files this time, in the three folders, through the app's own way of
+        // asking whether a file is there; the adapters stay pretend.
+        string root = Directory.CreateTempSubdirectory("jjflex-nvidia-places-").FullName;
+        string planted = Path.Combine(AppContext.BaseDirectory, NvidiaRuntime.LibraryFileName);
+        string onPath = Path.Combine(root, "on path"), right = Path.Combine(root, "right");
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        Assert.False(File.Exists(planted));
+        try
+        {
+            foreach (string folder in new[] { onPath, right })
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, NvidiaRuntime.LibraryFileName), "not a library");
+            }
+            File.WriteAllText(planted, "not a library");
+            Environment.SetEnvironmentVariable("PATH", onPath + ";" + path);
+            string current = Path.GetFullPath(NvidiaRuntime.LibraryFileName);
+            var e = new RealFiles(onPath, right);
+            var r = new NvidiaRuntime(e);
+            Assert.Equal(Unavailability.RuntimeMissing, Reason(r));
+            Assert.DoesNotContain(planted, e.Asked, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(current, e.Asked, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Path.Combine(onPath, NvidiaRuntime.LibraryFileName), e.Asked, StringComparer.OrdinalIgnoreCase);
+            // The control: the same file where the variable points is found.
+            e.Points = right;
+            Reason(r);
+            Assert.Equal(right, r.Last!.Folder);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", path);
+            File.Delete(planted);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class RealFiles : INvidiaEnvironment
+    {
+        private readonly WindowsNvidiaEnvironment _windows = new();
+        public RealFiles(params string[] folders) => Folders = folders;
+        public string[] Folders { get; }
+        public string? Points;
+        public System.Collections.Generic.List<string> Asked { get; } = new();
+        public System.Collections.Generic.IReadOnlyList<DisplayAdapter>? DisplayAdapters() => PretendNvidiaEnvironment.Ready().Adapters;
+        public string? Variable(string name, EnvironmentVariableTarget where) => Points;
+        public string? ProgramFiles => null;
+        public bool FileExists(string path) { Asked.Add(path); return _windows.FileExists(path); }
+        public Version? FileVersion(string path) => new(1, 6, 1, 2);
+    }
+
+    [Fact]
+    public void Asking_answers_at_once_from_what_was_last_known_and_looks_once()
+    {
+        var e = new PretendNvidiaEnvironment { Adapters = new() };
+        var r = new NvidiaRuntime(e);
+        // Nothing known yet: not a reason, and the first look has been started.
+        r.Probe();
+        Assert.True(SpinWait.SpinUntil(() => r.Last != null, 10_000));
+        Assert.Equal(Unavailability.NoSupportedGpu, r.Probe());
+        int looks = e.Looks;
+        for (int i = 0; i < 100; i++) r.Probe();
+        Assert.Equal(looks, e.Looks);
+        // The computer changed: the last answer stands until somebody looks again.
+        e.Adapters = PretendNvidiaEnvironment.Ready().Adapters;
+        Assert.Equal(Unavailability.NoSupportedGpu, r.Probe());
+        r.Look("test");
+        Assert.Equal(Unavailability.RuntimeMissing, r.Probe());
+    }
+
+    [Fact]
+    public void Every_reason_has_its_own_words_in_all_three_places_and_the_old_numbers_have_not_moved()
+    {
+        Assert.Equal(new[] { "None", "LibraryMissing", "ModelMissing", "InitFailed", "HelperNotRunning", "HelperMissing", "HelperVersionMismatch",
+            "NoSupportedGpu", "GpuTooOld", "NotDownloaded", "LicenceNotAccepted", "NotOn32Bit", "CardLost", "DriverTooOld", "RuntimeMissing", "RuntimeTooOld" },
+            Enum.GetValues<Unavailability>().OrderBy(v => (int)v).Select(v => v.ToString()));
+        using var f = new NoiseFixture();
+        string failed = "", failedLine = "";
+        foreach (var reason in new[] { Unavailability.InitFailed, Unavailability.CardLost, Unavailability.DriverTooOld, Unavailability.RuntimeMissing, Unavailability.RuntimeTooOld })
+        {
+            f.Unavailable["deepfilternet3"] = reason;
+            string name = f.Noise.NameOf("deepfilternet3");
+            Assert.Equal(Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)), f.Noise.Marker("deepfilternet3"));
+            string line = f.Noise.ComputerAvailabilityLines().Single(l => l.StartsWith(name + ":"));
+            f.Noise.SetOn("deepfilternet3", false, "test");
+            f.Spoken.Clear();
+            f.Noise.Toggle("deepfilternet3", "test");
+            string said = f.Spoken.Last;
+            Assert.Contains(name, said);
+            if (reason == Unavailability.InitFailed) { failed = said; failedLine = line; continue; }
+            // Neither falls to "could not start", and each says the choice is kept: every one of them can be put right.
+            Assert.NotEqual(failedLine, line);
+            Assert.NotEqual(failed, said);
+            Assert.EndsWith(Lexicon.Get("audio.noise_surface.choice_kept"), said);
+        }
+    }
+
+    [Fact]
+    public void The_tests_own_computer_has_no_card_and_no_runtime()
+    {
+        Assert.IsType<PretendNvidiaEnvironment>(NvidiaRuntime.Default.Environment);
+        Assert.Equal(Unavailability.NoSupportedGpu, NvidiaRuntime.Default.Look("test").Reason);
+    }
+
+    [Fact]
+    public void Windows_own_adapter_list_answers()
+    {
+        // Whatever this computer has: the reading works, and it answers a list rather than "could not tell".
+        var adapters = new WindowsNvidiaEnvironment().DisplayAdapters();
+        Assert.NotNull(adapters);
+        Assert.All(adapters!, a => Assert.False(string.IsNullOrEmpty(a.InstanceId)));
+        Assert.All(adapters!.Where(a => a.IsNvidia), a => Assert.NotNull(NvidiaRuntime.DriverNumber(a.DriverVersion)));
+    }
+}

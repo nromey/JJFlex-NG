@@ -526,6 +526,10 @@ namespace JJFlexWpf
             Unavailability.NotDownloaded => "audio.noise_availability.reason.notdownloaded",
             Unavailability.LicenceNotAccepted => "audio.noise_availability.reason.licencenotaccepted",
             Unavailability.NotOn32Bit => "audio.noise_availability.reason.noton32bit",
+            Unavailability.CardLost => "audio.noise_availability.reason.cardlost",
+            Unavailability.DriverTooOld => "audio.noise_availability.reason.drivertooold",
+            Unavailability.RuntimeMissing => "audio.noise_availability.reason.runtimemissing",
+            Unavailability.RuntimeTooOld => "audio.noise_availability.reason.runtimetooold",
             _ => "audio.noise_availability.reason.initfailed",
         };
 
