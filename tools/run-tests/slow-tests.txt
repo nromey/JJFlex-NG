@@ -18,6 +18,7 @@ JJFlexWpf.Tests.SharedDelayFiguresTests.Every_receive_engine_s_delay_measured_an
 JJFlexWpf.Tests.TxLatchFadeMeasurementTests.The_default_latch_fade_is_the_shortest_that_measures_click_free : real work, it renders and measures many fades; it could be split
 project Radios.Tests
 Radios.Tests.ChainAuditionBackgroundTests.A_stuck_reader_outlasts_Discards_bounded_wait_and_its_worker_removes_the_file_when_it_returns : it measures that the app's wait is five seconds
+Radios.Tests.CodexSplitReviewTests.A_start_after_remote_thread_abandonment_must_not_replace_its_still_live_audio_server : the app gives up on a thread after a fixed ten seconds, and that stop is what the test needs; the limit is on the audio thread's own path
 Radios.Tests.RxLagShifterTests.A_carried_seam_comes_out_exactly_once_through_any_drain_or_growth : real work, thousands of random arrivals
 Radios.Tests.RxLagShifterTests.No_read_ever_passes_the_frames_in_hand_under_random_arrivals_requests_and_dry_spells : real work, thousands of random arrivals
 Radios.Tests.RxLagShifterTests.No_write_that_fits_overwrites_what_a_part_heard_fade_still_reads : real work, thousands of random arrivals
@@ -30,7 +31,6 @@ JJFlexWpf.Tests.EarconTrimReachTests.A_figure_played_later_on_a_worker_thread_ke
 JJFlexWpf.Tests.EngineKeepUpPipelineTests.Sustained_slow_processing_must_warn_even_above_the_gap_threshold : a stand-in engine that is really slow; the measurement reads the computer's clock
 JJFlexWpf.Tests.TxClaritySurfaceTests.The_twin_equals_a_live_shaped_conditioner_sample_for_sample_with_clarity_and_both_passband_edges : one line renders the whole take again for every sample it compares; once is enough
 project Radios.Tests
-Radios.Tests.CodexSplitReviewTests.A_start_after_remote_thread_abandonment_must_not_replace_its_still_live_audio_server : the app's fixed 10 second wait for a thread runs out
 Radios.Tests.DialogReachabilityTests.Every_dialog_is_constructed_somewhere_or_says_why_not : it reads all the source, and so do its neighbours; one reading could serve the class
 Radios.Tests.DialogReachabilityTests.No_exemption_outlives_the_absence_it_describes : it reads all the source, and so do its neighbours; one reading could serve the class
 Radios.Tests.DialogReachabilityTests.The_scan_tells_live_and_dead_apart : it reads all the source, and so do its neighbours; one reading could serve the class
