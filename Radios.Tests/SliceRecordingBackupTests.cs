@@ -28,6 +28,10 @@ public sealed class SliceRecordingBackupTests : IDisposable
     {
         try
         {
+            // A test that failed mid-backup leaves it running, and the running
+            // backup is static: every later test would be refused as busy (#1354).
+            if (SliceRecordingBackup.StopRunning())
+                System.Threading.SpinWait.SpinUntil(() => SliceRecordingBackup.Running == null, TimeSpan.FromSeconds(15));
             for (int attempt = 0; ; attempt++)
             {
                 try { UnifiedTakeFixtures.Remove(_root); break; }
@@ -164,6 +168,8 @@ public sealed class SliceRecordingBackupTests : IDisposable
         var backup = SliceRecordingBackup.RunAsync(c.F.Rig, SliceRecorderTarget.ActiveSlice, _root, sink.Start, b => running = b);
         Assert.True(await PlayRequested(c));
         sink.Plays(1, packets: 40, stop: false);
+        // Told only after the play command's answer, a moment after it is sent.
+        await Within(c, Task.Run(async () => { while (System.Threading.Volatile.Read(ref running) == null) await Task.Delay(10); return true; }));
         Assert.NotNull(running);
         Assert.True(SliceRecordingBackup.StopRunning());
         var outcome = await Within(c, backup, seconds: 12);
