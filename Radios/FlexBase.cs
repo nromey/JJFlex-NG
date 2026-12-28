@@ -15738,7 +15738,9 @@ namespace Radios
                         DbgTrace("q.Enqueue:done " + name);
                         return true;
                     }
-                    Tracing.TraceLine("q:outside main loop", TraceLevel.Error);
+                    // Deferred (#1486): the caller may be a safety stop with its
+                    // second carrier still to ask.
+                    Tracing.TraceLineDeferred("q:outside main loop", TraceLevel.Error);
                     return false;
                 }
             }

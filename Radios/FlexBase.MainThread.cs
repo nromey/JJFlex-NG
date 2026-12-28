@@ -264,10 +264,13 @@ namespace Radios
         {
             if (el.Item is FunctionDel)
             {
-                Tracing.TraceLine("mainLoop:" + el.Name, TraceLevel.Info);
+                // Deferred, both of them (#1486): this is the thread that writes
+                // the safety stops' offs, and a direct line waits for the log's
+                // lock and the disk. Each is stamped with the time it is queued.
+                Tracing.TraceLineDeferred("mainLoop:" + el.Name, TraceLevel.Info);
                 FunctionDel func = (FunctionDel)el.Item;
                 if (func != null) func();
-                Tracing.TraceLine("mainLoop:done " + el.Name, TraceLevel.Info);
+                Tracing.TraceLineDeferred("mainLoop:done " + el.Name, TraceLevel.Info);
             }
             else if (el.Item is cwText)
             {
