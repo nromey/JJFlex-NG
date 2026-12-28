@@ -80,16 +80,15 @@ public sealed class LayerKeyBridgeTests : IDisposable
     }
 
     [Fact]
-    public void Until_the_layer_window_is_wired_the_hook_holds_nothing()
+    public void The_main_window_switches_the_bridge_on_once_the_door_key_has_somewhere_to_go()
     {
-        // Nobody in the application calls the switch yet, so an operator's
-        // keys after a refused layer still reach the program they are in.
-        string root = Infrastructure.RepoPaths.RequireRoot();
-        var callers = System.IO.Directory.EnumerateFiles(System.IO.Path.Combine(root, "JJFlexWpf"), "*.cs", System.IO.SearchOption.AllDirectories)
-            .Where(f => !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar))
-            .Where(f => System.IO.File.ReadAllText(f).Contains("HoldKeysForLayerWindow(", StringComparison.Ordinal))
-            .Select(System.IO.Path.GetFileName).ToList();
-        Assert.Equal(new[] { "SystemWideKeys.cs" }, callers);
+        // Held keys that no window takes are lost, so the order matters. No
+        // test can run the main window's own constructor here.
+        string main = System.IO.File.ReadAllText(System.IO.Path.Combine(
+            Infrastructure.RepoPaths.RequireRoot(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        int wired = main.IndexOf("SystemWideKeys.LeaderKey = KeyCommands.SystemWideLeaderKey;", StringComparison.Ordinal);
+        int on = main.IndexOf("SystemWideKeys.HoldKeysForLayerWindow();", StringComparison.Ordinal);
+        Assert.True(wired > 0 && on > wired);
     }
 
     [Fact]

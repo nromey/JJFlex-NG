@@ -385,6 +385,7 @@ public partial class MainWindow : UserControl
             Dialogs.SystemWideKeysDialog.InAppConflictsSource =
                 key => KeyCommandsRef?.DescribeBindingsOf(key) ?? Array.Empty<string>();
             SystemWideKeys.Install(systemWide.ToKeySet(), Dispatcher);
+            SystemWideKeys.HoldKeysForLayerWindow();
         }
         catch (Exception ex)
         {
