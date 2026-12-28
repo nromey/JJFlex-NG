@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -201,6 +202,127 @@ namespace Radios.Tests
             Assert.Equal(1, asked);                                          // control: the ON had got that far
             Assert.Empty(Keys());
             Assert.False(_r.Vendor.Radio.Mox);
+            _r.Rig.Transmit = false;                                         // and no off is owed for it
+            Drain();
+            Assert.Empty(Keys());
+        }
+
+        /// <summary>
+        /// Run the queue while something that listens to FlexLib throws on its "Mox is on",
+        /// which FlexLib raises once the bytes are written. The error is the listener's.
+        /// </summary>
+        private void DrainWhileAMoxListenerThrows()
+        {
+            int threw = 0;
+            void Listener(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName != "Mox" || !_r.Vendor.Radio.Mox) return;
+                threw++;
+                throw new ApplicationException("a listener");
+            }
+            _r.Vendor.Radio.PropertyChanged += Listener;
+            try { Assert.Equal("a listener", Assert.Throws<ApplicationException>(Drain).Message); }
+            finally { _r.Vendor.Radio.PropertyChanged -= Listener; }
+            Assert.Equal(1, threw);
+        }
+
+        /// <summary>
+        /// Codex's probe: the send's ON went out and a listener threw just after it.
+        /// The key is up at the radio, so its off is still owed, and still goes once.
+        /// </summary>
+        [Theory]
+        [InlineData("plain")]
+        [InlineData("box")]
+        public void A_send_whose_key_went_out_as_a_listener_threw_lets_it_go(string road)
+        {
+            AFailingSend(road, f => f.AfterKey = () =>
+            {
+                DrainWhileAMoxListenerThrows();
+                Assert.Equal(new[] { "xmit 1" }, Keys());                    // control: the ON is at the radio
+                Assert.True(_r.Rig.LatestOwnKey!.OwnOnMayBeOut);
+                Fail();
+            });
+            Assert.False(_r.Rig.TxFilePlaying);
+            Drain();
+            Assert.Equal(new[] { "xmit 1", "xmit 0" }, Keys());
+
+            _r.Rig.Transmit = false;                                         // nothing is owed after it
+            Drain();
+            Assert.Equal(new[] { "xmit 1", "xmit 0" }, Keys());
+        }
+
+        /// <summary>And the other way about: it is the operator's newer key a listener threw on. It is up, so the send's release leaves it, and their own ends it.</summary>
+        [Fact]
+        public void An_operators_key_a_listener_threw_on_is_not_dropped_by_the_send()
+        {
+            AFailingSend("plain", f => f.AfterKey = () =>
+            {
+                Drain();
+                _r.Vendor.Radio.Mox = false;                                 // so that FlexLib writes the operator's ON too
+                TheOperatorKeys();
+                DrainWhileAMoxListenerThrows();
+                Fail();
+            });
+            string[] before = Keys();
+            Assert.Equal("xmit 1", before.Last());                           // control: the operator's ON went out last
+            Drain();
+            Assert.Equal(before, Keys());
+            _r.Rig.Transmit = false;
+            Drain();
+            Assert.Equal(before.Append("xmit 0"), Keys());
+        }
+
+        /// <summary>
+        /// Codex's probe: the failed send's stop has found its own recording still
+        /// playing, and another one is started before it stops. The new one waits
+        /// for the stop and then plays on, flowing for VOX when it was started so.
+        /// </summary>
+        [Theory]
+        [InlineData("plain", false)]
+        [InlineData("plain", true)]
+        [InlineData("box", false)]
+        [InlineData("box", true)]
+        public void A_recording_started_as_the_sends_own_is_stopped_plays_on(string road, bool vox)
+        {
+            using var checkOff = new CallsignCheckScope(on: false);
+            Thread? starts = null;
+            long theirs = 0;
+            int stops = 0;
+            int failing = Environment.CurrentManagedThreadId;
+            bool onWas = Tracing.On;
+            var levelWas = Tracing.TheSwitch.Level;
+            try
+            {
+                Tracing.On = true;
+                Tracing.TheSwitch.Level = TraceLevel.Info;
+                AFailingSend(road, f => f.AfterKey = () =>
+                {
+                    Tracing.DeferredLineProbeForTests = line =>
+                    {
+                        if (line != "TxFileStop" || Environment.CurrentManagedThreadId != failing || ++stops != 1) return;
+                        starts = new Thread(() =>
+                        {
+                            _r.Rig.TxFilePlayer.Load(new float[48000], 48000, "another recording");
+                            if (vox) _r.Rig.TxFileStartForVox(); else _r.Rig.TxFileStart();
+                            theirs = _r.Rig.SendPassStartedOnThisThread;
+                        }) { IsBackground = true };
+                        starts.Start();
+                        starts.Join(TimeSpan.FromMilliseconds(500));         // long enough to start it, unless it has to wait for this stop
+                    };
+                    Fail();
+                });
+            }
+            finally
+            {
+                Tracing.DeferredLineProbeForTests = null;
+                Tracing.On = onWas;
+                Tracing.TheSwitch.Level = levelWas;
+            }
+            Assert.Equal(1, stops);                                          // control: the stop was under way
+            Assert.True(starts!.Join(TimeSpan.FromSeconds(10)));
+            Assert.True(theirs != 0 && _r.Rig.TxFilePlayer.IsPass(theirs), "control: the other recording started, and is the latest");
+            Assert.True(_r.Rig.TxFilePlaying, "the other recording was stopped");
+            Assert.Equal(vox, _r.Rig.TxFileFlowsWhileReceiving);
         }
 
         /// <summary>A writer that failed after its bytes went out: the send's key may be up at the radio, so its off follows.</summary>

@@ -9575,8 +9575,11 @@ namespace Radios
                         {
                             if (pin != null) pin.OnWritten = prior;
                             KeyOnBytesDone();
+                            // Told even when the setter threw: FlexLib raises its
+                            // Mox report after the bytes, and one of our own
+                            // listeners may throw there (#1567).
+                            on = PinnedWritesSoFar > before;
                         }
-                        on = PinnedWritesSoFar > before;
                         if (!on && heldAtTheBytes is { } atTheBytes)
                         {
                             // Refused at the bytes (repair round nine): a check's
@@ -9652,7 +9655,12 @@ namespace Radios
                     // was refused): the watch stands and is judged again, here,
                     // holding no lock (#1452 repair round 6).
                     if (markedAtTheBytes && !keySettled) { keySettled = true; SettleOurKeyOn(what, written: false); }
-                    key.OwnOnMayBeOut = on || markedAtTheBytes;   // before it settles, for a release of this key alone (#1567)
+                    // Before it settles (#1567): an ON that went out, or may have,
+                    // is this key's to answer for, and its OFF is owed from here,
+                    // whatever threw after the bytes. A key refused, released or
+                    // let go before them was never admitted there, and owes none.
+                    key.OwnOnMayBeOut = on || markedAtTheBytes;
+                    if (key.OwnOnMayBeOut) _ownKeyRequested = true;
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only

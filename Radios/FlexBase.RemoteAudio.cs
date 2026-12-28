@@ -2433,12 +2433,18 @@ namespace Radios
 
         private void TxFileStartPass(bool reference, bool vox = false)
         {
-            _txFileFlowsWhileReceiving = false;
-            StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
-            if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
-            else t_sendPassStartedHere = txFilePlayer.StartNumbered();
-            if (vox) _txFileFlowsWhileReceiving = true;
-            SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
+            // The pass and its flag are one step under the gate every stop takes,
+            // so a stop of the pass before this one has either finished or finds
+            // this one the latest (#1567). The line is written outside it.
+            lock (_voxPauseGate)
+            {
+                _txFileFlowsWhileReceiving = false;
+                StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
+                if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
+                else t_sendPassStartedHere = txFilePlayer.StartNumbered();
+                if (vox) _txFileFlowsWhileReceiving = true;
+                SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
+            }
             Tracing.TraceLine("TxFileStart: \"" + txFilePlayer.ContentName + "\", "
                 + txFilePlayer.ContentSeconds.ToString("F1") + " s at "
                 + txFilePlayer.ContentSampleRate + " Hz"
@@ -2490,7 +2496,7 @@ namespace Radios
         internal void StopSendPass(long pass)
         {
             using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as TxFileStop
-            lock (_voxPauseGate)   // a reference is armed under it, so none comes between the question and the stop
+            lock (_voxPauseGate)   // every pass begins under it, so none comes between the question and the stop
             {
                 if (txFilePlayer.IsPass(pass)) { TxFileStop(); return; }
                 Tracing.TraceLine("StopSendPass: nothing stopped, because "
