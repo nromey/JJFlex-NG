@@ -2188,6 +2188,8 @@ namespace Radios
         /// <summary>Release the test tone and restore the microphone.</summary>
         public bool TxToneStop()
         {
+            // As TxFileStop: a kill calls this right after its two offs (#1486).
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             lock (_voxPauseGate)
             {
                 Tracing.TraceLine("TxToneStop", TraceLevel.Info);
@@ -2477,6 +2479,10 @@ namespace Radios
         /// </remarks>
         public void TxFileStop()
         {
+            // Nothing written while the gate is held waits on the log (#1486): a
+            // kill disarms here right after asking for its two offs, and the
+            // command worker takes this gate between them, in the Mox report.
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             lock (_voxPauseGate)
             {
                 Tracing.TraceLine("TxFileStop", TraceLevel.Info);

@@ -191,16 +191,7 @@ namespace Radios
 
                     while (q.Count > 0)
                     {
-                        q_t.QItem_t el = q.Dequeue();
-                        try
-                        {
-                            RunQueuedItem(el);
-                        }
-                        catch (Exception ex)
-                        {
-                            Tracing.TraceLine("mainLoop exception:" +
-                                ex.Message + Environment.NewLine + ex.StackTrace, TraceLevel.Error);
-                        }
+                        RunQueuedItemOrSayWhyNot(q.Dequeue());
                     }
 
 #if KeepAlive
@@ -260,17 +251,36 @@ namespace Radios
             }
         }
 
+        /// <summary>One queued item on the command worker, whose failure is written up and never stops the loop.</summary>
+        internal void RunQueuedItemOrSayWhyNot(q_t.QItem_t el)
+        {
+            try { RunQueuedItem(el); }
+            catch (Exception ex)
+            {
+                // Deferred (#1486): the next item may be an off.
+                Tracing.TraceLineDeferred("mainLoop exception:" +
+                    ex.Message + Environment.NewLine + ex.StackTrace, TraceLevel.Error);
+            }
+        }
+
         internal void RunQueuedItem(q_t.QItem_t el)
         {
+            // Every line an item writes is deferred (#1486). This is the thread
+            // that writes the safety stops' offs, and a direct line waits for the
+            // log's lock and the disk, so one line anywhere in an item holds every
+            // off behind it. It is the whole item, not the two lines round it:
+            // FlexLib raises the app's own handlers from inside a write (the Mox
+            // report and everything that listens to a transmit change stand
+            // between a stop's two offs), and a start refused at its run or its
+            // bytes says so here too (#1477). Each line keeps the time it was
+            // written and its order among them.
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
             if (el.Item is FunctionDel)
             {
-                // Deferred, both of them (#1486): this is the thread that writes
-                // the safety stops' offs, and a direct line waits for the log's
-                // lock and the disk. Each is stamped with the time it is queued.
-                Tracing.TraceLineDeferred("mainLoop:" + el.Name, TraceLevel.Info);
+                Tracing.TraceLine("mainLoop:" + el.Name, TraceLevel.Info);
                 FunctionDel func = (FunctionDel)el.Item;
                 if (func != null) func();
-                Tracing.TraceLineDeferred("mainLoop:done " + el.Name, TraceLevel.Info);
+                Tracing.TraceLine("mainLoop:done " + el.Name, TraceLevel.Info);
             }
             else if (el.Item is cwText)
             {

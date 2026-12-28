@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using JJTrace;
 using Radios.Tests.StationConnect;
@@ -24,10 +25,10 @@ namespace Radios.Tests
     /// of this test through the production dispatch,
     /// <see cref="FlexBase.RunQueuedItem"/>, in the main loop's own order. The
     /// main loop's method itself opens a station first, which needs a radio.
-    /// The app's handler of FlexLib's own property changes is not attached here:
-    /// it still writes "Mox:" directly on this same thread once xmit 0 is out,
-    /// and the tune write's own bookkeeping writes directly after its command.
-    /// Those are the rest of #1486, not repaired here.
+    /// Where a case needs the app's own handler of FlexLib's property changes,
+    /// the production one is attached (<see cref="AttachTheProductionHandler"/>):
+    /// FlexLib raises it on this same thread between a stop's two offs, and it
+    /// writes lines of its own.
     /// </remarks>
     [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class QueuedCommandTraceTests : IDisposable
@@ -69,7 +70,7 @@ namespace Radios.Tests
         /// for it to finish, then read <paramref name="measured"/> with the
         /// listener still blocked.
         /// </summary>
-        private static T WhileTheLogIsStalled<T>(Action work, Func<T> measured, out bool finished)
+        internal static T WhileTheLogIsStalled<T>(Action work, Func<T> measured, out bool finished)
         {
             using var listener = new BlockingTraceListener();
             Trace.Listeners.Add(listener);
@@ -116,6 +117,181 @@ namespace Radios.Tests
 
             string[] offs = WhileTheLogIsStalled(Drain, () => Written("xmit 0", "transmit tune 0"), out _);
             Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+        }
+
+        private void AttachTheProductionHandler()
+        {
+            var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            _r.Vendor.Radio.PropertyChanged += (s, e) => handler.Invoke(_r.Rig, new object[] { s!, e, _r.Binding });
+        }
+
+        private void BothUp()
+        {
+            _r.Rig.Transmit = true;
+            _r.Rig.TxTune = true;
+            Drain();
+            Assert.Equal(new[] { "xmit 1", "transmit tune 1" }, Written("xmit 1", "transmit tune 1"));   // control: both are up
+        }
+
+        private void AskBothOffs()
+        {
+            TransmitKillSwitch.DropCarrier(_r.Rig, TransmitKillSwitch.Carrier.Mox);
+            TransmitKillSwitch.DropCarrier(_r.Rig, TransmitKillSwitch.Carrier.Tune);
+        }
+
+        /// <summary>
+        /// The whole road between the two offs: xmit 0 makes FlexLib raise its
+        /// Mox report on this thread, the app's handler writes two lines and
+        /// raises TransmitChange, and whoever listens to that writes its own.
+        /// </summary>
+        [Fact]
+        public void Both_emergency_offs_go_out_while_the_log_is_stalled_with_the_production_handler_attached()
+        {
+            AttachTheProductionHandler();
+            BothUp();
+            Assert.True(_r.Rig.Transmit, "control: the handler is attached and heard the key");
+            int heard = 0;
+            _r.Rig.TransmitChange += (_, on) =>
+            {
+                if (on) return;
+                heard++;
+                Tracing.TraceLine("QueuedCommandTraceTests: a listener to the transmit change writes a line", TraceLevel.Info);
+            };
+            AskBothOffs();
+
+            string[] offs = WhileTheLogIsStalled(Drain, () => Written("xmit 0", "transmit tune 0"), out bool finished);
+            Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+            Assert.True(finished, "the worker is waiting on the log after its offs");
+            Assert.Equal(1, heard);
+        }
+
+        /// <summary>
+        /// The kill's last step stops this computer's own sources on the thread
+        /// that asked for the two offs, under a lock the Mox report takes on the
+        /// worker between them. Its lines must not hold that lock on the log.
+        /// </summary>
+        [Fact]
+        public void Both_emergency_offs_go_out_while_the_kills_own_thread_is_disarming_with_the_log_stalled()
+        {
+            AttachTheProductionHandler();
+            BothUp();
+            AskBothOffs();
+            bool workerFinished = false;
+            string[] offs = WhileTheLogIsStalled(() => TransmitKillSwitch.DisarmSources(_r.Rig), () =>
+            {
+                var worker = new Thread(Drain) { IsBackground = true };
+                worker.Start();
+                workerFinished = worker.Join(TimeSpan.FromSeconds(2));
+                return Written("xmit 0", "transmit tune 0");
+            }, out bool disarmed);
+            Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+            Assert.True(workerFinished);
+            Assert.True(disarmed, "the disarm is waiting on the log");
+        }
+
+        /// <summary>
+        /// A stop asked while a key-on's own writer is stalled waits a bounded
+        /// time for it, says so, and goes on. Until it goes on, neither off is
+        /// even queued.
+        /// </summary>
+        [Fact]
+        public void A_stop_that_waited_out_a_stalled_key_on_queues_both_offs_while_the_log_is_stalled()
+        {
+            using var letTheWriterGo = new ManualResetEventSlim(false);
+            using var atTheBytes = new ManualResetEventSlim(false);
+            _r.Vendor.Transport.AdmittedBeforeItsOutcome = text =>
+            {
+                if (text != "xmit 1") return;
+                atTheBytes.Set();
+                letTheWriterGo.Wait(TimeSpan.FromSeconds(30));
+            };
+            _r.Rig.Transmit = true;
+            var writer = new Thread(Drain) { IsBackground = true };
+            writer.Start();
+            try
+            {
+                Assert.True(atTheBytes.Wait(TimeSpan.FromSeconds(10)), "control: the key-on began and its writer is stalled");
+                int queued = WhileTheLogIsStalled(AskBothOffs, () => _r.Rig.q.Count, out bool finished);
+                Assert.Equal(1, _r.Rig.ReleasesPastAStalledKeyOn);                                           // control: it did wait the bound out
+                Assert.Equal(2, queued);
+                Assert.True(finished, "the stop is waiting on the log");
+            }
+            finally
+            {
+                letTheWriterGo.Set();
+                Assert.True(writer.Join(TimeSpan.FromSeconds(10)));
+            }
+        }
+
+        /// <summary>A queued command that throws is written up, and what is queued behind it still goes out.</summary>
+        [Fact]
+        public void An_off_behind_a_command_that_throws_goes_out_while_the_log_is_stalled()
+        {
+            BothUp();
+            Assert.True(_r.Rig.q.Enqueue((FlexBase.FunctionDel)(() => throw new InvalidOperationException("on purpose")), "throws"));
+            AskBothOffs();
+            var said = new List<string>();
+            var were = Tracing.DeferredLineProbeForTests;
+            Tracing.DeferredLineProbeForTests = s => { if (s.Contains("on purpose")) lock (said) said.Add(s); };
+            try
+            {
+                string[] offs = WhileTheLogIsStalled(() => { while (_r.Rig.q.Count > 0) _r.Rig.RunQueuedItemOrSayWhyNot(_r.Rig.q.Dequeue()); },
+                    () => Written("xmit 0", "transmit tune 0"), out _);
+                Assert.Equal(new[] { "xmit 0", "transmit tune 0" }, offs);
+            }
+            finally { Tracing.DeferredLineProbeForTests = were; }
+            Assert.StartsWith("mainLoop exception:on purpose", Assert.Single(said));
+        }
+
+        /// <summary>
+        /// Our tune's end is written up under the tune's own write lock, by the
+        /// radio's reader too, and a stop's tune off waits for that lock.
+        /// </summary>
+        [Fact]
+        public void A_tune_written_up_as_ended_does_not_wait_on_the_log()
+        {
+            BothUp();
+            var forget = typeof(FlexBase).GetMethod("ForgetOurTuneOn", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var written = typeof(FlexBase).GetProperty("OurTuneOnWritten", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Assert.True((bool)written.GetValue(_r.Rig)!, "control: our tune is on the air, so its end is said");
+            WhileTheLogIsStalled(() => forget.Invoke(_r.Rig, new object[] { "a test" }), () => 0, out bool finished);
+            Assert.True(finished, "it is waiting on the log");
+            Assert.False((bool)written.GetValue(_r.Rig)!);
+        }
+
+        /// <summary>The scope ends with the item: a line written after it goes straight to the log again.</summary>
+        [Fact]
+        public void Only_the_workers_own_item_is_deferred()
+        {
+            var listener = new CollectingListener();
+            Trace.Listeners.Add(listener);
+            try
+            {
+                Assert.True(_r.Rig.q.Enqueue((FlexBase.FunctionDel)(() =>
+                {
+                    Tracing.TraceLine("QueuedCommandTraceTests: inside", TraceLevel.Info);
+                    var other = new Thread(() => Tracing.TraceLine("QueuedCommandTraceTests: another thread", TraceLevel.Info));
+                    other.Start();
+                    other.Join();
+                    throw new InvalidOperationException("on purpose");
+                }), "an item"));
+                _r.Rig.RunQueuedItemOrSayWhyNot(_r.Rig.q.Dequeue());
+                Tracing.TraceLine("QueuedCommandTraceTests: after", TraceLevel.Info);
+            }
+            finally { Trace.Listeners.Remove(listener); }
+            Assert.Equal(new[] { "another thread", "after" }, listener.Mine());
+        }
+
+        private sealed class CollectingListener : TraceListener
+        {
+            private readonly List<string> _lines = new();
+            public override void Write(string? message) { }
+            public override void WriteLine(string? message) { lock (_lines) _lines.Add(message ?? ""); }
+            internal string[] Mine()
+            {
+                const string mark = "QueuedCommandTraceTests: ";
+                lock (_lines) return _lines.Where(l => l.Contains(mark)).Select(l => l[(l.IndexOf(mark, StringComparison.Ordinal) + mark.Length)..]).ToArray();
+            }
         }
 
         [Fact]

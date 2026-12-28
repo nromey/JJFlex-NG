@@ -197,7 +197,8 @@ public partial class FlexBase
                     // this release was counted, and a stalled writer cannot be
                     // waited out without bound on the releasing thread.
                     ReleasesPastAStalledKeyOn++;
-                    Tracing.TraceLine("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on that had begun before it"
+                    // Deferred (#1486): the release's OFF is not queued yet.
+                    Tracing.TraceLineDeferred("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on that had begun before it"
                         + " and whose writer is stalled, and went on; that ON's OFF is the next key write behind it, and no older"
                         + " key-on can begin after this release", TraceLevel.Warning);
                     return;
