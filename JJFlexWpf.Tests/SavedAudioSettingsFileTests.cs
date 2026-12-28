@@ -548,7 +548,7 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
     {
         var chosen = SeedOperatorsFile();
         chosen.CwSpeedWpm = 31;
-        string notSaved = Lexicon.Get("settings.audio.choice_not_saved");
+        string notSaved = Lexicon.Get("settings.audio.settings_not_saved");
 
         var failed = new System.Collections.Generic.List<string>();
         bool saved = WhileLocked(Canonical, () =>
@@ -580,6 +580,51 @@ public sealed class SavedAudioSettingsFileTests : IDisposable
         Assert.True(Dialogs.SettingsDialog.NoteAudioSave(chosen, failed));
         Assert.Empty(failed);
         Assert.Equal(31, AudioOutputConfig.Load(_dir).CwSpeedWpm);
+    }
+
+    /// <summary>
+    /// What is said has to be true of the settings the window applies afterwards. Settings
+    /// opened during a lock; when the file is free again at OK, the refused save takes the
+    /// file's values, so the change is not in use; when it is still held, the change is.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void What_is_said_of_a_refused_save_is_true_of_the_settings_then_applied(bool freeAgain, bool closing)
+    {
+        SeedOperatorsFile();
+        var chosen = LoadedWhileLocked();
+        Assert.False(chosen.BrailleEnabled);
+        chosen.BrailleEnabled = true;       // the operator's change, in the object the window applies
+        chosen.CwNotificationsEnabled = !chosen.CwNotificationsEnabled;
+
+        bool SaveAsTheWindowDoes()
+        {
+            Assert.False(chosen.Save(_dir));
+            Assert.False(AudioOutputConfig.PersistUserScope(chosen, _dir));
+            return true;
+        }
+        if (freeAgain) SaveAsTheWindowDoes(); else WhileLocked(Canonical, SaveAsTheWindowDoes);
+        Assert.Equal(!freeAgain, chosen.BrailleEnabled);   // positive control: in use only while the file was held
+
+        var failed = new System.Collections.Generic.List<string>();
+        Assert.False(Dialogs.SettingsDialog.NoteAudioSave(chosen, failed));
+        string said = Dialogs.SettingsDialog.CommitAnnouncement(closing, false, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), failed).Spoken!;
+
+        Assert.DoesNotContain("in use", said);          // false when the file's values were taken
+        Assert.DoesNotContain("That change", said);     // there were two
+        // The whole of it, as it is heard.
+        Assert.Equal(Lexicon.Get("settings.audio.settings_not_saved") + " "
+            + Lexicon.Get(closing ? "settings.commit.saved_others_spoken" : "settings.commit.applied_others_spoken"), said);
+
+        // And with another change waiting: a paragraph of its own on OK, first on Apply.
+        var waiting = Dialogs.SettingsDialog.CommitAnnouncement(closing, false, Array.Empty<string>(), new[] { "A change waits." }, Array.Empty<string>(), failed);
+        string nl = Environment.NewLine, sentence = Lexicon.Get("settings.audio.settings_not_saved");
+        Assert.Equal(closing
+            ? Lexicon.Get("settings.commit.some_items_wait_lead_refused") + nl + nl + "A change waits." + nl + nl + sentence
+            : sentence + Lexicon.Get("settings.commit.waiting_lead") + "A change waits.", closing ? waiting.Advisory : waiting.Spoken);
     }
 
     /// <summary>The commit itself builds a window's worth of controls, so its order is read from the source.</summary>

@@ -2347,13 +2347,14 @@ namespace JJFlexWpf.Dialogs
         /// <summary>
         /// The audio settings were just saved, or not: a refusal (the file is locked, or the
         /// write failed) joins what this commit could not save, so the receipt never says
-        /// everything was saved. The words are the ones every other single choice in that
-        /// file already uses. False when it was refused.
+        /// everything was saved. False when it was refused. The sentence says nothing about
+        /// what is in use: a refused save whose file was free again took the file's values
+        /// into this config, which the window then applies, and one still locked did not.
         /// </summary>
         internal static bool NoteAudioSave(AudioOutputConfig config, List<string> failed)
         {
             if (!config.TakeSaveRefused()) return true;
-            failed.Add(Lexicon.Get("settings.audio.choice_not_saved"));
+            failed.Add(Lexicon.Get("settings.audio.settings_not_saved"));
             return false;
         }
 
