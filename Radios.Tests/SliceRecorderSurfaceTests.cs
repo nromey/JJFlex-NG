@@ -1105,7 +1105,8 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
     public async Task Reply_and_status_are_independent_requirements(string property, bool start)
     {
         using var c = new RadioCase();
-        c.F.Rig.SliceRecorderConfirmationWait = TimeSpan.FromMilliseconds(250);
+        // Both answers come, so nothing here waits this long; 250 ms was too short on a busy computer (#1561).
+        c.F.Rig.SliceRecorderConfirmationWait = TimeSpan.FromSeconds(10);
         c.F.Vendor.Status("slice 1 play=0");
         if (!start) c.F.Vendor.Status($"slice 1 {property}=1");
         int sequence = 0;
