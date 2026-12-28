@@ -71,6 +71,12 @@ namespace JJFlexWpf
         public const int CoarseStep = 5;
     }
 
+    /// <summary>Told that an engine's hardware came, went or changed, and what keeps that engine from running now.</summary>
+    internal interface IDenoiseHardwareListener
+    {
+        void HardwareChanged(string engineId, Unavailability reason);
+    }
+
     public sealed record DenoiseEngineEntry(
         string Id, DenoiseSide Side, DenoiseFamily? Family, string LabelKey,
         IReadOnlyList<DenoiseDirection> Directions, Func<IReadOnlyDictionary<string, EngineSettingValue>, DenoiseDirection, IDenoiseEngine>? Factory = null,
@@ -121,6 +127,17 @@ namespace JJFlexWpf
         /// thread, once it has been. Null for every other engine.
         /// </summary>
         internal Func<Action, bool>? AfterLook { get; init; }
+
+        /// <summary>
+        /// For an engine whose hardware can go while the choice stays (#768): the
+        /// engines that run in its place, best first, for this reason it cannot
+        /// run, or null when the reason is not that its hardware is gone. The
+        /// property is null for every other engine.
+        /// </summary>
+        internal Func<Unavailability, IReadOnlyList<string>?>? StandInsWhen { get; init; }
+
+        /// <summary>For the same engine: tell this listener, for as long as it lives, when the hardware comes, goes or changes.</summary>
+        internal Action<IDenoiseHardwareListener>? TellHardware { get; init; }
 
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
         public Unavailability Availability() => Probe?.Invoke() ?? Unavailability.LibraryMissing;
@@ -386,7 +403,8 @@ namespace JJFlexWpf
                 () => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
-                AfterLook = then => NvidiaRuntime.Default.AfterLook(then) };
+                AfterLook = then => NvidiaRuntime.Default.AfterLook(then),
+                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = slot => NvidiaRuntime.Default.Tell(slot) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

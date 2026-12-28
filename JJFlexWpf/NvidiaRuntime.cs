@@ -39,6 +39,9 @@ namespace JJFlexWpf
 
         /// <summary>The functions of the runtime's library at this path, loading it. Throws when it will not load.</summary>
         NvidiaAfxApi LoadRuntime(string libraryPath);
+
+        /// <summary>Call this, on any thread, each time a display adapter comes or goes, for as long as the app runs.</summary>
+        void WatchAdapters(Action changed);
     }
 
     /// <summary>What was found, and why NVIDIA noise reduction cannot run when it cannot. The detail is for the trace, never spoken.</summary>
@@ -59,8 +62,8 @@ namespace JJFlexWpf
     /// last known, as every noise engine's probe does, and loads nothing. The
     /// looking (<see cref="Look"/>) reads Windows' adapter list, three places for
     /// one environment variable, and one file's version; it runs on a thread of
-    /// its own, at start-up, when the engine is chosen, and when it fails, and
-    /// nobody waits for it longer than <see cref="LookWait"/>.
+    /// its own, at start-up, when the engine is chosen, when it fails, and when a
+    /// display adapter comes or goes, and nobody waits for it longer than <see cref="LookWait"/>.
     /// </para>
     /// <para>
     /// <b>The first reason that matches wins</b>, in the order an operator would
@@ -198,6 +201,62 @@ namespace JJFlexWpf
             Begin("the engine is running");
         }
 
+        // ── The adapters come and go ──
+
+        /// <summary>The engines that stand in, best first, while the card is gone or has stopped answering; null for any other reason, which the operator puts right.</summary>
+        public static IReadOnlyList<string>? StandInsWhen(Unavailability reason) =>
+            reason is Unavailability.NoSupportedGpu or Unavailability.CardLost ? s_standIns : null;
+        private static readonly string[] s_standIns = { "deepfilternet3", "rnnoise" };
+
+        /// <summary>How long the adapters must have been quiet before they are looked at: one card coming back is several events, and its driver starts among them.</summary>
+        internal TimeSpan AdapterSettle { get; init; } = TimeSpan.FromSeconds(3);
+
+        private int _watching;
+        private long _adapterEvents;
+        private readonly List<WeakReference<IDenoiseHardwareListener>> _listeners = new();
+
+        /// <summary>Tell this one what is found each time the adapters have changed, for as long as it lives; it is not kept alive by it.</summary>
+        public void Tell(IDenoiseHardwareListener listener)
+        {
+            lock (_listeners)
+            {
+                _listeners.RemoveAll(l => !l.TryGetTarget(out _));
+                _listeners.Add(new WeakReference<IDenoiseHardwareListener>(listener));
+            }
+        }
+
+        private void EnsureWatching()
+        {
+            if (Interlocked.Exchange(ref _watching, 1) != 0) return;
+            try { Environment.WatchAdapters(AdaptersChanged); }
+            catch (Exception ex) { Trace.WriteLine("NvidiaRuntime: display adapters coming and going cannot be watched: " + ex.Message); }
+        }
+
+        private void AdaptersChanged()
+        {
+            long now = Interlocked.Increment(ref _adapterEvents);
+            _ = Task.Delay(AdapterSettle).ContinueWith(_ => { if (Interlocked.Read(ref _adapterEvents) == now) LookAtChangedAdapters(); }, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// A failure is about the adapters as they were, so it is forgotten, as
+        /// when the operator asks again; a card that fails once more says so itself,
+        /// and then waits for the operator or for the next change.
+        /// </summary>
+        private void LookAtChangedAdapters()
+        {
+            lock (_state)
+                if (_failure is { Reason: not Unavailability.GpuTooOld }) { _failure = null; _asOf = ++_number; }
+            var found = Look("a display adapter came or went");
+            IDenoiseHardwareListener[] listeners;
+            lock (_listeners) listeners = _listeners.Select(l => l.TryGetTarget(out var one) ? one : null).OfType<IDenoiseHardwareListener>().ToArray();
+            foreach (var one in listeners)
+            {
+                try { one.HardwareChanged(EngineId, found.Reason); }
+                catch (Exception ex) { Trace.WriteLine("NvidiaRuntime: what the adapters' change means could not be passed on: " + ex); }
+            }
+        }
+
         /// <summary>
         /// The look after a failure is still to end: call <paramref name="then"/>,
         /// on another thread, when it has, or when it has taken too long. False when
@@ -253,6 +312,7 @@ namespace JJFlexWpf
 
         private NvidiaAnswer Inspect(long number, Failure? failure, string why)
         {
+            EnsureWatching(); // before the adapters are read, so no change falls between
             var adapters = SafeAdapters();
             string listed = Signature(adapters);
             // The first look after a failure: these are the adapters it is about. A later one: they have changed, and it is over.

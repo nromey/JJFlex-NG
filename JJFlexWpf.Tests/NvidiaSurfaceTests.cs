@@ -372,6 +372,7 @@ public sealed class NvidiaSurfaceTests
             OfflineFactory = (initial, _) => Make(initial, true),
             Probe = () => runtime.Probe(),
             LookAgain = then => runtime.LookBecauseChosen(then),
+            TellHardware = slot => runtime.Tell(slot),
         };
     }
 
@@ -415,6 +416,8 @@ public sealed class NvidiaSurfaceTests
         afx.OnLoad = () => NvidiaAfxApi.GraphicsFault;
         PretendNvidiaRuntime.Until(() => { Play(1, false); return pipeline.NeuralSlot.RunningGaveUp; }, "the engine to give up");
         Play(20, false);
+        // Nothing here can stand in for it, which the slot has to try first; then it says so.
+        PretendNvidiaRuntime.Until(() => { Play(1, true); lock (results) return results.Count > 0; }, "the reason to be reported");
         Play(20, true);                                          // the plain audio, at the delay the engine had
         Assert.Equal(before, pipeline.NeuralSlot.RunningLatencySamples);
         DenoiseSelectionResult stopped;

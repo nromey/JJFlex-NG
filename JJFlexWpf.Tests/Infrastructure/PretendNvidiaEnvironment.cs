@@ -39,6 +39,10 @@ internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
     public NvidiaAfxApi? Runtime { get; set; }
     public NvidiaAfxApi LoadRuntime(string libraryPath) => Runtime ?? throw new DllNotFoundException("no pretend runtime for " + libraryPath);
 
+    /// <summary>What was asked to be told of adapters coming and going.</summary>
+    public Action? AdaptersChanged { get; private set; }
+    public void WatchAdapters(Action changed) => AdaptersChanged = changed;
+
     /// <summary>The runtime in a folder: its library, at a version, and its model.</summary>
     public PretendNvidiaEnvironment Install(string folder = Folder, string version = "1.6.1.2", bool model = true)
     {

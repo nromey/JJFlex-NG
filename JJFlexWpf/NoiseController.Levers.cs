@@ -1079,6 +1079,9 @@ namespace JJFlexWpf
                 // 1, Codex: Captured noise with no profile read as working).
                 if (_radio() is { PcAudioOn: false })
                     item = L("audio.noise_surface.active.waiting_pc_audio", ("engine", name));
+                // Its hardware is away and another engine runs in its place (#768).
+                else if (slot.StandInEngineId is { Length: > 0 } other && slot.ProcessingEngineId == other)
+                    item = L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(other)));
                 else if (slot.ProcessingEngineId != e.Id)
                     item = L("audio.noise_surface.active.waiting", ("engine", name));
                 pcItems.Add(item);
@@ -1115,6 +1118,8 @@ namespace JJFlexWpf
                 if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                 var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);
                 if (!transmit && _radio() is { PcAudioOn: false }) return L("audio.noise_surface.active.waiting_pc_audio", ("engine", name)).TrimEnd('.');
+                if (running?.StandInEngineId is { Length: > 0 } other && running.ProcessingEngineId == other)
+                    return L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(other))).TrimEnd('.');
                 if (running != null && running.ProcessingEngineId != id) return L("audio.noise_surface.active.waiting", ("engine", name));
             }
             return L("leader.help.list.name_state", ("name", name),

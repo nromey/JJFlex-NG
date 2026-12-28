@@ -90,6 +90,53 @@ namespace JJFlexWpf
             return null;
         }
 
+        // ── Adapters coming and going ──
+        //
+        // Windows calls back, on a thread of its own, when a display adapter's
+        // interface arrives or leaves: fitted, removed, or switched on or off in
+        // Device Manager. No window is needed.
+
+        private static readonly Guid DisplayAdapterInterface = new("5b45201d-f2f2-4f3b-85bb-30ff1f953599");
+        private const uint NotifyInterface = 0, InterfaceArrival = 0, InterfaceRemoval = 1;
+
+        /// <summary>CM_NOTIFY_FILTER for one interface class. The union's largest member, a device's name, sets its size.</summary>
+        [StructLayout(LayoutKind.Sequential, Size = 416)]
+        private struct NotifyFilter { public uint Size, Flags, Kind, Reserved; public Guid Interface; }
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate uint NotifyCallback(IntPtr handle, IntPtr context, uint action, IntPtr data, uint size);
+
+        [DllImport("cfgmgr32.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint CM_Register_Notification(in NotifyFilter filter, IntPtr context, NotifyCallback callback, out IntPtr handle);
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern uint CM_Get_Device_Interface_List_SizeW(out uint length, in Guid kind, string? device, uint flags);
+
+        /// <summary>Kept for as long as the app runs: Windows holds its address.</summary>
+        private static readonly List<NotifyCallback> s_callbacks = new();
+
+        public void WatchAdapters(Action changed) => Watch(DisplayAdapterInterface, changed);
+
+        /// <summary>Watch one class of device interface; the class is given so that a test can ask for one Windows does not know.</summary>
+        internal static void Watch(Guid kind, Action changed)
+        {
+            NotifyCallback callback = (_, _, action, _, _) =>
+            {
+                if (action is InterfaceArrival or InterfaceRemoval) changed();
+                return 0;
+            };
+            lock (s_callbacks) s_callbacks.Add(callback);
+            var filter = new NotifyFilter { Size = (uint)Marshal.SizeOf<NotifyFilter>(), Kind = NotifyInterface, Interface = kind };
+            uint answer = CM_Register_Notification(filter, IntPtr.Zero, callback, out _);
+            if (answer != Success) throw new InvalidOperationException("Windows answered " + answer);
+        }
+
+        /// <summary>Tests: a display adapter in this computer has the interface that is watched, so it is the right one.</summary>
+        internal static bool HasWatchedAdapters() =>
+            CM_Get_Device_Interface_List_SizeW(out uint length, DisplayAdapterInterface, null, 0) == Success && length > 1;
+
         private static bool IsSwitchedOff(string id) =>
             CM_Locate_DevNodeW(out uint node, id, 0) == Success && CM_Get_DevNode_Status(out uint status, out uint problem, node, 0) == Success
             && (status & HasProblem) != 0 && problem == ProblemDisabled;

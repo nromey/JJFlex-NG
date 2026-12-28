@@ -2917,6 +2917,7 @@ namespace Radios.Tests
                 "audio.noise_surface.active.radio_item",
                 "audio.noise_surface.active.waiting",
                 // Track E follow-up 2 (#1103): the summary says an engine waits for PC audio. Placeholder for Codex.
+                "audio.noise_surface.active.stand_in",
                 "audio.noise_surface.active.waiting_pc_audio",
                 // Track E follow-up E1 (S11): the summary names the model and the noise floor. Placeholders for Codex.
                 "audio.noise_surface.active.model",
@@ -2946,6 +2947,8 @@ namespace Radios.Tests
                 "audio.noise_surface.voice_model_back",
                 // Sprint 49 Track K2 (X1): the provisional CW model switched after the first measurement. Placeholder, for the words round.
                 "audio.noise_surface.cw_model_measured",
+                "audio.noise_surface.stand_in_started",
+                "audio.noise_surface.stand_in_ended",
                 "audio.noise_surface.start_failed",
                 "audio.noise_layer.entered",
                 "audio.noise_layer.switches_only",

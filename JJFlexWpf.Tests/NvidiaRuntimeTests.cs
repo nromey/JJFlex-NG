@@ -233,6 +233,7 @@ public sealed class NvidiaRuntimeTests
         public bool FileExists(string path) { lock (Asked) Asked.Add(path); return _windows.FileExists(path); }
         public Version? FileVersion(string path) => new(1, 6, 1, 2);
         public NvidiaAfxApi LoadRuntime(string libraryPath) => throw new InvalidOperationException("looking for the runtime never loads it");
+        public void WatchAdapters(Action changed) { }
     }
 
     [Fact]

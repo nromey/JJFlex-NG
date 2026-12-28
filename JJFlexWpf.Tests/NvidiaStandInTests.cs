@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Radios.Speech;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, step 5: the graphics card goes and comes back. While it is away
+/// DeepFilterNet3, or RNNoise, runs in place of NVIDIA noise reduction; the
+/// operator is told once each way, and nothing he chose or saved changes.
+/// </summary>
+public sealed class NvidiaStandInTests
+{
+    private const string Id = NvidiaRuntime.EngineId, First = "deepfilternet3", Second = "rnnoise";
+    public NvidiaStandInTests() => NoiseReductionPerChannelTests.AssertWindowless();
+
+    /// <summary>The app's controller and receive pipeline over the real engine and a pretend card. The test's thread is both the audio's and the UI's.</summary>
+    private sealed class Rig : IDisposable
+    {
+        public readonly PretendNvidiaRuntime Card = new();
+        public readonly PretendNvidiaEnvironment Computer;
+        public readonly NvidiaRuntime Runtime;
+        public readonly NoiseFixture F;
+        private readonly SettledOffAudioWriter _writer = new();
+        private readonly List<DenoiseSelectionResult> _results = new();
+        private readonly List<DisplayAdapter> _fitted;
+        public readonly List<DenoiseSelectionResult> Results = new();
+
+        public Rig()
+        {
+            Card.Computer(out Computer);
+            _fitted = Computer.Adapters!;
+            Runtime = new NvidiaRuntime(Computer) { AdapterSettle = TimeSpan.FromMilliseconds(20) };
+            var row = new DenoiseEngineCatalog().Find(Id)! with
+            {
+                Factory = (initial, _) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true }),
+                Probe = () => Runtime.Probe(),
+                LookAgain = then => Runtime.LookBecauseChosen(then),
+                AfterLook = then => Runtime.AfterLook(then),
+                TellHardware = slot => Runtime.Tell(slot),
+            };
+            F = new NoiseFixture(nvidia: row, writer: _writer);
+            F.Noise.PresetStore = new NoiseControllerTests.RoundTwoPresetStore();
+            F.Pipeline.SelectionResult += (_, r) => { lock (_results) _results.Add(r); };
+            F.Noise.Attach("USB");
+        }
+
+        public PcDenoiseSlot Slot => F.Pipeline.NeuralSlot;
+        public string[] Said => F.Spoken.Said.Select(s => s.Text).ToArray();
+        private readonly float[] _audio = new float[960];
+        private int _at;
+
+        /// <summary>Buffers of a tone, then what they raised, on the UI's thread.</summary>
+        public void Play(int buffers = 1)
+        {
+            for (int b = 0; b < buffers; b++)
+            {
+                for (int i = 0; i < 480; i++) _audio[2 * i] = _audio[2 * i + 1] = MathF.Sin(_at++ * 0.05f) * 0.5f;
+                F.Pipeline.Process(_audio);
+                _writer.Settle();
+                List<DenoiseSelectionResult> now;
+                lock (_results) { now = _results.ToList(); _results.Clear(); }
+                foreach (var r in now) { Results.Add(r); F.Noise.OnSelectionResult(r); }
+                F.Clock.RunAll();
+            }
+        }
+
+        public void PlayUntil(Func<bool> done, string what, int step = 10) => PretendNvidiaRuntime.Until(() => { Play(step); return done(); }, what);
+        public void PlayUntilHeard(string id) => PlayUntil(() => Slot.ProcessingEngineId == id, id + " to be heard");
+        /// <summary>Long enough for anything still to come.</summary>
+        public void PlayOn() { for (int i = 0; i < 30; i++) { Play(5); Thread.Sleep(5); } }
+
+        /// <summary>Windows no longer lists the card, and every call into the runtime fails.</summary>
+        public void TakeTheCardOut(bool windowsStillListsIt = false)
+        {
+            if (!windowsStillListsIt) Computer.Adapters = _fitted.Where(a => !a.IsNvidia).ToList();
+            Card.OnRun = _ => NvidiaAfxApi.GraphicsFault;
+            Card.OnLoad = () => NvidiaAfxApi.GraphicsFault;
+        }
+
+        public void PutItBack(bool itWorks = true)
+        {
+            Computer.Adapters = _fitted;
+            if (!itWorks) return;
+            Card.OnRun = _ => 0;
+            Card.OnLoad = () => 0;
+        }
+
+        /// <summary>Windows says the adapters changed, and the look that follows has ended.</summary>
+        public void Changed(int events = 1)
+        {
+            int looks = Computer.Looks;
+            for (int i = 0; i < events; i++) Computer.AdaptersChanged!();
+            PlayUntil(() => Computer.Looks > looks, "the adapters to be looked at");
+        }
+
+        /// <summary>Everything that is saved, as it would be saved now.</summary>
+        public string Saved()
+        {
+            var config = new AudioOutputConfig { NoiseFavourites = F.Config.NoiseFavourites, NoiseModeMemory = F.Config.NoiseModeMemory };
+            ReceiveDenoiseConfig.Map(config, F.Pipeline, save: true);
+            F.Noise.SavePreset("now", true, false, PresetCollision.Replace, "test");
+            var preset = F.Noise.PresetStore!.Load();
+            static string Xml(object o)
+            {
+                using var text = new System.IO.StringWriter();
+                new System.Xml.Serialization.XmlSerializer(o.GetType()).Serialize(text, o);
+                return text.ToString();
+            }
+            F.Spoken.Clear();
+            return Xml(config.ReceiveNeural!) + Xml(config.NoiseFavourites) + Xml(config.NoiseModeMemory) + Xml(preset);
+        }
+
+        public void Dispose() { F.Dispose(); _writer.Dispose(); }
+    }
+
+    private static string Name(string id) => Lexicon.Get("audio.denoise." + id);
+    private static string Started(string other) => Lexicon.Get("audio.noise_surface.stand_in_started", ("engine", Name(Id)), ("other", Name(other)));
+    private static string Ended(string other) => Lexicon.Get("audio.noise_surface.stand_in_ended", ("engine", Name(Id)), ("other", Name(other)));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_card_goes_and_comes_back_and_each_is_said_once_and_nothing_saved_changes(bool windowsStillListsIt)
+    {
+        using var r = new Rig();
+        r.F.Noise.ToggleFavourite(Id, "test");
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        string before = r.Saved();
+        Assert.Contains(Id, before, StringComparison.Ordinal);
+        r.Results.Clear();
+
+        r.TakeTheCardOut(windowsStillListsIt);
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+        Assert.Equal(SpeechSubject.NoiseHelperState, r.F.Spoken.Said[0].Subject);
+        Assert.Equal(VerbosityLevel.Critical, r.F.Spoken.Said[0].Level);
+        Assert.Contains(0, r.F.Spoken.SaidAfter);
+        var result = Assert.Single(r.Results);
+        Assert.True(result.Processing);
+        Assert.Equal((Id, First), (result.EngineId, result.StandIn));
+        Assert.Equal((Id, First, First), (r.Slot.ChosenEngineId, r.Slot.RunningEngineId, r.Slot.StandInEngineId));
+        Assert.True(r.F.Noise.IsOn(Id));
+        Assert.False(r.F.Noise.IsOn(First));
+        Assert.Equal(0, r.Card.Alive);
+        // What is judged for keeping up is what runs, by its own name.
+        Assert.Equal(First, r.F.Pipeline.KeepUpRuleFor(DenoiseFamily.Neural).EngineId);
+        Assert.Equal(before, r.Saved());
+
+        r.PutItBack();
+        r.Results.Clear();
+        r.Changed();
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        Assert.Equal(Ended(First), Assert.Single(r.Said));
+        Assert.Null(Assert.Single(r.Results).StandIn);
+        Assert.Equal("", r.Slot.StandInEngineId);
+        Assert.Equal(2, r.Card.Alive);
+        Assert.Equal(before, r.Saved());
+    }
+
+    [Fact]
+    public void The_change_over_is_the_slots_usual_one_and_nothing_jumps_while_it_is_got_ready()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        int delay = r.Slot.RunningLatencySamples;
+        Assert.NotNull(r.Slot.LastSwitch);
+        var last = r.Slot.LastSwitch;
+        r.TakeTheCardOut();
+        r.PlayUntil(() => r.Slot.RunningGaveUp || r.Slot.StandInEngineId.Length > 0, "the engine to stop", step: 1);
+        while (r.Slot.StandInEngineId.Length == 0)
+        {
+            Assert.Equal((Id, delay), (r.Slot.RunningEngineId, r.Slot.RunningLatencySamples));   // the plain audio, at the delay it had
+            r.Play();
+            Thread.Sleep(1);
+        }
+        Assert.NotEqual(last, r.Slot.LastSwitch);
+    }
+
+    [Fact]
+    public void RNNoise_stands_in_when_DeepFilterNet3_cannot_and_with_neither_the_reason_is_said()
+    {
+        using (var r = new Rig())
+        {
+            r.F.Dead[First] = true;
+            r.F.Noise.Toggle(Id, "test");
+            r.PlayUntilHeard(Id);
+            r.F.Spoken.Clear();
+            r.TakeTheCardOut();
+            r.PlayUntilHeard(Second);
+            r.PlayOn();
+            Assert.Equal(Started(Second), Assert.Single(r.Said));
+        }
+        using (var r = new Rig())
+        {
+            r.F.Dead[First] = r.F.Dead[Second] = true;
+            r.F.Noise.Toggle(Id, "test");
+            r.PlayUntilHeard(Id);
+            int delay = r.Slot.RunningLatencySamples;
+            r.F.Spoken.Clear();
+            r.TakeTheCardOut();
+            r.PlayUntil(() => r.Said.Length > 0, "the reason to be said");
+            r.PlayOn();
+            Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.nosupportedgpu", ("engine", Name(Id))), Assert.Single(r.Said));
+            Assert.Equal((Id, delay), (r.Slot.RunningEngineId, r.Slot.RunningLatencySamples));
+            // A try on a card that fails again is not told as a second loss.
+            r.F.Spoken.Clear();
+            r.PutItBack(itWorks: false);
+            r.Changed();
+            r.PlayOn();
+            Assert.Empty(r.Said);
+            // And the card's return still brings it back.
+            r.PutItBack();
+            r.Changed();
+            r.PlayUntilHeard(Id);
+        }
+    }
+
+    /// <summary>The card was already away when JJ Flexible put the saved choice back: nobody pressed anything.</summary>
+    [Fact]
+    public void A_saved_choice_whose_card_is_away_at_the_start_gets_its_stand_in_once_however_often_the_mode_changes()
+    {
+        using var r = new Rig();
+        r.TakeTheCardOut();
+        r.Slot.Select(Id, out _);
+        r.Slot.Enabled = true;
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+        r.F.Spoken.Clear();
+        for (int i = 0; i < 2; i++)
+        {
+            r.Slot.Select(Second, out _);            // what a mode, a preset or the 0 key does
+            r.PlayUntilHeard(Second);
+            r.Slot.Select(Id, out _);
+            r.PlayUntilHeard(First);
+        }
+        Assert.Empty(r.Said);
+    }
+
+    [Fact]
+    public void A_press_is_answered_first_and_then_the_stand_in_is_named_each_time_it_is_chosen()
+    {
+        using var r = new Rig();
+        r.TakeTheCardOut();
+        r.Runtime.Look("the test");                  // known before the press, as after a start
+        for (int press = 0; press < 2; press++)
+        {
+            r.F.Spoken.Clear();
+            r.F.Noise.Toggle(Id, "test");
+            r.PlayUntil(() => r.Said.Contains(Started(First)), "the stand-in to be named");
+            r.PlayOn();
+            Assert.Equal(2, r.Said.Length);
+            Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.nosupportedgpu", ("engine", Name(Id))), r.Said[0]);
+            r.F.Noise.Toggle(Id, "test");
+            r.Play(5);
+        }
+    }
+
+    [Fact]
+    public void Choosing_another_engine_ends_it_and_the_cards_return_changes_nothing_then()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.TakeTheCardOut();
+        r.PlayUntilHeard(First);
+        r.F.Noise.Toggle(First, "test");             // the one that was standing in, now chosen
+        r.PlayOn();
+        Assert.Equal((First, First, ""), (r.Slot.ChosenEngineId, r.Slot.ProcessingEngineId, r.Slot.StandInEngineId));
+        Assert.True(r.F.Noise.IsOn(First));
+        r.F.Spoken.Clear();
+        int built = r.Card.Created;
+        r.PutItBack();
+        r.Changed();
+        r.PlayOn();
+        Assert.Empty(r.Said);
+        Assert.Equal((First, First, built), (r.Slot.ChosenEngineId, r.Slot.ProcessingEngineId, r.Card.Created));
+    }
+
+    /// <param name="again">What the runtime answers when the engine is tried on the card that is back: an error of its own, or that it finds no card.</param>
+    [Theory]
+    [InlineData(NvidiaAfxApi.GraphicsFault)]
+    [InlineData(NvidiaAfxApi.NoSupportedCard)]
+    public void A_card_that_fails_again_is_left_until_the_next_change_and_nothing_is_said_or_heard_of_the_try(int again)
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.TakeTheCardOut();
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        r.Results.Clear();
+        var bank = r.Slot.RunningBankForTest;
+        int tries = 0;
+        r.PutItBack(itWorks: false);
+        r.Card.OnCreate = () => { Interlocked.Increment(ref tries); return again; };
+        r.Changed();
+        r.PlayUntil(() => Volatile.Read(ref tries) > 0, "the engine to be tried");
+        r.PlayOn();
+        Assert.InRange(tries, 1, 2);                        // one try, of two channels
+        int tried = tries;
+        r.PlayOn();
+        Assert.Equal(tried, tries);
+        Assert.Empty(r.Said);
+        Assert.Empty(r.Results);
+        Assert.Same(bank, r.Slot.RunningBankForTest);
+
+        r.Card.OnCreate = () => 0;
+        r.PutItBack();
+        r.Changed();
+        r.PlayUntilHeard(Id);
+        Assert.Equal(Ended(First), r.Said.Last());
+    }
+
+    [Theory]
+    [InlineData(Unavailability.DriverTooOld)]
+    [InlineData(Unavailability.RuntimeMissing)]
+    [InlineData(Unavailability.InitFailed)]
+    public void Nothing_stands_in_for_what_the_operator_puts_right(Unavailability reason)
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        if (reason == Unavailability.DriverTooOld) r.Computer.Adapters = new() { new(PretendNvidiaEnvironment.Card, "31.0.15.0001") };
+        if (reason == Unavailability.RuntimeMissing) r.Computer.Files.Clear();
+        r.Card.OnRun = _ => 1;
+        r.PlayUntil(() => r.Said.Length > 0, "the reason to be said");
+        r.PlayOn();
+        Assert.Equal(reason, r.Runtime.Probe());
+        Assert.Single(r.Said);
+        Assert.Equal("", r.Slot.StandInEngineId);
+        Assert.False(Assert.Single(r.Results, x => x.SlotStopped).Processing);
+        foreach (var other in Enum.GetValues<Unavailability>())
+            Assert.Equal(other is Unavailability.CardLost or Unavailability.NoSupportedGpu, NvidiaRuntime.StandInsWhen(other) != null);
+    }
+
+    /// <summary>The card is taken out and its engine has noticed nothing: Windows' word is enough.</summary>
+    [Fact]
+    public void A_card_Windows_no_longer_lists_is_left_before_the_engine_notices()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.F.Spoken.Clear();
+        r.Computer.Adapters = new();
+        r.Changed();
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+
+        // Another adapter comes or goes while it runs: nothing is built and nothing said.
+        r.PutItBack();
+        r.Changed();
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        int built = r.Card.Created;
+        r.Changed();
+        r.PlayOn();
+        Assert.Equal(built, r.Card.Created);
+        Assert.Empty(r.Said);
+    }
+
+    /// <summary>The card goes while the engine is still warming up over another: that one carries on until the stand-in is ready.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_card_that_goes_during_the_warm_up_leaves_what_ran_before_until_the_stand_in_is_ready(bool shifter)
+    {
+        using var r = new Rig();
+        r.Slot.ShifterOverrideForTest = shifter;
+        r.F.Noise.Toggle("nnr", "test");
+        r.PlayUntilHeard("nnr");
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Slot.BuildDelivered(Id), "the engine to be warming", step: 1);
+        Assert.Equal("nnr", r.Slot.RunningEngineId);
+        r.F.Spoken.Clear();
+        r.TakeTheCardOut();
+        while (r.Slot.StandInEngineId.Length == 0)
+        {
+            Assert.Equal("nnr", r.Slot.ProcessingEngineId);
+            r.Play();
+            Thread.Sleep(1);
+        }
+        r.PlayOn();
+        Assert.Equal(Started(First), Assert.Single(r.Said));
+    }
+
+    [Fact]
+    public void What_is_active_and_the_engines_row_name_the_stand_in()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        string stands = Lexicon.Get("audio.noise_surface.active.stand_in", ("engine", Name(Id)), ("other", Name(First)));
+        Assert.DoesNotContain(stands, r.F.Noise.ActiveSummary(), StringComparison.Ordinal);
+        r.TakeTheCardOut();
+        r.PlayUntilHeard(First);
+        Assert.Contains(stands, r.F.Noise.ActiveSummary(), StringComparison.Ordinal);
+        Assert.Equal(stands.TrimEnd('.'), r.F.Noise.EngineRowText(Id, DenoiseDirection.Receive));
+    }
+
+    // ── The watch ──
+
+    private sealed class Listener : IDenoiseHardwareListener
+    {
+        public readonly List<Unavailability> Told = new();
+        public void HardwareChanged(string engineId, Unavailability reason) { Assert.Equal(Id, engineId); lock (Told) Told.Add(reason); }
+        public int Count { get { lock (Told) return Told.Count; } }
+    }
+
+    [Fact]
+    public void Several_changes_together_are_one_look_and_a_failure_is_forgotten_with_them()
+    {
+        var card = new PretendNvidiaRuntime();
+        card.Computer(out var computer);
+        var runtime = new NvidiaRuntime(computer) { AdapterSettle = TimeSpan.FromMilliseconds(200) };
+        Assert.Null(computer.AdaptersChanged);
+        runtime.Look("the test");
+        Assert.NotNull(computer.AdaptersChanged);
+        var listener = new Listener();
+        runtime.Tell(listener);
+        runtime.NoteFailure(Unavailability.CardLost, "the test's");
+        Assert.Equal(Unavailability.CardLost, runtime.Look("the test").Reason);
+        int looks = computer.Looks;
+        for (int i = 0; i < 5; i++) computer.AdaptersChanged!();
+        PretendNvidiaRuntime.Until(() => listener.Count > 0, "the listener to be told");
+        Thread.Sleep(300);
+        Assert.Equal(Unavailability.None, Assert.Single(listener.Told));
+        Assert.Equal(looks + 1, computer.Looks);
+
+        // A card that is too old does not get younger.
+        runtime.NoteFailure(Unavailability.GpuTooOld, "the test's");
+        runtime.Look("the test");
+        computer.AdaptersChanged!();
+        PretendNvidiaRuntime.Until(() => listener.Count > 1, "the listener to be told again");
+        Assert.Equal(Unavailability.GpuTooOld, listener.Told[1]);
+        GC.KeepAlive(listener);
+    }
+
+    /// <summary>
+    /// The real watch, against Windows alone: it takes the registration, and the
+    /// interface it names is one the adapters of this computer have. That Windows
+    /// then calls when a card goes needs a card to go, and is not tested here.
+    /// </summary>
+    [Fact]
+    public void Windows_takes_the_watch_and_the_adapters_here_have_what_it_watches()
+    {
+        new WindowsNvidiaEnvironment().WatchAdapters(() => { });
+        if (new WindowsNvidiaEnvironment().DisplayAdapters() is { Count: > 0 }) Assert.True(WindowsNvidiaEnvironment.HasWatchedAdapters());
+    }
+}

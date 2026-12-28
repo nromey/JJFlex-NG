@@ -737,7 +737,7 @@ namespace JJFlexWpf
                 var change = EngineKeepUpChange.None;
                 var missed = EngineKeepUpChange.None;
                 bool tallied = false; // a tally line was queued by this buffer (#1229)
-                if (delivered || !string.Equals(chosen, slot.RunningEngineId, StringComparison.Ordinal))
+                if (delivered || !slot.RunsChosenEngine) // a stand-in runs in its place and is judged by its own name (#768)
                 {
                     // A switch or a warm-up: two banks may run, and what is heard
                     // is changing, so this process's timing is not counted. A

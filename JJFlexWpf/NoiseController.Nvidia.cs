@@ -23,6 +23,8 @@ namespace JJFlexWpf
         /// <summary>The present choice was spoken, so its delay is said, once, when the engine runs and it is known.</summary>
         private bool _delayOwed;
         private bool _asking;
+        /// <summary>The engine said to be running in its place while the card is away; null once NVIDIA noise reduction has been said to be back, or was chosen anew.</summary>
+        private string? _standInSaid;
 
         /// <summary>How the offer is made: the app's window, unless a test gives its own.</summary>
         internal NvidiaPageOffer.Offer? PageOffer { get; set; }
@@ -46,6 +48,7 @@ namespace JJFlexWpf
             bool answerWaits = speak && _quiet == 0 && SafeAvailability(e) != Unavailability.None;
             long asked = ++_lookAsked;
             _reasonSaid = Unavailability.None;
+            _standInSaid = null;
             bool spoken = speak && _quiet == 0;
             _pageOfferOwed = mayOffer && spoken;
             // As for the other engines, whose delay is part of the sentence that
@@ -74,6 +77,7 @@ namespace JJFlexWpf
                     if (OfferPage(e, replaced)) return;
                     using (OneUtterance()) SpeakComputerOn(e, replaced);
                     SayNvidiaDelay();
+                    SayStandIn(); // it may have started while the answer was owed
                 });
             });
             return answerWaits;
@@ -102,7 +106,27 @@ namespace JJFlexWpf
         {
             if (result.EngineId != NvidiaRuntime.EngineId || result.Direction != DenoiseDirection.Receive) return;
             _pageOfferOwed = false;
+            if (result.StandIn != null) { _delayOwed = false; SayStandIn(); return; }
+            if (_standInSaid is { } other)
+            {
+                _standInSaid = null;
+                if (_catalog.Find(NvidiaRuntime.EngineId) is { } e && StillChosen(e))
+                    SayAfter(L("audio.noise_surface.stand_in_ended", ("engine", Lexicon.Get(e.LabelKey)), ("other", NameOf(other))), SpeechSubject.NoiseHelperState);
+            }
             SayNvidiaDelay();
+        }
+
+        /// <summary>
+        /// The card is away and another engine runs in its place: said once for
+        /// as long as that lasts, and again when the operator chooses NVIDIA noise
+        /// reduction anew. A press's own answer comes first.
+        /// </summary>
+        private void SayStandIn()
+        {
+            if (_lookOwesAnswer || _catalog.Find(NvidiaRuntime.EngineId) is not { } e || !StillChosen(e)
+                || SlotFor(e)?.StandInEngineId is not { Length: > 0 } other || other == _standInSaid) return;
+            _standInSaid = other;
+            SayAfter(L("audio.noise_surface.stand_in_started", ("engine", Lexicon.Get(e.LabelKey)), ("other", NameOf(other))), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
         }
 
         /// <summary>

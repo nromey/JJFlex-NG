@@ -124,6 +124,7 @@ public sealed class NvidiaRealRuntimeTests
         public string? ProgramFiles => _windows.ProgramFiles;
         public bool FileExists(string path) => _windows.FileExists(path);
         public Version? FileVersion(string path) => _windows.FileVersion(path);
+        public void WatchAdapters(Action changed) => _windows.WatchAdapters(changed);
 
         private int Checked(string call, int status)
         {
