@@ -436,6 +436,20 @@ try {
   Stop-Service -Name Audiosrv -Force
   Confirm-Setup 'Windows Audio is stopped, so the sandbox can make no noise' ((Get-Service Audiosrv).Status -eq 'Stopped') "$((Get-Service Audiosrv).Status)"
 
+  # Smart App Control is on in a new sandbox and blocks every program that is not
+  # signed, ours included, so nothing could be tested (2026-12-25). It is turned
+  # off here, inside the sandbox, which is thrown away when it closes. The check
+  # at the top of this script is what keeps this line off a real computer.
+  $policy = 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy'
+  $was = (Get-ItemProperty -LiteralPath $policy).VerifiedAndReputablePolicyState
+  if ($was -ne 0) {
+    Set-ItemProperty -LiteralPath $policy -Name VerifiedAndReputablePolicyState -Value 0 -Type DWord
+    $said = & "$env:SystemRoot\System32\CiTool.exe" --refresh -json 2>&1 | Out-String
+    Start-Sleep -Seconds 5
+    Write-Line "NOTE  [setup]  Smart App Control in the sandbox was $was (0 off, 1 on, 2 evaluation) and is now $((Get-ItemProperty -LiteralPath $policy).VerifiedAndReputablePolicyState). CiTool said: $($said.Trim())"
+  }
+  else { Write-Line 'NOTE  [setup]  Smart App Control was already off in the sandbox' }
+
   foreach ($name in $Case -split ',') {
     $script:current = $name
     try {
