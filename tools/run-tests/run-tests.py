@@ -28,6 +28,8 @@ from test_times import seconds  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECTS = ("Radios.Tests", "JJFlexWpf.Tests")
 LIST_NAME = "test-groups.txt"
+SLOW_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow-tests.txt")
+SLOW = 5  # seconds
 KINDS = ("beside", "alone", "never")
 DEFAULT_AT_ONCE = 12
 
@@ -390,12 +392,14 @@ def run(args):
     for g in () if args.groups else never:
         say("Not run, %s (%s), %d tests: %s." % (g.title, g.about, g.expected,
                                                ", ".join(c.rpartition(".")[2] for c in g.classes)))
-    slowest = sum((o.times for o in outcomes), collections.Counter()).most_common(args.slowest)
+    times = sum((o.times for o in outcomes), collections.Counter())
+    slowest = times.most_common(args.slowest)
     if slowest:
         say("The %s:" % (plural(len(slowest), "slowest test") if len(slowest) > 1 else "slowest test"))
         for name, took in slowest:
             say("%.1f seconds: %s" % (took, name))
         say()
+    warn_of_slow_tests(times, everything=not args.groups)
     if ran != expected:
         broken += 1
         say("PROBLEM: %d listed tests ran and %d should have." % (ran, expected))
@@ -416,6 +420,29 @@ def run(args):
     say("PASSED: %d passed, none failed%s, in %s. All %d listed tests ran." % (passed, tail, took, expected))
     del keep
     return 0
+
+
+def warn_of_slow_tests(times, everything):
+    """Name each slow test that slow-tests.txt gives no reason for. Never a failure."""
+    reasons = {}
+    with open(SLOW_LIST, encoding="utf-8-sig") as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                name, _, reason = line.partition(" : ")
+                reasons[name.strip()] = reason.strip()
+    longest = {}
+    for name, took in times.items():  # a theory's rows share one line in the list
+        name = name.split("(")[0]
+        longest[name] = max(took, longest.get(name, 0))
+    said = ["%s took %.1f seconds and has no reason in slow-tests.txt." % (name, took)
+            for name, took in sorted(longest.items(), key=lambda t: -t[1])
+            if took > SLOW and not reasons.get(name)]
+    if everything:
+        said += ["slow-tests.txt names %s, which no longer runs." % name for name in reasons if name not in longest]
+    for line in said:
+        say("Warning: " + line)
+    if said:
+        say()
 
 
 def main():

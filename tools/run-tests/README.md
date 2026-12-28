@@ -71,8 +71,14 @@ passed and kept, and named, after one that did not.
 
 ## Which tests are slow
 
-Every run names its 10 slowest tests at the end (`--slowest 25` for more). For
-the whole picture, keep the results of one or more runs and ask:
+Every run names its 10 slowest tests at the end (`--slowest 25` for more). It
+also warns of each test that took more than 5 seconds and has no reason in
+`slow-tests.txt`, beside this file. The warning never fails a run. The better
+answer to one is a quicker test: wait for the signal that something is done, or
+step the clock. When the time really is what the test needs, add its line with
+the reason. On a busy computer a test can pass 5 seconds by chance.
+
+For the whole picture, keep the results of one or more runs and ask:
 
 ```
 python tools/run-tests/test_times.py FOLDER [FOLDER ...] --top 50 --raw every-test.csv
