@@ -10896,11 +10896,12 @@ namespace Radios
 
         /// <summary>
         /// The mode of the receive slice you are on, read from the slice itself:
-        /// null when there is no such slice, empty when the radio has not reported
-        /// its mode. <see cref="RXMode"/> is the last one heard, and keeps it after
-        /// its slice is gone (#1568).
+        /// null when there is no such slice, otherwise a mode. FlexLib starts every
+        /// slice at USB, so this cannot tell a slice the radio has not reported on.
+        /// <see cref="RXMode"/> is the last one heard, and keeps it after its slice
+        /// is gone (#1568).
         /// </summary>
-        public string ReceiveSliceMode => RXSliceIdentity is Slice s ? s.DemodMode ?? "" : null;
+        public string ReceiveSliceMode => (RXSliceIdentity as Slice)?.DemodMode;
 
         /// <summary>
         /// The slice an RX mode write lands on: our RX VFO's slice, else the

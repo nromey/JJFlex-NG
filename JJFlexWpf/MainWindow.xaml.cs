@@ -9686,15 +9686,11 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// Why the slice you are on has no mode to say or to step from, or null when
-    /// it has one: you have no slice, or the radio has not reported its mode.
+    /// What to say when you have no slice, so there is no mode to say or to step
+    /// from; null when you have one.
     /// </summary>
-    internal static string? NoModeToSay(FlexBase rig) => rig.ReceiveSliceMode switch
-    {
-        null => Radios.Lexicon.Get("settings.mode_layer.no_slice"),
-        "" => Radios.Lexicon.Get("settings.mode_layer.not_reported"),
-        _ => null,
-    };
+    internal static string? NoModeToSay(FlexBase rig) =>
+        rig.ReceiveSliceMode == null ? Radios.Lexicon.Get("settings.mode_layer.no_slice") : null;
 
     private bool TryChooseMode(string mode, Action<string>? sayRefusal = null)
     {

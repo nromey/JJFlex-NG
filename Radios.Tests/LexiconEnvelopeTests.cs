@@ -4910,7 +4910,6 @@ namespace Radios.Tests
                 // Mode request refusals (#518) and an unsent level (#1553).
                 "settings.mode_layer.transmitting",
                 "settings.mode_layer.no_slice",
-                "settings.mode_layer.not_reported",
                 "settings.mode_layer.stopped",
                 "settings.mode_layer.not_restored",
                 "audio.noise_surface.level_unknown",

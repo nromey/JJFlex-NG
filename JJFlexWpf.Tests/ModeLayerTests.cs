@@ -240,19 +240,6 @@ public sealed class ModeLayerTests : IDisposable
         Assert.Equal("CW", SpokenAfter(() => Press(commands, Keys.Space)));
     }
 
-    [Fact]
-    public void A_slice_whose_mode_the_radio_has_not_reported_says_that()
-    {
-        var commands = Open();
-        ModeOf(0, "");
-        string waiting = Lexicon.Get("settings.mode_layer.not_reported");
-        Assert.NotEqual("settings.mode_layer.not_reported", waiting);
-        Assert.Equal(waiting, SpokenAfter(() => Press(commands, Keys.Space)));
-        AccessibilityConfig.Current.ModeCycleModes = new[] { "USB" };
-        Assert.Equal(waiting, SpokenAfter(() => Press(commands, Keys.Oem6)));
-        Assert.Empty(Asked());
-    }
-
     /// <summary>
     /// The rows checked in the Slice menu's Mode submenu as it opens: the menu's
     /// own rows, its own refresh, and Windows' own mark. The menu is never shown.
