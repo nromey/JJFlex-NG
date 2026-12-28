@@ -126,6 +126,11 @@ internal sealed class LayerWindowSession
             Fail("the program in front has stopped answering");
             return;
         }
+        if (!SystemWideKeys.StillWaitedFor(_request))
+        {
+            Fail("its time was over before it could be shown");
+            return;
+        }
         Window.Deactivated += (_, _) => LostTheKeyboard();
         Window.ClosedByOperator += (_, _) => End("closed by the operator", closeWindow: false);
         try
@@ -166,7 +171,12 @@ internal sealed class LayerWindowSession
         _ready = true;
         _timeout.Touch(SystemWideKeys.BridgeClockMs());
         _stopPolling = _parts.Every(OpenPoll, Poll);
-        _host.Replay(keys);
+        try { _host.Replay(keys); }
+        catch
+        {
+            KeyFailed();
+            throw;
+        }
         if (!_host.InUse) Settle();
     }
 
@@ -201,7 +211,7 @@ internal sealed class LayerWindowSession
         if (!Ready) return;
         KeyboardLosses++;
         // A key still down goes on in whatever has the keyboard now.
-        SystemWideKeys.LayerWindowLostTheKeyboard(_request);
+        SystemWideKeys.LayerWindowLostTheKeyboard(_request, keysDownAreItsOwn: true);
         _parts.WhenIdle(Settle);
     }
 
@@ -213,37 +223,60 @@ internal sealed class LayerWindowSession
         else if (!_host.InUse) End("nothing is open in it");
     }
 
+    /// <summary>A key in the window threw: the visit is over, and what it threw is the caller's to pass on.</summary>
+    internal void KeyFailed() => End("a key in it failed");
+
+    /// <summary>Alt+F4 was among the keys held back: Windows never saw it, so it closes nothing by itself.</summary>
+    internal void CloseForOperator() => End("closed by the operator");
+
+    /// <summary>Another door was opened from outside before this one was finished with.</summary>
+    internal void Supersede() => End("another layer was asked for");
+
     private void End(string why, bool closeWindow = true)
     {
         if (_over) return;
         _over = true;
-        _stopPolling();
-        if (_host.InUse) _host.CloseLayer();
-        // Before the foreground goes back, so no repeat of a key still down
-        // reaches the other program.
-        SystemWideKeys.LayerWindowLostTheKeyboard(_request);
-        // Before the window closes: see LayerForeground.Back. It does nothing
-        // when the operator is no longer here.
-        bool gaveBack = _foreground.Back(Window, _request.ReturnWindow);
+        bool gaveBack = LeaveTheWindow(() => { if (_host.InUse) _host.CloseLayer(); }, closeWindow);
         Tracing.TraceLine("LayerWindow: over, " + why + (gaveBack ? "; the foreground is back where it was" : "; nothing handed back"),
             TraceLevel.Info);
-        if (closeWindow) Window.Close();
         _host.SessionEnded(gaveBack);
     }
-
-    /// <summary>Another door was opened from outside before this one was finished with.</summary>
-    internal void Supersede() => End("another layer was asked for");
 
     private void Fail(string why)
     {
         if (_over) return;
         _over = true;
-        _stopPolling();
-        SystemWideKeys.DropHeldKeys(_request);
-        SystemWideKeys.LayerWindowLostTheKeyboard(_request);
-        _foreground.Back(Window, _request.ReturnWindow);
+        LeaveTheWindow(static () => { }, closeWindow: true);
         Tracing.TraceLine("LayerWindow: the layer did not open, " + why, TraceLevel.Warning);
-        Window.Close();
         _host.DidNotOpen();
+    }
+
+    /// <summary>
+    /// What every ending does. Each step runs whatever became of the one
+    /// before: a window left up would keep the keyboard with nothing behind it.
+    /// </summary>
+    /// <returns>True when the foreground went back.</returns>
+    private bool LeaveTheWindow(Action closeLayer, bool closeWindow)
+    {
+        bool gaveBack = false;
+        Step(_stopPolling);
+        Step(() => SystemWideKeys.DropHeldKeys(_request));
+        Step(closeLayer);
+        // Before the foreground goes back, so no repeat of a key still down
+        // reaches the other program. With something else in front already, the
+        // keys down now are that program's.
+        Step(() => SystemWideKeys.LayerWindowLostTheKeyboard(_request,
+            keysDownAreItsOwn: _parts.Desktop.ForegroundWindow == Window.Handle));
+        // Before the window closes: see LayerForeground.Back. It does nothing
+        // when the operator is no longer here.
+        Step(() => gaveBack = _foreground.Back(Window, _request.ReturnWindow));
+        if (closeWindow) Step(Window.Close);
+        return gaveBack;
+
+        static void Step(Action step)
+        {
+            try { step(); }
+            catch (Exception ex) { Tracing.TraceLine("LayerWindow: a step of closing it failed: " + ex, TraceLevel.Error); }
+        }
     }
 }

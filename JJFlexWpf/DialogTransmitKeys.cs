@@ -286,14 +286,8 @@ internal static class DialogTransmitKeys
             // the door used to decline too, and that window's own Escape then
             // closed it with the check still keyed (fix round 2): there,
             // Escape while the check transmits stops the check and is consumed.
-            if (SessionOwnsTransmitter?.Invoke() == true)
-            {
-                if (window.HandlesAudioCheckEscape) return false;
-                return CheckEscapeElsewhere?.Invoke() == true;
-            }
-            if (EscapeUnkey?.Invoke() != true) return false;
-            EndHold();
-            return true;
+            if (window.HandlesAudioCheckEscape && SessionOwnsTransmitter?.Invoke() == true) return false;
+            return EscapeStopsTransmitting();
         }
 
         switch (verdict)
@@ -323,6 +317,19 @@ internal static class DialogTransmitKeys
         // Verdict.PushToTalkDown, the only one left.
         BeginHold(window);
         PttEdge?.Invoke(true);
+        return true;
+    }
+
+    /// <summary>
+    /// Escape, anywhere but in the window that runs the Audio Check: stop the
+    /// check if it is transmitting, else unkey. True when it did either. Also
+    /// for an Escape that reached no window at all (#749).
+    /// </summary>
+    internal static bool EscapeStopsTransmitting()
+    {
+        if (SessionOwnsTransmitter?.Invoke() == true) return CheckEscapeElsewhere?.Invoke() == true;
+        if (EscapeUnkey?.Invoke() != true) return false;
+        EndHold();
         return true;
     }
 

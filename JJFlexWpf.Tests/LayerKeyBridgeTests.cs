@@ -158,15 +158,18 @@ public sealed class LayerKeyBridgeTests : IDisposable
     [Fact]
     public void The_hook_records_the_window_in_front_as_the_one_to_go_back_to()
     {
-        // The real window in front at the desk, which may change under us:
-        // only a door with the same one before and after it proves anything.
-        Assert.True(SpinWait.SpinUntil(() =>
+        var was = SystemWideKeys.ForegroundNow;
+        try
         {
-            Decider.Reset();
-            IntPtr front = GetForegroundWindow();
+            SystemWideKeys.ForegroundNow = () => (nint)111;
             Door();
-            return front != IntPtr.Zero && front == GetForegroundWindow() && _request.ReturnWindow == front;
-        }, TimeSpan.FromSeconds(10)), "the request never held the window in front");
+            Assert.Equal((nint)111, _request.ReturnWindow);
+            SystemWideKeys.DropHeldKeys(_request);
+            SystemWideKeys.ForegroundNow = () => (nint)222;
+            Door();
+            Assert.Equal((nint)222, _request.ReturnWindow);
+        }
+        finally { SystemWideKeys.ForegroundNow = was; }
     }
 
     [Fact]
@@ -283,9 +286,6 @@ public sealed class LayerKeyBridgeTests : IDisposable
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
 
     private static bool NoKeyThatMattersIsDown() =>
         ((GetAsyncKeyState(0x10) | GetAsyncKeyState(0x11) | GetAsyncKeyState(0x12) | GetAsyncKeyState(0x20)) & 0x8000) == 0;

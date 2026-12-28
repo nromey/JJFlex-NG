@@ -255,6 +255,26 @@ namespace Radios.Tests
             h.AssertPasses(VK_A);
         }
 
+        [Fact]
+        public void A_key_still_down_when_the_window_goes_is_eaten_until_it_comes_up_and_Windows_sees_that()
+        {
+            var h = Live().Open();
+            h.Take();
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_X));   // in the window
+            Assert.Equal(SystemWideAction.LeaderArmed, h.Down(VK_J, CtrlShift).Action);
+            h.D.LayerWindowLostTheKeyboard(h.Request!, new uint[] { VK_X, VK_SPACE, VK_J, VK_LSHIFT }, h.Now);
+            Assert.True(h.Down(VK_X).Swallow);
+            Assert.Equal(SystemWideDecision.Eat, h.Down(VK_SPACE, CtrlAlt));   // and no push to talk
+            Assert.Equal(SystemWideDecision.Pass, h.Down(VK_LSHIFT, ShiftOnly));
+            // The JJ key's own edges stay with the JJ key: its up is eaten, as ever.
+            Assert.True(h.Up(VK_J).Swallow);
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_X));
+            Assert.Equal(SystemWideDecision.Pass, h.Up(VK_SPACE));
+            h.D.ExpireWaiting();
+            h.AssertPasses(VK_X);
+            Assert.Equal(SystemWideAction.PttDown, h.Down(VK_SPACE, CtrlAlt).Action);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

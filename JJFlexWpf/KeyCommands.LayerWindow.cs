@@ -39,6 +39,14 @@ public partial class KeyCommands
 
     private bool IsTheLayerWindow(object window) => _layerWindow is { } session && ReferenceEquals(session.Window, window);
 
+    /// <summary>
+    /// The live layer is the layer window's. It may be Home's or a dialog's
+    /// while the window has lost the keyboard and has not closed yet, and then
+    /// the window neither closes it nor speaks for it.
+    /// </summary>
+    private bool TheWindowHasTheLayer =>
+        _valueLayer != null && _layerWindow is { } session && ReferenceEquals(_liveLayerWindow, session.Window);
+
     /// <summary>Open a value layer. Every layer opens here, wherever it was asked for.</summary>
     private ValueSubLayer OpenValueLayer(ValueSubLayerDefinition def)
     {
@@ -61,13 +69,13 @@ public partial class KeyCommands
         }
         // Another layer opened from inside the window: the window takes its
         // name, and it is spoken as anywhere else.
-        _layerWindow?.Window.ShowLayer(text);
+        if (_layerWindow is { } session && ReferenceEquals(LayerWindowProbe(), session.Window)) session.Window.ShowLayer(text);
         return false;
     }
 
     private bool TakeClosingSentence(string text, string layerId)
     {
-        if (_layerWindow is not { Ready: true }) return false;
+        if (_layerWindow is not { Ready: true } || !TheWindowHasTheLayer) return false;
         _sayOnceBack = string.IsNullOrEmpty(text) ? null : () => SayLayerClosing(text, layerId);
         return true;
     }
@@ -97,7 +105,8 @@ public partial class KeyCommands
         {
             _context.Trace("LayerWindow: it could not be made: " + ex.Message);
             SystemWideKeys.DropHeldKeys(request);
-            LayerDidNotOpen();
+            DropArmedModes();
+            SayLayerDidNotOpen();
             return;
         }
         _layerWindow = session;
@@ -106,11 +115,8 @@ public partial class KeyCommands
         session.Open();
     }
 
-    /// <summary>Nothing on the radio has changed: the layer had only just opened.</summary>
-    private void LayerDidNotOpen()
+    private void SayLayerDidNotOpen()
     {
-        _layerWindow = null;
-        DropArmedModes();
         EarconPlayer.LeaderInvalidTone();
         // Once the reader has landed: the window may have come and gone.
         OnceTheReaderHasLanded(() => ScreenReaderOutput.Speak(
@@ -123,14 +129,31 @@ public partial class KeyCommands
     /// What it said is kept: if the window goes now, the screen reader drops
     /// that sentence, and it is said again once the operator is back.
     /// </summary>
-    /// <returns>True when the window has closed.</returns>
-    internal bool InTheLayerWindow(Action key)
+    /// <remarks>
+    /// Before the layer has had the keys held for it, a key straight to the
+    /// window is no key of the layer's: it would come out of order, or belong
+    /// to an opening that is about to fail. Escape still stops a transmission.
+    /// </remarks>
+    /// <returns>True when nothing more may be done with the key.</returns>
+    internal bool InTheLayerWindow(Keys pressed, Action key)
     {
         var session = _layerWindow!;
+        if (!session.Ready)
+        {
+            if (IsEscape(pressed)) DialogTransmitKeys.EscapeStopsTransmitting();
+            return true;
+        }
         var layer = _valueLayer;
-        KeepingWhatIsSaid(key);
+        try { KeepingWhatIsSaid(key); }
+        catch
+        {
+            session.KeyFailed();
+            throw;
+        }
         return session.AfterKey(closedALayer: layer != null && _valueLayer == null);
     }
+
+    private static bool IsEscape(Keys k) => (k & Keys.KeyCode) == Keys.Escape;
 
     private void KeepingWhatIsSaid(Action key)
     {
@@ -154,9 +177,7 @@ public partial class KeyCommands
     /// </summary>
     private void ReplayHeldKey(Keys k)
     {
-        if ((k & Keys.KeyCode) == Keys.Escape
-            && (DialogTransmitKeys.KeyDown(_layerWindow!.Window, k, isRepeat: false, editableTextFocused: false)
-                || _context.GetRigControl()?.Transmit == true))
+        if (IsEscape(k) && (DialogTransmitKeys.EscapeStopsTransmitting() || _context.GetRigControl()?.Transmit == true))
         {
             DropArmedModes();
             return;
@@ -174,17 +195,26 @@ public partial class KeyCommands
 
         internal LayerSessionHost(KeyCommands keys) => _keys = keys;
 
-        public bool InUse => _keys._valueLayer != null || _keys._leaderKeyActive || _keys._leaderHelpArmed;
+        public bool InUse => _keys._valueLayer != null
+            ? _keys.TheWindowHasTheLayer
+            : _keys._leaderKeyActive || _keys._leaderHelpArmed;
 
         public void Replay(IReadOnlyList<SystemWideHeldKey> held)
         {
+            int next = 0;
             try
             {
-                foreach (var press in held)
+                for (; next < held.Count; next++)
                 {
                     // The one before closed the layer, or opened a list over
                     // it that has only now closed: the rest are dropped.
-                    if (_keys._valueLayer == null || _keys._layerWindow is not { KeyboardLosses: 0 }) break;
+                    if (!_keys.TheWindowHasTheLayer || _keys._layerWindow is not { KeyboardLosses: 0 } session) break;
+                    var press = held[next];
+                    if (press.Key == (Keys.Alt | Keys.F4))
+                    {
+                        session.CloseForOperator();
+                        continue;
+                    }
                     _keys._heldShift = press.Shift;
                     _keys.KeepingWhatIsSaid(() => _keys.ReplayHeldKey(press.Key));
                 }
@@ -192,6 +222,8 @@ public partial class KeyCommands
             finally
             {
                 _keys._heldShift = null;
+                // Dropped or not, an Escape stops a transmission.
+                if (held.Skip(next).Any(press => IsEscape(press.Key))) DialogTransmitKeys.EscapeStopsTransmitting();
             }
         }
 
@@ -200,8 +232,8 @@ public partial class KeyCommands
             _keys.ReleaseOneShotWaits("the layer window is closing");
             var layer = _keys._valueLayer;
             _keys._valueLayer = null;
-            layer?.CloseForAnotherWindow();
-            _keys._sayOnceBack = null;   // its closing tone alone
+            try { layer?.CloseForAnotherWindow(); }
+            finally { _keys._sayOnceBack = null; }   // its closing tone alone
         }
 
         public void SessionEnded(bool gaveBack)
@@ -214,6 +246,12 @@ public partial class KeyCommands
             if (say != null) _keys.OnceTheReaderHasLanded(say);
         }
 
-        public void DidNotOpen() => _keys.LayerDidNotOpen();
+        public void DidNotOpen()
+        {
+            // Nothing on the radio has changed: the layer had only just opened.
+            if (InUse) _keys.DropArmedModes();
+            _keys._layerWindow = null;
+            _keys.SayLayerDidNotOpen();
+        }
     }
 }

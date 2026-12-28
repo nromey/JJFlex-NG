@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Radios
@@ -262,11 +263,30 @@ namespace Radios
             return true;
         }
 
+        /// <summary>
+        /// Was an Escape held for this request that no layer ever got? True
+        /// once. Asked about a request that is over, whoever ended it.
+        /// </summary>
+        public bool TakeUnheardEscape(SystemWideLayerRequest request)
+        {
+            bool was = request.EscapeWaiting;
+            request.EscapeWaiting = false;
+            return was;
+        }
+
         public SystemWideLayerRequest? PendingRequest => _bridge.Pending;
 
         /// <inheritdoc cref="SystemWideKeyBridge.WindowLostTheKeyboard"/>
-        public void LayerWindowLostTheKeyboard(SystemWideLayerRequest request) =>
-            SystemWideKeyBridge.WindowLostTheKeyboard(request);
+        /// <remarks>
+        /// A key this class already has the edges of is left out: above all a
+        /// push to talk still held, whose up must be seen here as its release.
+        /// </remarks>
+        public void LayerWindowLostTheKeyboard(SystemWideLayerRequest request, IEnumerable<uint> stillDown, long nowMs) =>
+            _bridge.WindowLostTheKeyboard(request, stillDown.Where(vk => !SystemWideChord.IsModifierVirtualKey(vk)
+                && !(_pttHeld && vk == SystemWideChord.VirtualKeyOf(_set.PushToTalk))
+                && !(_lockDown && vk == SystemWideChord.VirtualKeyOf(_set.TransmitLock))
+                && !(_leaderDown && vk == SystemWideChord.VirtualKeyOf(_set.Leader))
+                && vk != _secondKeyVk), nowMs);
 
         /// <summary>
         /// A window of ours got a Space: is it still the one the bridge held?

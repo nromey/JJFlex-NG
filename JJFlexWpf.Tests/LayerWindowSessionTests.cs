@@ -35,7 +35,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         public readonly List<string> Named = new();
         public readonly HashSet<IntPtr> Hung = new();
         public Action? OnShow;
-        public bool RaiseWorks = true, OwnsOne;
+        public bool RaiseWorks = true, OwnsOne, BackThrows;
 
         public IntPtr ForegroundWindow { get; set; } = Logger;
         public IntPtr FocusWindow => ForegroundWindow;
@@ -50,7 +50,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         public bool IsHung(IntPtr w) => Hung.Contains(w);
         public bool OwnsOpenWindow(IntPtr w) => OwnsOne;
         public void RaiseAttached(IntPtr w) { Did.Add("raise"); if (RaiseWorks) ForegroundWindow = w; }
-        public bool SetForeground(IntPtr w) { Did.Add("back to " + w); Leave(w); return true; }
+        public bool SetForeground(IntPtr w) { Did.Add("back to " + w); if (BackThrows) throw new InvalidOperationException("test"); Leave(w); return true; }
         public void TakeFocus() { }
         public void ShowForKeys() { Did.Add("show"); OnShow?.Invoke(); }
         public void ShowLayer(string sentence) => Named.Add(sentence);
@@ -72,6 +72,9 @@ public sealed class LayerWindowSessionTests : IDisposable
     private readonly Action<bool>? _pttWas = DialogTransmitKeys.PttEdge;
     private readonly Func<bool>? _unkeyWas = DialogTransmitKeys.EscapeUnkey;
     private readonly Func<bool>? _checkWas = DialogTransmitKeys.SessionOwnsTransmitter;
+    private readonly Func<IReadOnlyList<uint>> _keysDownWere = SystemWideKeys.KeysDownNow;
+    private uint[] _keysDown = Array.Empty<uint>();
+    private int _unkeyed;
     private long _now = 1_000_000;
     private bool _radio = true;
     private Action? _rigAsked;
@@ -100,6 +103,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         DialogTransmitKeys.EscapeUnkey = () => false;
         DialogTransmitKeys.SessionOwnsTransmitter = () => false;
         SystemWideKeys.BridgeClockMs = () => _now;
+        SystemWideKeys.KeysDownNow = () => _keysDown;
         SystemWideKeys.LeaderKey = (k, outside, request) => _commands.RunSystemWideLeaderKey(k, outside, request);
         Decider.Reset();
         SystemWideKeys.Apply(SystemWideKeySet.Defaults);
@@ -113,6 +117,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         Lift(Keys.Space);
         SystemWideKeys.Apply(_keysWere);
         SystemWideKeys.BridgeClockMs = _clockWas;
+        SystemWideKeys.KeysDownNow = _keysDownWere;
         SystemWideKeys.LeaderKey = _leaderWas;
         DialogTransmitKeys.PttEdge = _pttWas;
         DialogTransmitKeys.EscapeUnkey = _unkeyWas;
@@ -166,7 +171,7 @@ public sealed class LayerWindowSessionTests : IDisposable
     }
 
     /// <summary>A key in the window, as <c>AnyWindowPreviewKeyDown</c> brings it.</summary>
-    private bool Press(Keys k) => _commands.InTheLayerWindow(() => _commands.DoCommand(k, fromDialog: true));
+    private bool Press(Keys k) => _commands.InTheLayerWindow(k, () => _commands.DoCommand(k, fromDialog: true));
 
     private void AllQuiet()
     {
@@ -472,7 +477,7 @@ public sealed class LayerWindowSessionTests : IDisposable
         Press(Keys.J | Keys.Control);
         var said = SaidDuring(() =>
         {
-            _commands.InTheLayerWindow(() =>
+            _commands.InTheLayerWindow(Keys.Escape, () =>
             {
                 _commands.DoCommand(Keys.Escape, fromDialog: true);
                 ScreenReaderOutput.Speak("the answer", VerbosityLevel.Critical, true);
@@ -514,6 +519,236 @@ public sealed class LayerWindowSessionTests : IDisposable
         Assert.True(Hook(Keys.Up, true).Swallow);    // its repeat, over the logger
         Lift(Keys.Up);
         Assert.False(Hook(Keys.Up, true).Swallow);   // a new press is the logger's
+    }
+
+    /// <summary>A key pressed in the window and not let go: the hook passes it, and Windows calls it down.</summary>
+    private void HoldInTheWindow(Keys chord)
+    {
+        Assert.False(Hook(chord, true).Swallow);
+        _keysDown = new[] { (uint)(chord & Keys.KeyCode) };
+    }
+
+    [Theory]
+    [InlineData("Enter")]
+    [InlineData("Escape")]
+    [InlineData("ten seconds")]
+    [InlineData("closed")]
+    [InlineData("elsewhere")]
+    [InlineData("a key that throws")]
+    public void A_key_pressed_in_the_window_and_still_down_does_not_run_on_into_the_other_program(string ending)
+    {
+        OpenAudioLayer();
+        Keys key = ending switch { "Enter" => Keys.Enter, "Escape" => Keys.Escape, _ => Keys.Right };
+        HoldInTheWindow(key);
+        switch (ending)
+        {
+            case "Enter" or "Escape": Press(key); break;
+            case "ten seconds": _now += SystemWideLayerTimeout.TimeoutMs; Tick(); break;
+            case "closed": _stage.OperatorCloses(); break;
+            case "elsewhere": _stage.Leave(Elsewhere); break;
+            default:
+                Assert.Throws<InvalidOperationException>(() => _commands.InTheLayerWindow(key, () => throw new InvalidOperationException()));
+                break;
+        }
+        Assert.True(Hook(key, true).Swallow, "its repeat reached the other program");
+        AllQuiet();
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.True(Hook(key, true).Swallow, "its repeat reached the other program");
+        // Windows saw it go down in our window, so Windows is told that it came up.
+        Assert.False(Hook(key, false).Swallow);
+        Assert.False(Hook(key, true).Swallow);
+        Assert.False(Hook(key, false).Swallow);
+    }
+
+    [Fact]
+    public void Push_to_talk_held_while_the_visit_ends_is_still_let_go_by_its_own_key()
+    {
+        OpenAudioLayer();
+        Assert.Equal(SystemWideAction.PttDown, Hook(Keys.Space | Keys.Control | Keys.Alt, true).Action);
+        _keysDown = new[] { (uint)Keys.Space };
+        Press(Keys.Enter);
+        Assert.True(Hook(Keys.Space | Keys.Control | Keys.Alt, true).Swallow);
+        Assert.Equal(SystemWideAction.PttUp, Hook(Keys.Space, false).Action);
+    }
+
+    [Fact]
+    public void The_keys_down_in_another_program_are_not_taken_from_it()
+    {
+        OpenAudioLayer();
+        _stage.ForegroundWindow = Elsewhere;   // and nothing has told us yet
+        HoldInTheWindow(Keys.Right);           // the other program's, in truth
+        _commands.LayerWindowOpen!.Poll();
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.False(Hook(Keys.Right, true).Swallow);
+    }
+
+    // ── too late, and gone wrong ──
+
+    [Fact]
+    public void A_door_that_is_dealt_with_too_late_opens_nothing_and_leaves_the_layer_on_Home_alone()
+    {
+        _commands.EnterAudioLayer(onPan: false);
+        var onHome = _commands.LiveValueLayer;
+        var door = JjThen(Keys.A);
+        Meanwhile(Keys.X);
+        _now += SystemWideKeyBridge.BridgeMs;
+        var said = SaidDuring(() => Dispatch(door));
+        Assert.Empty(_stage.Did);
+        Assert.Empty(_stage.Named);
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.Same(onHome, _commands.LiveValueLayer);
+        Assert.Equal(new[] { Lexicon.Get("leader.systemwide.layer_did_not_open") }, said);
+    }
+
+    [Fact]
+    public void A_layer_that_took_too_long_to_open_is_never_shown()
+    {
+        var door = JjThen(Keys.A);
+        _rigAsked = () => _now += SystemWideKeyBridge.BridgeMs;
+        Dispatch(door);
+        AssertOver("close");
+    }
+
+    [Fact]
+    public void A_key_straight_to_the_window_before_it_is_ready_is_not_the_layers()
+    {
+        DialogTransmitKeys.EscapeUnkey = () => ++_unkeyed > 0;
+        _stage.RaiseWorks = false;
+        OpenAudioLayer();
+        _stage.ForegroundWindow = Layer;
+        var target = _commands.LiveValueLayer!.CurrentTarget?.Id;
+        Assert.True(Press(Keys.X));
+        Assert.Equal(target, _commands.LiveValueLayer!.CurrentTarget?.Id);
+        Assert.Equal(0, _unkeyed);
+        Assert.True(Press(Keys.Escape));
+        Assert.Equal(1, _unkeyed);
+        Assert.NotNull(_commands.LiveValueLayer);
+
+        Tick();
+        Press(Keys.X);
+        Assert.Equal("vox-gain", _commands.LiveValueLayer!.CurrentTarget?.Id);   // positive control
+    }
+
+    [Theory]
+    [InlineData("too late to begin")]
+    [InlineData("no radio")]
+    [InlineData("the program hung")]
+    [InlineData("no window")]
+    [InlineData("no keyboard in time")]
+    [InlineData("the keyboard too late")]
+    [InlineData("closed before it was ready")]
+    [InlineData("a later door came first")]
+    [InlineData("after the key that closed the layer")]
+    public void An_Escape_held_meanwhile_stops_a_transmission_however_the_opening_ends(string how)
+    {
+        DialogTransmitKeys.EscapeUnkey = () => ++_unkeyed > 0;
+        var door = JjThen(Keys.A);
+        if (how == "after the key that closed the layer") Meanwhile(Keys.Enter);
+        Meanwhile(Keys.Escape, Keys.X);
+        Assert.Equal(0, _unkeyed);
+        _stage.RaiseWorks = how is not ("no keyboard in time" or "the keyboard too late" or "closed before it was ready");
+        switch (how)
+        {
+            case "too late to begin": _now += SystemWideKeyBridge.BridgeMs; break;
+            case "no radio": _radio = false; break;
+            case "the program hung": _stage.Hung.Add(Logger); break;
+            case "no window": _commands.LayerWindowParts.NewWindow = _ => throw new InvalidOperationException("test"); break;
+            case "a later door came first":
+                _now += SystemWideKeyBridge.BridgeMs;
+                JjThen(Keys.A);
+                break;
+        }
+        Dispatch(door);
+        if (how == "closed before it was ready") _stage.OperatorCloses();
+        if (how is "no keyboard in time" or "the keyboard too late") _now += SystemWideKeyBridge.BridgeMs;
+        if (how == "the keyboard too late") _stage.ForegroundWindow = Layer;
+        Tick();
+        Assert.Equal(1, _unkeyed);
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.Null(_commands.LiveValueLayer);
+    }
+
+    [Fact]
+    public void Closed_before_it_was_ready_it_holds_no_more_keys()
+    {
+        _stage.RaiseWorks = false;
+        OpenAudioLayer();
+        Assert.True(Decider.HoldingAt(_now));
+        _stage.OperatorCloses();
+        Assert.False(Hook(Keys.X, true).Swallow);
+        AssertOver("show", "raise");
+    }
+
+    [Fact]
+    public void An_opening_overtaken_by_the_next_door_leaves_that_ones_keys_alone()
+    {
+        _stage.RaiseWorks = false;
+        OpenAudioLayer();
+        _now += SystemWideKeyBridge.BridgeMs;   // and the look that would have ended it has not come
+        _stage.RaiseWorks = true;
+        OpenAudioLayer(Keys.X);
+        Assert.True(_commands.LayerWindowOpen!.Ready);
+        Assert.Equal("vox-gain", _commands.LiveValueLayer!.CurrentTarget?.Id);
+    }
+
+    [Fact]
+    public void Alt_F4_held_meanwhile_closes_the_window_as_it_would_have()
+    {
+        OpenAudioLayer(Keys.F4 | Keys.Alt, Keys.J | Keys.Control);
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_step_of_the_ending_that_fails_leaves_neither_the_window_nor_the_keys_behind(bool opening)
+    {
+        _stage.BackThrows = true;
+        _stage.RaiseWorks = !opening;
+        OpenAudioLayer();
+        if (opening)
+        {
+            _now += SystemWideKeyBridge.BridgeMs;
+            _stage.ForegroundWindow = Layer;
+            Tick();
+        }
+        else
+        {
+            SystemWideKeys.KeysDownNow = () => throw new InvalidOperationException("test");
+            Press(Keys.Enter);
+        }
+        AssertOver("show", "raise", "back to 20", "close");
+        Assert.False(Hook(Keys.X, true).Swallow);
+    }
+
+    [Fact]
+    public void A_held_key_that_throws_ends_the_visit()
+    {
+        _rigAsked = () => { if (_commands.LayerWindowOpen is { Ready: true }) throw new InvalidOperationException("test"); };
+        var door = JjThen(Keys.A);
+        Meanwhile(Keys.X);
+        Assert.ThrowsAny<Exception>(() => Dispatch(door));
+        _rigAsked = null;
+        AssertOver("show", "raise", "back to 20", "close");
+    }
+
+    [Fact]
+    public void A_visit_the_operator_has_left_neither_closes_nor_speaks_for_a_newer_layer()
+    {
+        OpenAudioLayer();
+        _stage.Leave(Elsewhere);   // Home has the keyboard, and the window has not closed yet
+        _commands.LetGoOfLayerOutsideItsWindow(null, windowIsHelpSurface: false, "test");
+        _commands.EnterAudioLayer(onPan: false);
+        Assert.Single(_stage.Named);   // the window did not take its name
+        // Said there and then, not kept for the window's end.
+        Assert.NotEmpty(SaidDuring(() => _commands.DoCommand(Keys.Escape, fromDialog: false)));
+        _commands.EnterAudioLayer(onPan: false);
+        var onHome = _commands.LiveValueLayer;
+        AllQuiet();
+        Assert.Null(_commands.LayerWindowOpen);
+        Assert.Contains("close", _stage.Did);
+        Assert.Same(onHome, _commands.LiveValueLayer);
+        Assert.True(onHome!.IsLive);
     }
 
     [Fact]

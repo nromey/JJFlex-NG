@@ -4261,7 +4261,7 @@ public partial class KeyCommands
         // to be told when a key is done with, because it may have been the last.
         if (kc.IsTheLayerWindow(sender))
         {
-            if (kc.InTheLayerWindow(() => PreviewKeyDownInAnyWindow(kc, sender, e))) e.Handled = true;
+            if (kc.InTheLayerWindow(WpfKeyConverter.ToWinFormsKeys(e), () => PreviewKeyDownInAnyWindow(kc, sender, e))) e.Handled = true;
         }
         else PreviewKeyDownInAnyWindow(kc, sender, e);
     }
@@ -8354,7 +8354,18 @@ public partial class KeyCommands
 
         _leaderKeyActive = false;
         _leaderHelpArmed = false;
-        if (request != null) CloseWhatIsLiveFirst();
+        if (request != null)
+        {
+            // Asked before anything is closed or opened for it.
+            if (!SystemWideKeys.StillWaitedFor(request))
+            {
+                _context.Trace("LayerWindow: the layer was asked for too long ago to open now");
+                SystemWideKeys.DropHeldKeys(request);
+                SayLayerDidNotOpen();
+                return;
+            }
+            CloseWhatIsLiveFirst();
+        }
         var before = _valueLayer;
         try
         {
@@ -8362,7 +8373,7 @@ public partial class KeyCommands
             // by opening a layer: the jump to Home (#1429 step 7).
             _leaderFromOutside = fromOutside;
             _openingForAnotherProgram = request != null;
-            if (_layerWindow is { Ready: true }) InTheLayerWindow(() => DoLeaderCommand(k));
+            if (_layerWindow is { Ready: true }) InTheLayerWindow(k, () => DoLeaderCommand(k));
             else DoLeaderCommand(k);
         }
         finally
@@ -8381,7 +8392,12 @@ public partial class KeyCommands
 
         if (!fromOutside || _valueLayer == null || ReferenceEquals(_valueLayer, before)) return;
         if (request != null) OpenLayerWindow(request);
-        else LayerDidNotOpen();   // the hook held nothing for it, so there is no way to its keys
+        else
+        {
+            // The hook held nothing for it, so there is no way to its keys.
+            DropArmedModes();
+            SayLayerDidNotOpen();
+        }
     }
 
     /// <summary>

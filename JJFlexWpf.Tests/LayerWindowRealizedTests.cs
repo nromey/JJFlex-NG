@@ -105,6 +105,8 @@ public sealed class LayerWindowRealizedTests
             NewWindow = sentence => window = new LayerWindow(sentence) { ShowInTaskbar = false },
         };
         var edge = DialogTransmitKeys.PttEdge;
+        var keysDown = SystemWideKeys.KeysDownNow;
+        SystemWideKeys.KeysDownNow = Array.Empty<uint>;   // never the keyboard at the desk
         try
         {
             SystemWideKeys.HoldKeysForLayerWindow();
@@ -120,6 +122,7 @@ public sealed class LayerWindowRealizedTests
         finally
         {
             DialogTransmitKeys.PttEdge = edge;
+            SystemWideKeys.KeysDownNow = keysDown;
             Decider.Reset();
             SpeechStateReset.Now();
         }
