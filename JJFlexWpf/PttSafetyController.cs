@@ -3551,7 +3551,15 @@ namespace JJFlexWpf
             string sentence = held
                 ? Lexicon.Get("audio.ptt.hold_limit_approaching")
                 : Lexicon.Get("audio.ptt.timeout_approaching");
-            ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical);
+            // The time limit's own subject, as the last warning and the end have:
+            // at the shortest limit the second warning comes while this one is
+            // being said, and without a subject this one was said again after it
+            // (#1515). A copy cut by anything else is said again only while this
+            // transmission lasts.
+            ScreenReaderOutput.Speak(
+                sentence, Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitTimeLimit,
+                stillValid: _transmitEpisode.StillThisTransmission());
             Tracing.TraceLine("PTT: Warning1 (10s beeps)", TraceLevel.Info);
 
             RestartBeeps(TimeSpan.FromSeconds(10));
@@ -3574,7 +3582,11 @@ namespace JJFlexWpf
             string sentence = held
                 ? Lexicon.Get("audio.ptt.hold_limit_soon")
                 : Lexicon.Get("audio.ptt.timeout_soon");
-            ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical);
+            // It replaces the first one, by the subject they share (#1515).
+            ScreenReaderOutput.Speak(
+                sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitTimeLimit,
+                stillValid: _transmitEpisode.StillThisTransmission());
             Tracing.TraceLine("PTT: Warning2 (5s beeps)", TraceLevel.Info);
 
             RestartBeeps(TimeSpan.FromSeconds(5));

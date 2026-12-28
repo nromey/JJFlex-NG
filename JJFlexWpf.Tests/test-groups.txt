@@ -88,6 +88,7 @@ JJFlexWpf.Tests.DialogLoadedFocusKeptTests : help-and-words
 JJFlexWpf.Tests.DialogTransmitKeysTests : transmit-safety
 JJFlexWpf.Tests.DocumentViewsWebView2FolderTests : desk-harness
 JJFlexWpf.Tests.EarconTrimReachTests : speech-and-sounds
+JJFlexWpf.Tests.EarlierTransmitWarningReplacedTests : transmit-safety
 JJFlexWpf.Tests.EngineKeepUpHelperTests : alone-busy
 JJFlexWpf.Tests.EngineKeepUpMeasurementTests : noise-helper
 JJFlexWpf.Tests.EngineKeepUpPipelineTests : noise-helper
