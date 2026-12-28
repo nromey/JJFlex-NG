@@ -504,7 +504,9 @@ namespace JJFlexWpf
             // Not when a latency setting changed since that bank was built: it
             // can change only through a new build, and the change was stored
             // while another engine was chosen, so nothing has rebuilt it yet.
-            if (!force && RunningIsCurrent(id)) return true;
+            // Nor when that bank has given up (#768): choosing it again is how
+            // the operator asks for another try.
+            if (!force && RunningIsCurrent(id) && !RunningGaveUp) return true;
             RequestBuild(choice);
             return true;
         }
@@ -515,6 +517,9 @@ namespace JJFlexWpf
         /// delay readout does not report the old build's figure as measured (#1019).
         /// </summary>
         public bool RunningIsCurrent(string id) => BuiltFromChoiceNow(Volatile.Read(ref _runningBuild), id);
+
+        /// <summary>The running bank has stopped for good; until the engine is chosen again its audio passes through at the delay it had.</summary>
+        internal bool RunningGaveUp => Volatile.Read(ref _runningBuild)?.Bank?.GaveUp == true;
 
         /// <summary>Whether this one snapshot is engine <paramref name="id"/>, built from the rebuild settings chosen now.</summary>
         private bool BuiltFromChoiceNow(RunningBuild? built, string id)
@@ -737,6 +742,14 @@ namespace JJFlexWpf
             // swaps it, and not before the warm handover below.
             var run = Volatile.Read(ref _runningBuild);
             var running = run?.Bank;
+            // The engine being heard has stopped for good (#768). Said once for the
+            // choice it was built for, never for a newer one still being built; the
+            // bank stays, passing the audio through at the delay in force, so
+            // nothing jumps in time.
+            if (Enabled && permitted && running != null && choice.Id == run!.Id && running.GaveUp
+                && (_announced == choice.Generation || Volatile.Read(ref choice.BuildClaim) == 0)
+                && Interlocked.Exchange(ref choice.FailureReported, 1) == 0)
+                Publish(choice, false, "gave-up", slotStopped: true);
             if (running != null) prepareSpectral?.Invoke(running);
             if (_warming != null) prepareSpectral?.Invoke(_warming.Bank);
             bool active = Enabled && permitted;

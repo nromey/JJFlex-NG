@@ -26,13 +26,15 @@ public sealed class DenoiseContractTests
             Assert.NotEqual(entry.LabelKey, Lexicon.Get(entry.LabelKey));
             Assert.NotEmpty(entry.Directions);
             if (entry.Side == DenoiseSide.Pc) Assert.NotNull(entry.Family);
-            if (entry.Side == DenoiseSide.Radio || entry.Id == "spectral_capture")
+            // NVIDIA noise reduction is receive only until its transmit half is proven (#768, step 6).
+            if (entry.Side == DenoiseSide.Radio || entry.Id is "spectral_capture" or "nvidia_afx")
                 Assert.Equal(new[] { DenoiseDirection.Receive }, entry.Directions);
             else Assert.Contains(DenoiseDirection.Transmit, entry.Directions);
         }
         foreach (var reason in Enum.GetValues<Unavailability>())
             Assert.NotEqual(DenoiseEngineCatalog.UnavailabilityKey(reason), Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)));
-        foreach (string id in new[] { "nvidia_afx" }) Assert.Null(catalog.Find(id)!.Factory);
+        // Every computer engine listed is in this build (#768 was the last).
+        Assert.All(catalog.Entries.Where(e => e.Side == DenoiseSide.Pc), e => { Assert.NotNull(e.Factory); });
         // The helper engines (Sprint 49 Track B) are in the build; their probes start nothing.
         foreach (string id in new[] { "nnr", "nr2" }) { Assert.NotNull(catalog.Find(id)!.Factory); Assert.NotNull(catalog.Find(id)!.Probe); }
         Assert.NotNull(catalog.Find("spectral_capture")!.Factory);

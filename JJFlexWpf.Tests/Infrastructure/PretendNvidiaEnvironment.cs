@@ -30,6 +30,9 @@ internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
     public string? Variable(string name, EnvironmentVariableTarget where) => Variables.TryGetValue((name, where), out var v) ? v : null;
     public bool FileExists(string path) { lock (Asked) Asked.Add(path); return Files.ContainsKey(path); }
     public Version? FileVersion(string path) => Files.TryGetValue(path, out var v) ? v : null;
+    /// <summary>The pretend runtime an engine is given; with none, it will not load.</summary>
+    public NvidiaAfxApi? Runtime { get; set; }
+    public NvidiaAfxApi LoadRuntime(string libraryPath) => Runtime ?? throw new DllNotFoundException("no pretend runtime for " + libraryPath);
 
     /// <summary>The runtime in a folder: its library, at a version, and its model.</summary>
     public PretendNvidiaEnvironment Install(string folder = Folder, string version = "1.6.1.2", bool model = true)
@@ -61,6 +64,10 @@ internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
     /// first catalog is made.
     /// </summary>
     [ModuleInitializer]
-    internal static void NoCardAndNoRuntime() =>
+    internal static void NoCardAndNoRuntime()
+    {
         NvidiaRuntime.ReplaceDefaultForTests(new NvidiaRuntime(new PretendNvidiaEnvironment()));
+        // And no test ever shows the offer's window or opens a browser.
+        NvidiaPageOffer.App = (_, _) => NvidiaPageAnswer.Declined;
+    }
 }

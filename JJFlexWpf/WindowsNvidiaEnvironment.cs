@@ -20,6 +20,8 @@ namespace JJFlexWpf
 
         public bool FileExists(string path) => File.Exists(path);
 
+        public NvidiaAfxApi LoadRuntime(string libraryPath) => NvidiaAfxApi.From(libraryPath);
+
         public Version? FileVersion(string path)
         {
             try

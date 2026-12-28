@@ -36,6 +36,9 @@ namespace JJFlexWpf
 
         /// <summary>A file's FILE version, read as a resource without loading the file; null when it cannot be read.</summary>
         Version? FileVersion(string path);
+
+        /// <summary>The functions of the runtime's library at this path, loading it. Throws when it will not load.</summary>
+        NvidiaAfxApi LoadRuntime(string libraryPath);
     }
 
     /// <summary>What was found, and why NVIDIA noise reduction cannot run when it cannot. The detail is for the trace, never spoken.</summary>

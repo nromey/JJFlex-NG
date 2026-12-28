@@ -264,7 +264,10 @@ namespace JJFlexWpf
                 foreach (var stage in stages)
                 {
                     var initial = new ReadOnlyDictionary<string, EngineSettingValue>(stage.Settings.ToDictionary(s => s.Name, s => s.Default));
-                    var bank = new PerChannelDenoiserBank(() => stage.Factory!(initial, DenoiseDirection.Receive), Channels);
+                    // An engine with a worker of its own is timed in its waiting form: this runs
+                    // faster than real time, and the live form would call every frame late (#768).
+                    var factory = stage.OfflineFactory ?? stage.Factory!;
+                    var bank = new PerChannelDenoiserBank(() => factory(initial, DenoiseDirection.Receive), Channels);
                     banks.Add((bank, NoiseFloor.DefaultStrength(stage.Id, DenoiseDirection.Receive)));
                     if (!bank.IsAvailable)
                         return new EngineSpeedResult(ids, null, EngineSpeedVerdict.Unavailable, null, 0, 0,

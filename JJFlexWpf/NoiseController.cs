@@ -215,6 +215,8 @@ namespace JJFlexWpf
             // radio; asked for only when a transmit road is used, so a receive
             // test never builds one.
             _txChain = transmitChain ?? (() => TxAudioConditioning.Chain);
+            // So that the first list opened already says what is known (#768).
+            NvidiaRuntime.Default.LookAtStartUp();
         }
 
         public DenoiseEngineCatalog Catalog => _catalog;
@@ -245,7 +247,7 @@ namespace JJFlexWpf
         }
         private string? _current;
 
-        /// <summary>A computer engine this build has no factory for (NVIDIA NR today): refused, never a choice or the cursor.</summary>
+        /// <summary>A computer engine this build has no factory for (none today): refused, never a choice or the cursor.</summary>
         private bool NotInThisVersion(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc, Factory: null };
 
         /// <summary>Which lever of <see cref="Current"/> the layer's arrows adjust; 0 is the primary lever.</summary>
@@ -936,7 +938,7 @@ namespace JJFlexWpf
             if (e.Side == DenoiseSide.Radio) { ToggleRadio(e, source); return; }
             bool on = IsOn(id);
             if (on) TurnComputerOff(e, source, speak: true);
-            else TurnComputerOn(e, source, speak: true, model: null);
+            else TurnComputerOn(e, source, speak: true, model: null, mayOffer: true);
         }
 
         /// <summary>Turn an engine on (or leave it on), as Home's On checkbox and a menu's check item ask.</summary>
@@ -1062,8 +1064,11 @@ namespace JJFlexWpf
         /// Turn a computer engine on in its family's slot, replacing whatever
         /// engine of that family was on there. Returns the id it replaced.
         /// An engine that cannot run is still chosen, as an intent, and says why.
+        /// <paramref name="mayOffer"/>: the operator pressed this engine's own
+        /// switch, rather than reaching it by moving through a list, so what it
+        /// needs may be offered (#768).
         /// </summary>
-        private string? TurnComputerOn(DenoiseEngineEntry e, string source, bool speak, string? model, bool byApp = false)
+        private string? TurnComputerOn(DenoiseEngineEntry e, string source, bool speak, string? model, bool byApp = false, bool mayOffer = false)
         {
             using var oneUtterance = OneUtterance();
             var slot = SlotFor(e);
@@ -1081,6 +1086,7 @@ namespace JJFlexWpf
             string? cwModel = ApplyModeRulesForChoice(e, slot, source);
             // The plan in force before the slot starts warming the new engine (#873).
             PublishSharedDelays();
+            bool answerWaits = !byApp && LookAgainFor(e, speak, replaced, mayOffer);
             slot.Select(e.Id, out _);
             slot.Enabled = true;
             // The engine pushed out of the slot is part of the same change (#1018
@@ -1098,7 +1104,7 @@ namespace JJFlexWpf
             _persist();
             if (speak)
             {
-                SpeakComputerOn(e, replaced);
+                if (!answerWaits) SpeakComputerOn(e, replaced);
                 if (cwModel != null) SpeakCwModel(cwModel);
             }
             return replaced;
@@ -1152,6 +1158,14 @@ namespace JJFlexWpf
         private void SpeakUnavailable(DenoiseEngineEntry e, Unavailability reason, bool kept, string? replaced = null,
             DenoiseDirection direction = DenoiseDirection.Receive)
         {
+            if (e.LookAgain != null && direction == DenoiseDirection.Receive) _reasonSaid = reason;
+            Say(UnavailableSentence(e, reason, kept, replaced, direction),
+                direction == DenoiseDirection.Transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
+        }
+
+        /// <summary><see cref="SpeakUnavailable"/>'s sentence, for a surface that shows it instead of saying it.</summary>
+        private string UnavailableSentence(DenoiseEngineEntry e, Unavailability reason, bool kept, string? replaced, DenoiseDirection direction)
+        {
             bool transmit = direction == DenoiseDirection.Transmit;
             string name = transmit ? TxName(e.Id) : Lexicon.Get(e.LabelKey);
             string key = reason switch
@@ -1182,7 +1196,7 @@ namespace JJFlexWpf
             if (kept && canComeTrue && Chatty) text += " " + L("audio.noise_surface.choice_kept");
             // A transmit refusal is not a receive mode sentence's business (#1117's facts are receive's).
             if (!transmit) NoteSaidCannotRun(e.Id, reason);
-            Say(text, transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
+            return text;
         }
 
         /// <summary>
@@ -1216,7 +1230,7 @@ namespace JJFlexWpf
             var chosen = _catalog.Find(slot.ChosenEngineId);
             if (chosen == null) return;
             Current = chosen.Id;
-            TurnComputerOn(chosen, source, speak: true, model: null);
+            TurnComputerOn(chosen, source, speak: true, model: null, mayOffer: true);
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -1303,7 +1317,7 @@ namespace JJFlexWpf
                 foreach (var (family, id) in back)
                 {
                     var slot = SlotOf(family)!;
-                    if (slot.ChosenEngineId != id) slot.Select(id, out _);
+                    if (slot.ChosenEngineId != id || slot.RunningGaveUp) slot.Select(id, out _);
                     slot.Enabled = true;
                     NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, id, "", "off", "on");
                 }
@@ -1345,6 +1359,7 @@ namespace JJFlexWpf
             if (result.Processing && result.Direction == DenoiseDirection.Receive) PublishSharedDelays();
             if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); return; }
             if (!result.SlotStopped) return;
+            if (result.EngineId == NvidiaRuntime.EngineId && result.Direction == DenoiseDirection.Receive && SayWhyNvidiaStopped()) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,

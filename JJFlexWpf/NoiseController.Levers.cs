@@ -110,7 +110,7 @@ namespace JJFlexWpf
         /// Whether the Audio menu offers this engine an Advanced settings row: a
         /// computer engine in this build (it has a factory) with any Advanced lever
         /// (repair round 5, Codex's fourth check). An engine not in this version
-        /// (NVIDIA until Track G, #768) still lists Advanced levers, but nothing it
+        /// (NVIDIA noise reduction until #768's build) still lists Advanced levers, but nothing it
         /// opens can run, so it gets no row. Availability on this computer (a
         /// missing library) does not remove the row: nothing is greyed or hidden
         /// for availability (#726, ruling 5).
@@ -198,7 +198,8 @@ namespace JJFlexWpf
         }
 
         private static bool IsPercent(EngineSettingDescriptor d) =>
-            d.Name is "subtraction_amount" or "spectral_floor" or "smoothing" or "whitening" or "masking_depth" or "suppression";
+            d.Name is "subtraction_amount" or "spectral_floor" or "smoothing" or "whitening" or "masking_depth" or "suppression"
+                or NvidiaNoiseEngine.StrengthSetting;
 
         private static double ToShown(NoiseLever lever, double v)
         {

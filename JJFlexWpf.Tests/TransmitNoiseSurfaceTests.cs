@@ -105,9 +105,10 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         public bool Save(AudioChainPresets store) { Store = store; return true; }
     }
 
-    private (NoiseFixture F, FakeGate Gate) Make()
+    /// <param name="nvidiaNotBuilt">For what an engine this build lists and cannot make does (<see cref="NoiseFixture"/>).</param>
+    private (NoiseFixture F, FakeGate Gate) Make(bool nvidiaNotBuilt = false)
     {
-        var f = new NoiseFixture();
+        var f = new NoiseFixture(nvidiaNotBuilt: nvidiaNotBuilt);
         var gate = new FakeGate { Chain = f.Transmit };
         f.Noise.TransmitGate = gate;
         f.Radio.Serial = Radio8600;
@@ -411,7 +412,8 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         var (f, _) = Make();
         using var _f = f;
         var ids = f.Noise.TransmitEngines().Select(e => e.Id).ToList();
-        Assert.Equal(new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr", "nvidia_afx" }.OrderBy(x => x), ids.OrderBy(x => x));
+        // NVIDIA noise reduction joins at #768's transmit step; until then it is receive only.
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise", "deepfilternet3", "nnr" }.OrderBy(x => x), ids.OrderBy(x => x));
         Assert.All(f.Noise.TransmitEngines(DenoiseFamily.Spectral), e => Assert.Equal(DenoiseFamily.Spectral, e.Family));
         Assert.Empty(f.Noise.Levers("spectral_capture", true, DenoiseDirection.Transmit));
         Assert.Empty(f.Noise.Levers("radio_nrl", true, DenoiseDirection.Transmit));
@@ -1737,7 +1739,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
     [Fact]
     public void Bench_9_a_refused_engine_is_never_the_cursor_and_the_brackets_skip_it()
     {
-        var (f, _) = Make();
+        var (f, _) = Make(nvidiaNotBuilt: true);
         using var _f = f;
         var keys = LayerKeys(f);
         EnterTransmit(f, keys);
@@ -1789,7 +1791,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
     [Fact]
     public void Bench2_a_settled_choice_of_a_refused_engine_never_becomes_the_cursor_either_direction()
     {
-        var (f, _) = Make();
+        var (f, _) = Make(nvidiaNotBuilt: true);
         using var _f = f;
         var keys = LayerKeys(f);
         EnterTransmit(f, keys);

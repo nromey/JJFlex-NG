@@ -49,7 +49,7 @@ namespace JJFlexWpf
         /// exact for RNNoise (by model), DeepFilterNet3 and NR4; the helper
         /// engines' rounded milliseconds times 48; null for anything else
         /// (Captured noise, whose delay depends on whether a profile is loaded,
-        /// and NVIDIA NR, which this build cannot run).
+        /// and NVIDIA noise reduction, whose delay only this computer can say).
         /// </summary>
         public static int? ExpectedSamples(string engineId, string? model) => engineId switch
         {
@@ -107,7 +107,7 @@ namespace JJFlexWpf
         /// Measured 2026-11-19: NR2 (105 ms) is the only engine above it, so the
         /// spectral family shares at most 21 ms (Captured noise). The same test
         /// would catch NNR Premium (81 ms today) if it ever rose past 100 ms, or
-        /// NVIDIA NR when it is built. An outlier is treated as outside the set:
+        /// NVIDIA noise reduction on a computer where it is that slow. An outlier is treated as outside the set:
         /// a switch to or from it keeps today's behaviour.
         /// </summary>
         public const int OutlierSamples = 4800;

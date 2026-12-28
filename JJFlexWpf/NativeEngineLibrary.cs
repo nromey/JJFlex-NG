@@ -34,6 +34,13 @@ namespace JJFlexWpf
     /// a handle must never outlive it.
     /// </para>
     /// <para>
+    /// <b>Where a library's own helpers are looked for</b> is Windows' usual
+    /// order, unless a caller asks for <see cref="BesideItselfThenSystem"/>: for
+    /// a library installed outside JJ Flexible's folder, whose helper libraries
+    /// lie beside it (#768). It is asked for per load, so no other load, and
+    /// nothing else in the process, looks anywhere new.
+    /// </para>
+    /// <para>
     /// No <c>unsafe</c> code and no function pointers: delegates bound with
     /// <see cref="Marshal.GetDelegateForFunctionPointer{TDelegate}(IntPtr)"/> are
     /// the established shape, and neither project enables unsafe blocks.
@@ -47,6 +54,9 @@ namespace JJFlexWpf
             internal IntPtr Handle { get; }
             internal Dictionary<string, object> Bindings { get; } = new(StringComparer.Ordinal);
         }
+
+        /// <summary>Look for a library's helpers in its own folder, then in Windows' System32, and nowhere else: not beside the app, not on PATH, not in the current folder.</summary>
+        internal const DllImportSearchPath BesideItselfThenSystem = DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32;
 
         private static readonly object Gate = new();
         private static readonly Dictionary<string, Library> Libraries = new(StringComparer.OrdinalIgnoreCase);
@@ -91,10 +101,11 @@ namespace JJFlexWpf
         /// <see cref="NativeLibrary.Load(string)"/> does when it will not load)
         /// and make the binding named <paramref name="api"/>, or return the one
         /// made before. <paramref name="bind"/> binds and validates; it throws to
-        /// refuse.
+        /// refuse. <paramref name="search"/> is where the library's own helpers
+        /// are looked for; null is Windows' usual order.
         /// </summary>
-        internal static TApi Load<TApi>(string path, string api, Func<Exports, TApi> bind) where TApi : class =>
-            Make(path, api, bind, tryLoad: false, out _)!;
+        internal static TApi Load<TApi>(string path, string api, Func<Exports, TApi> bind, DllImportSearchPath? search = null) where TApi : class =>
+            Make(path, api, bind, tryLoad: false, out _, search)!;
 
         /// <summary>
         /// As <see cref="Load"/>, without throwing for a file that will not load:
@@ -104,7 +115,24 @@ namespace JJFlexWpf
         internal static TApi? TryLoad<TApi>(string path, string api, Func<Exports, TApi?> bind, out bool loaded) where TApi : class =>
             Make(path, api, bind, tryLoad: true, out loaded);
 
-        private static TApi? Make<TApi>(string path, string api, Func<Exports, TApi?> bind, bool tryLoad, out bool loaded) where TApi : class
+        /// <summary>
+        /// Windows' own load, not <see cref="NativeLibrary.Load(string, System.Reflection.Assembly, DllImportSearchPath?)"/>:
+        /// measured 2026-12-27, that one tries again with the usual order when
+        /// the asked-for places do not have a helper, so a helper on PATH was
+        /// loaded anyway. This refuses.
+        /// </summary>
+        private static IntPtr LoadLookingOnlyIn(string path, DllImportSearchPath where)
+        {
+            IntPtr handle = LoadLibraryExW(System.IO.Path.GetFullPath(path), IntPtr.Zero, (uint)where);
+            if (handle != IntPtr.Zero) return handle;
+            int error = Marshal.GetLastPInvokeError();
+            throw new DllNotFoundException($"Unable to load '{path}' or one of its helpers: {Marshal.GetPInvokeErrorMessage(error)} ({error})");
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern IntPtr LoadLibraryExW(string fileName, IntPtr reserved, uint flags);
+
+        private static TApi? Make<TApi>(string path, string api, Func<Exports, TApi?> bind, bool tryLoad, out bool loaded, DllImportSearchPath? search = null) where TApi : class
         {
             lock (Gate)
             {
@@ -122,7 +150,9 @@ namespace JJFlexWpf
                     {
                         if (!NativeLibrary.TryLoad(path, out handle)) { loaded = false; return null; }
                     }
-                    else handle = NativeLibrary.Load(path);
+                    else handle = search is { } where
+                        ? LoadLookingOnlyIn(path, where)
+                        : NativeLibrary.Load(path);
                     library = new Library(handle);
                 }
                 loaded = true;

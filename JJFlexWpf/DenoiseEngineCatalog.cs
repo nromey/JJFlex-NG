@@ -98,6 +98,23 @@ namespace JJFlexWpf
         // anything with it today: they open a channel of that direction on
         // the helper. The in-process engines run the same arithmetic either
         // way and ignore it.
+
+        /// <summary>
+        /// The factory for a caller that runs faster than real time and waits for
+        /// each answer, for an engine whose work is done on a worker of its own
+        /// in this process (NVIDIA noise reduction, #768); null when
+        /// <see cref="Factory"/> already serves one.
+        /// </summary>
+        internal Func<IReadOnlyDictionary<string, EngineSettingValue>, DenoiseDirection, IDenoiseEngine>? OfflineFactory { get; init; }
+
+        /// <summary>
+        /// For an engine that needs something the operator can put right while JJ
+        /// Flexible runs (#768): called when he turns it on, before it is built,
+        /// it looks at the computer again on another thread and calls back there.
+        /// Null for every other engine.
+        /// </summary>
+        internal Action<Action?>? LookAgain { get; init; }
+
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
         public Unavailability Availability() => Probe?.Invoke() ?? Unavailability.LibraryMissing;
 
@@ -119,7 +136,8 @@ namespace JJFlexWpf
         /// <summary>
         /// The app's catalog for an OFFLINE render (Sprint 49 Track Q phase B,
         /// #262: the audition's twin of the transmit chain). The same rows as the
-        /// app's own, except that both helper engines are built on
+        /// app's own, except that NVIDIA noise reduction is built in its waiting
+        /// form and both helper engines are built on
         /// <paramref name="host"/> with <c>offlineWait</c> on, so a caller faster
         /// than real time waits for each answer and gets exactly the live delay,
         /// instead of falling late and having the bank send those frames dry. A
@@ -303,6 +321,9 @@ namespace JJFlexWpf
         private static Func<Unavailability> HelperProbe(string engineId, WdspHost? host) =>
             host == null ? () => WdspHelperEngine.Probe(engineId) : () => host.Probe(engineId);
 
+        private static IDenoiseEngine NvidiaOffline(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
+            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true });
+
         private static IEnumerable<DenoiseEngineEntry> DefaultEntries(WdspHost? host, bool offlineWait)
         {
             // ── Noise Reduction: the radio's reducers ──
@@ -350,10 +371,14 @@ namespace JJFlexWpf
             yield return new("nnr", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nnr", Both,
                 HelperFactory("nnr", host, offlineWait), HelperProbe("nnr", host),
                 SettingDescriptors: NnrMirror, ReductionSetting: "mask_floor_db");
-            // Track G (#768) builds NVIDIA NR. Until then the row is listed,
-            // marked and self-explaining, and has no factory.
-            yield return new("nvidia_afx", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Both,
-                Probe: () => Unavailability.NotDownloaded);
+            // NVIDIA noise reduction (#768) runs on a runtime the operator installs,
+            // so the row is always listed and its probe says what is missing.
+            // Receive only until transmit has its own proof.
+            yield return new(NvidiaRuntime.EngineId, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Receive,
+                offlineWait ? NvidiaOffline : (initial, _) => new NvidiaNoiseEngine(NvidiaRuntime.Default, initial),
+                () => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
+                ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
+            { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

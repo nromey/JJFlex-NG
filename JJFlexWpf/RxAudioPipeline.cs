@@ -809,7 +809,11 @@ namespace JJFlexWpf
                     }
                     else
                     {
-                        bool late = bufferTicks > 0 && elapsedTicks > bufferTicks;
+                        // An engine that answers from a worker of its own (NVIDIA noise
+                        // reduction, #768) costs this thread almost nothing however far
+                        // behind it is, so a frame it did not answer in time is a late
+                        // buffer too. No other engine in this process ever has one.
+                        bool late = (bufferTicks > 0 && elapsedTicks > bufferTicks) || bank.LateFrames != lateBefore;
                         Average(elapsedTicks, bufferTicks);
                         int judged = Rule.GraceLeft > 0 ? 0 : 1;
                         change = Rule.Observe(late);

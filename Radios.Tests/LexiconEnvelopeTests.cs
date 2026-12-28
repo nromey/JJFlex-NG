@@ -2783,6 +2783,15 @@ namespace Radios.Tests
                 "audio.denoise.unavailable.drivertooold",
                 "audio.denoise.unavailable.runtimemissing",
                 "audio.denoise.unavailable.runtimetooold",
+                // #768: NVIDIA noise reduction's level and the offer of NVIDIA's page. Placeholders, for Codex.
+                "audio.denoise.nvidia_afx.strength",
+                "audio.noise_help.nvidia_afx.strength",
+                "audio.noise_offer.nvidia.title",
+                "audio.noise_offer.nvidia.question",
+                "audio.noise_offer.nvidia.opened",
+                "audio.noise_offer.nvidia.declined",
+                "audio.noise_offer.nvidia.transmitting",
+                "audio.noise_offer.nvidia.browser_failed",
                 "audio.denoise.subtraction_amount",
                 "audio.denoise.spectral_floor",
                 // Sprint 49 Track C: NR4's setting labels. Draft prose, awaiting Noel.

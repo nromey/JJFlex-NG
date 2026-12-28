@@ -1,0 +1,468 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using JJFlexWpf.Tests.Infrastructure;
+using JJTrace;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, step 2: the engine itself, over a pretend runtime. What the audio
+/// thread is promised (never waits, never allocates, an answer is always the
+/// right frame's), the delay it reports, and every way it can fail.
+/// </summary>
+public sealed class NvidiaNoiseEngineTests
+{
+    private const int Frame = 480;
+    private readonly PretendNvidiaRuntime _afx = new();
+    private readonly NvidiaRuntime _runtime;
+    private readonly PretendNvidiaEnvironment _computer;
+
+    public NvidiaNoiseEngineTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        _runtime = _afx.Computer(out _computer);
+    }
+
+    private static readonly NvidiaLimits Short = new(TimeSpan.FromSeconds(20), TimeSpan.FromMilliseconds(300));
+
+    private NvidiaNoiseEngine Make(double? strength = null, bool wait = false, NvidiaLimits? limits = null, IOffAudioScheduler? events = null, int behind = 1) =>
+        new(_runtime, strength is double s ? new Dictionary<string, EngineSettingValue> { [NvidiaNoiseEngine.StrengthSetting] = new(s) } : null,
+            new NvidiaNoiseEngine.Options { WaitForAnswers = wait, Limits = limits ?? NvidiaLimits.Default, Events = events, FramesBehind = behind });
+
+    /// <summary>Noise the same every time: no two stretches of it are alike, so an answer from the wrong frame cannot pass.</summary>
+    private static float[] Noise(int samples, int seed = 768)
+    {
+        var random = new Random(seed);
+        var a = new float[samples];
+        for (int i = 0; i < samples; i++) a[i] = (float)(random.NextDouble() - 0.5);
+        return a;
+    }
+
+    // ── Health ──
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(700, 1)]
+    [InlineData(1234, 1)]
+    [InlineData(700, 3)]
+    public void An_answer_is_its_own_frame_processed_at_exactly_the_delay_it_reports(int own, int behind)
+    {
+        _afx.Delay = own;
+        using var engine = Make(strength: 1, wait: true, behind: behind);
+        Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
+        Assert.Equal(behind * Frame + own, engine.LatencySamples);
+        var input = Noise(200 * Frame);
+        var output = new float[input.Length];
+        for (int at = 0; at < input.Length; at += Frame)
+            Assert.True(engine.ProcessFrame(input.AsSpan(at, Frame), output.AsSpan(at, Frame)), "frame " + at / Frame + " was late");
+        int late = engine.LatencySamples;
+        for (int i = 0; i < output.Length; i++)
+            Assert.Equal(i < late ? 0 : input[i - late] * 0.5f, output[i], 6);
+    }
+
+    [Fact]
+    public void In_a_bank_the_unprocessed_signal_lines_up_with_the_processed_one_and_the_first_frame_is_not_late()
+    {
+        using var bank = new PerChannelDenoiserBank(() => Make(strength: 0, wait: true), 2);
+        var audio = Noise(100 * Frame * 2);
+        var removed = audio.ToArray();
+        bank.ListenToRemoved = true; // unprocessed less processed: strength 0 takes nothing out, so lined up it is silence
+        for (int at = 0; at < removed.Length; at += Frame * 2) bank.Process(removed.AsSpan(at, Frame * 2), 1);
+        Assert.All(removed, v => Assert.Equal(0, v, 6));
+        Assert.Equal(0, bank.LateFrames);
+        Assert.Equal(0, bank.FallbackFrames);
+        Assert.Equal(200, bank.EngineFrames);
+        Assert.Equal(Frame + _afx.Delay, bank.EngineLatencySamples);
+        Assert.Equal(2, _afx.Created); // one effect per channel
+    }
+
+    [Fact]
+    public void Everything_the_runtime_is_asked_comes_from_one_thread_that_is_not_the_callers()
+    {
+        using (var engine = Make(wait: true))
+        {
+            var a = new float[Frame];
+            for (int i = 0; i < 20; i++) engine.ProcessFrame(a, a.ToArray());
+            engine.Reset();
+            engine.TrySetSetting(NvidiaNoiseEngine.StrengthSetting, new(0.5));
+            for (int i = 0; i < 20; i++) engine.ProcessFrame(a, a.ToArray());
+        }
+        PretendNvidiaRuntime.Until(() => _afx.Destroyed == 1, "the effect to be destroyed");
+        Assert.Single(_afx.Threads);
+        Assert.DoesNotContain(Environment.CurrentManagedThreadId, _afx.Threads.Keys);
+        Assert.Equal(0, _afx.UnknownEffect);
+        Assert.Contains("create denoiser", _afx.Calls);
+        Assert.Contains("model_path=" + NvidiaRuntime.ModelPathIn(PretendNvidiaEnvironment.Folder), _afx.Calls);
+        Assert.Contains("use_default_gpu=1", _afx.Calls);
+    }
+
+    [Fact]
+    public void The_strength_is_given_before_the_next_frame_and_only_when_it_changes()
+    {
+        using var engine = Make(strength: 0, wait: true);
+        int Given() { lock (_afx.Calls) return _afx.Calls.Count(c => c.StartsWith("intensity_ratio", StringComparison.Ordinal)); }
+        Assert.Equal(0, _afx.Effects.Single().Strength);    // built at the strength it was given, though its delay is measured at full
+        int given = Given();
+        var ones = Enumerable.Repeat(0.5f, Frame).ToArray();
+        var output = new float[Frame];
+        for (int i = 0; i < 10; i++) engine.ProcessFrame(ones, output);
+        Assert.Equal(given, Given());
+        Assert.Equal(0.5f, output[^1], 6);                  // 0 leaves the audio alone
+        Assert.True(engine.TrySetSetting(NvidiaNoiseEngine.StrengthSetting, new(1)));
+        Assert.Equal(1, engine.GetSetting(NvidiaNoiseEngine.StrengthSetting).Number);
+        for (int i = 0; i < 10; i++) engine.ProcessFrame(ones, output);
+        Assert.Equal(given + 1, Given());
+        Assert.Equal(0.25f, output[^1], 6);
+        Assert.False(engine.TrySetSetting(NvidiaNoiseEngine.StrengthSetting, new(1.5)));
+        Assert.False(engine.TrySetSetting("other", new(1)));
+        Assert.Equal(1, engine.GetSetting(NvidiaNoiseEngine.StrengthSetting).Number);
+    }
+
+    [Fact]
+    public void After_a_reset_nothing_from_before_it_comes_out_and_the_runtime_is_reset_before_the_next_frame()
+    {
+        _afx.Delay = 0;
+        using var engine = Make(strength: 0, wait: true);
+        var loud = Enumerable.Repeat(0.9f, Frame).ToArray();
+        var quiet = Enumerable.Repeat(0.1f, Frame).ToArray();
+        var output = new float[Frame];
+        for (int i = 0; i < 10; i++) engine.ProcessFrame(loud, output);
+        Assert.Equal(0.9f, output[0], 6);                   // positive control: the loud frames were coming out
+        int resets = _afx.Resets;
+        engine.Reset();
+        Assert.True(engine.ProcessFrame(quiet, output));
+        Assert.All(output, v => Assert.Equal(0, v));        // as a new engine: silence first, not the last loud frame
+        Assert.True(engine.ProcessFrame(quiet, output));
+        Assert.All(output, v => Assert.Equal(0.1f, v, 6));
+        Assert.Equal(resets + 1, _afx.Resets);
+    }
+
+    // ── The audio thread ──
+
+    [Fact]
+    public void A_frame_costs_the_audio_thread_no_memory_in_health_or_late()
+    {
+        using var engine = Make();
+        var input = Noise(Frame);
+        var output = new float[Frame];
+        for (int i = 0; i < 50; i++) { engine.ProcessFrame(input, output); Thread.Sleep(1); } // warm: every path compiled
+        int answered = 0, late = 0;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 20_000; i++)
+        {
+            if (engine.ProcessFrame(input, output)) answered++; else late++;
+            if (i % 100 == 0) engine.TrySetSetting(NvidiaNoiseEngine.StrengthSetting, new(i % 200 == 0 ? 0.5 : 1));
+            if (i % 500 == 0) { engine.Reset(); Thread.Sleep(1); }
+        }
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(answered > 0 && late > 0, $"both cases have to be in it: {answered} answered, {late} late");
+        Assert.Equal(0, bytes);
+    }
+
+    [Fact]
+    public void With_a_frame_that_never_returns_the_audio_thread_never_waits_and_the_engine_gives_up_once()
+    {
+        using var stuck = new ManualResetEventSlim();
+        using var writer = new SettledOffAudioWriter();
+        var engine = Make(limits: Short, events: writer);
+        var input = Noise(Frame);
+        var output = new float[Frame];
+        int built = _afx.Runs;
+        _afx.OnRun = _ => { stuck.Wait(); return 0; };
+        try
+        {
+            Assert.True(engine.ProcessFrame(input, output)); // the silence put in while it was built
+            PretendNvidiaRuntime.Until(() => _afx.Runs > built, "the worker to be inside the frame");
+            // Two thousand frames against a worker that is stuck, in the time one call may take:
+            // a caller that waited even a millisecond for each could not do it.
+            var clock = Stopwatch.StartNew();
+            for (int i = 0; i < 2000; i++)
+            {
+                Assert.False(engine.ProcessFrame(input, output));
+                if (clock.ElapsedMilliseconds > 1500) Assert.Fail("frame " + i + " came after " + clock.ElapsedMilliseconds + " ms");
+            }
+            Assert.True(engine.IsAvailable);
+            PretendNvidiaRuntime.Until(() => { writer.Settle(); return !engine.IsAvailable; }, "the engine to give up");
+            Assert.True(engine.GaveUp);
+            Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+            Assert.Equal(Unavailability.InitFailed, _runtime.Probe());
+            Assert.False(engine.ProcessFrame(input, output));
+            engine.Dispose();                                 // returns, and leaves the stuck effect alone
+            Assert.Equal(0, _afx.Destroyed);
+        }
+        finally { stuck.Set(); }
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed once the call came back");
+        Assert.Equal(1, _afx.Destroyed);
+        Assert.Equal(0, _afx.DestroyedTwice);
+    }
+
+    [Fact]
+    public void An_answer_that_comes_too_late_is_thrown_away_and_the_next_ones_are_still_the_right_frames()
+    {
+        _afx.Delay = 0;
+        using var stuck = new ManualResetEventSlim();
+        using var engine = Make(strength: 0);
+        int hold = _afx.Runs + 5;
+        _afx.OnRun = n => { if (n == hold) stuck.Wait(); return 0; };
+        var output = new float[Frame];
+        var frame = new float[Frame];
+        var answers = new List<(int Given, float Got)>();
+        bool Next(int n)
+        {
+            Array.Fill(frame, (n + 1) / 4096f);
+            bool there = engine.ProcessFrame(frame, output);
+            if (there) answers.Add((n, output[0]));
+            return there;
+        }
+        int next = 0;
+        for (; next < 4; next++) { Next(next); Thread.Sleep(5); }
+        // Far more than there are places for, while the fifth frame is held up.
+        int late = 0;
+        for (; next < 300; next++) if (!Next(next)) late++;
+        Assert.True(late > 250, late + " late");
+        stuck.Set();
+        int before = answers.Count;
+        long due = Environment.TickCount64 + 20_000;
+        for (; answers.Count < before + 200 && Environment.TickCount64 < due; next++) { Next(next); Thread.Sleep(1); }
+        Assert.True(answers.Count >= before + 200, "it did not come back");
+        // Every answer ever given was the frame before the one it was given for.
+        Assert.All(answers.Where(a => a.Given > 0), a => Assert.Equal(a.Given / 4096f, a.Got, 6));
+    }
+
+    // ── Building and ending ──
+
+    [Fact]
+    public void A_load_that_is_too_slow_is_given_up_and_its_effect_destroyed_once_when_it_returns()
+    {
+        using var slow = new ManualResetEventSlim();
+        _afx.OnLoad = () => { slow.Wait(); return 0; };
+        var clock = Stopwatch.StartNew();
+        var engine = Make(limits: new NvidiaLimits(TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1)));
+        Assert.False(engine.IsAvailable);
+        Assert.True(engine.GaveUp);
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Equal(0, engine.LatencySamples);
+        Assert.True(clock.ElapsedMilliseconds < 15_000);
+        engine.Dispose();
+        Assert.Equal(0, _afx.Destroyed);
+        slow.Set();
+        PretendNvidiaRuntime.Until(() => _afx.Destroyed > 0, "the late effect to be destroyed");
+        Thread.Sleep(50);
+        Assert.Equal(1, _afx.Destroyed);
+        Assert.Equal(0, _afx.Runs);                          // nothing more was asked of it
+    }
+
+    [Fact]
+    public void Dispose_while_the_effect_is_being_loaded_again_returns_at_once_and_destroys_each_effect_once()
+    {
+        using var slow = new ManualResetEventSlim();
+        using var loading = new ManualResetEventSlim();
+        var engine = Make();
+        _afx.OnLoad = () => { loading.Set(); slow.Wait(); return 0; };
+        int fault = _afx.Runs + 1;
+        _afx.OnRun = n => n == fault ? NvidiaAfxApi.GraphicsFault : 0;
+        var a = new float[Frame];
+        engine.ProcessFrame(a, a.ToArray());
+        Assert.True(loading.Wait(20_000));
+        var clock = Stopwatch.StartNew();
+        engine.Dispose();
+        engine.Dispose();
+        Assert.True(clock.ElapsedMilliseconds < 1000);
+        Assert.Equal(1, _afx.Alive);                         // the one being loaded
+        slow.Set();
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the second effect to be destroyed");
+        Assert.Equal(2, _afx.Created);
+        Assert.Equal(2, _afx.Destroyed);
+        Assert.Equal(0, _afx.DestroyedTwice);
+        Assert.Equal(Unavailability.None, _runtime.Probe()); // ending it is not a failure
+    }
+
+    [Theory]
+    [InlineData(11, Unavailability.GpuTooOld)]
+    [InlineData(12, Unavailability.NoSupportedGpu)]
+    [InlineData(8, Unavailability.InitFailed)]
+    [InlineData(10, Unavailability.InitFailed)]
+    public void A_load_that_is_refused_gives_the_true_reason_and_leaves_nothing_behind(int status, Unavailability reason)
+    {
+        _afx.OnLoad = () => status;
+        using var engine = Make();
+        Assert.False(engine.IsAvailable);
+        Assert.Equal(reason, engine.Unavailability);
+        Assert.Equal(reason, _runtime.Probe());
+        Assert.Contains("status " + status, engine.UnavailabilityDetail);
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the refused effect to be destroyed");
+        Assert.Equal(1, _afx.Destroyed);
+    }
+
+    [Theory]
+    [InlineData(2u, 480u, 48000u)]
+    [InlineData(1u, 160u, 48000u)]
+    [InlineData(1u, 480u, 16000u)]
+    public void Anything_but_one_channel_of_480_samples_at_48_kHz_is_refused(uint channels, uint samples, uint rate)
+    {
+        (_afx.Channels, _afx.FrameLength, _afx.SampleRate) = (channels, samples, rate);
+        using var engine = Make();
+        Assert.False(engine.IsAvailable);
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Equal(0, _afx.Runs);
+    }
+
+    [Fact]
+    public void When_its_delay_cannot_be_measured_it_does_not_run()
+    {
+        _afx.Rewrite = frame => { var other = Noise(frame.Length, 5); Array.Copy(other, frame, frame.Length); };
+        using var engine = Make();
+        Assert.False(engine.IsAvailable);
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Contains("delay", engine.UnavailabilityDetail);
+    }
+
+    [Fact]
+    public void With_no_runtime_on_the_computer_nothing_is_loaded_or_asked()
+    {
+        _computer.Files.Clear();
+        using var engine = Make();
+        Assert.Equal(Unavailability.RuntimeMissing, engine.Unavailability);
+        Assert.True(engine.GaveUp);
+        Assert.Empty(_afx.Calls);
+        Assert.False(engine.ProcessFrame(new float[Frame], new float[Frame]));
+    }
+
+    [Fact]
+    public void A_library_that_will_not_load_is_a_failed_start()
+    {
+        _computer.Runtime = null;
+        using var engine = Make();
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Contains("DllNotFoundException", engine.UnavailabilityDetail);
+    }
+
+    // ── Failing while it runs ──
+
+    private static int FeedUntil(NvidiaNoiseEngine engine, Func<bool> done, string what)
+    {
+        var a = new float[Frame];
+        var b = new float[Frame];
+        int late = 0;
+        PretendNvidiaRuntime.Until(() => { if (!engine.ProcessFrame(a, b)) late++; Thread.Sleep(2); return done(); }, what);
+        return late;
+    }
+
+    [Fact]
+    public void One_graphics_fault_builds_the_effect_again_at_the_strength_in_force_and_a_second_soon_after_is_the_end()
+    {
+        using var engine = Make(strength: 0.5);
+        int fault = _afx.Runs + 5;
+        _afx.OnRun = n => n == fault ? NvidiaAfxApi.GraphicsFault : 0;
+        FeedUntil(engine, () => _afx.Created == 2 && _afx.Runs > fault + 20, "the effect to be built again and to run");
+        Assert.True(engine.IsAvailable);
+        Assert.False(engine.GaveUp);
+        Assert.Equal(0.5f, _afx.Effects.Single(e => !e.Destroyed).Strength);
+        int second = _afx.Runs + 3;
+        _afx.OnRun = n => n == second ? NvidiaAfxApi.GraphicsFault : 0;
+        FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Equal(2, _afx.Created);
+    }
+
+    [Fact]
+    public void A_fault_that_building_again_does_not_mend_is_a_lost_card_while_Windows_still_lists_it()
+    {
+        using var engine = Make();
+        _afx.OnRun = _ => NvidiaAfxApi.GraphicsFault;
+        _afx.OnLoad = () => NvidiaAfxApi.GraphicsFault;
+        FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
+        Assert.Equal(Unavailability.CardLost, engine.Unavailability);
+        Assert.Equal(Unavailability.CardLost, _runtime.Probe());
+    }
+
+    [Fact]
+    public void A_card_Windows_no_longer_lists_is_no_card()
+    {
+        using var engine = Make();
+        _computer.Adapters = new() { new(PretendNvidiaEnvironment.OtherAdapter, "31.0.101.5590") };
+        _afx.OnRun = _ => NvidiaAfxApi.GraphicsFault;
+        _afx.OnLoad = () => NvidiaAfxApi.NoSupportedCard;
+        FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
+        Assert.Equal(Unavailability.NoSupportedGpu, engine.Unavailability);
+        Assert.Equal(Unavailability.NoSupportedGpu, _runtime.Probe());
+    }
+
+    [Fact]
+    public void Any_other_bad_status_is_a_failure_with_its_number()
+    {
+        using var engine = Make();
+        _afx.OnRun = _ => 15;
+        FeedUntil(engine, () => engine.GaveUp, "the engine to give up");
+        Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
+        Assert.Contains("status 15", engine.UnavailabilityDetail);
+        Assert.Equal(1, _afx.Created);                        // not a graphics fault: nothing is built again
+        PretendNvidiaRuntime.Until(() => _afx.Alive == 0, "the effect to be destroyed");
+    }
+
+    // ── The delay finder ──
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(481)]
+    [InlineData(9600)]
+    public void The_delay_is_found_to_the_sample_in_quieter_duller_speech(int delay)
+    {
+        var speech = NvidiaNoiseEngine.ReferenceSpeech()!;
+        Assert.Equal(EngineDelayFinder.SamplesNeeded, speech.Length);
+        var output = new float[speech.Length];
+        for (int i = delay; i < output.Length; i++) output[i] = speech[i - delay] * 0.3f;
+        Assert.Equal(delay, EngineDelayFinder.Find(speech, output));
+    }
+
+    [Fact]
+    public void The_delay_is_not_guessed_from_silence_another_signal_or_one_that_shifts()
+    {
+        var speech = NvidiaNoiseEngine.ReferenceSpeech()!;
+        Assert.Null(EngineDelayFinder.Find(speech, new float[speech.Length]));
+        Assert.Null(EngineDelayFinder.Find(new float[speech.Length], speech));
+        Assert.Null(EngineDelayFinder.Find(speech, Noise(speech.Length)));
+        Assert.Null(EngineDelayFinder.Find(speech.AsSpan(1), speech.AsSpan(1)));
+        var shifts = new float[speech.Length];
+        for (int i = 600; i < shifts.Length; i++) shifts[i] = speech[i - (i < EngineDelayFinder.HalfSamples ? 100 : 600)];
+        Assert.Null(EngineDelayFinder.Find(speech, shifts));
+    }
+
+    // ── Nothing of NVIDIA's ──
+
+    [Fact]
+    public void Nothing_of_NVIDIAs_is_loaded_in_a_test_run_and_none_of_its_files_is_in_the_repository()
+    {
+        using (Make(wait: true)) { }
+        using var process = Process.GetCurrentProcess();
+        // The graphics driver is not the runtime: Windows loads parts of it, from
+        // its own folder, into any program that draws, as other tests here do.
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+        var modules = process.Modules.Cast<ProcessModule>()
+            .Where(m => !m.FileName.StartsWith(windows, StringComparison.OrdinalIgnoreCase) || !m.ModuleName.StartsWith("nv", StringComparison.OrdinalIgnoreCase)
+                || m.ModuleName.Contains("cuda", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.ModuleName).ToList();
+        Assert.Contains(modules, m => m.Equals("kernel32.dll", StringComparison.OrdinalIgnoreCase)); // positive control: the list is real
+        Assert.DoesNotContain(modules, IsNvidias);
+        Assert.DoesNotContain(NativeEngineLibrary.BoundNames, n => n.StartsWith("NvAFX", StringComparison.OrdinalIgnoreCase));
+
+        var files = NvidiaLoaderTests.RepositoryFiles();
+        Assert.True(files.Count > 300, files.Count + " files");
+        Assert.Contains("JJFlexWpf/NvidiaRuntime.cs", files);
+        Assert.DoesNotContain(files, f => IsNvidias(System.IO.Path.GetFileName(f)));
+        Assert.True(IsNvidias("NVAudioEffects.dll") && IsNvidias("denoiser_48k.trtpkg") && IsNvidias("nvcuda64.dll"));
+    }
+
+    private static bool IsNvidias(string name) =>
+        name.EndsWith(".trtpkg", StringComparison.OrdinalIgnoreCase)
+        || (name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            && (name.StartsWith("nv", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("nvda", StringComparison.OrdinalIgnoreCase) || name.Contains("cuda", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("tensorrt", StringComparison.OrdinalIgnoreCase));
+}

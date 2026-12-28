@@ -235,6 +235,17 @@ namespace JJFlexWpf
             }
         }
 
+        /// <summary>True when a channel's engine has stopped for good (<see cref="IDenoiseEngine.GaveUp"/>): only a new bank can run it again.</summary>
+        internal bool GaveUp
+        {
+            get
+            {
+                for (int c = 0; c < _engines.Length; c++)
+                    if (_engines[c].GaveUp) return true;
+                return false;
+            }
+        }
+
         /// <summary>True when at least one channel's engine is available right now.</summary>
         public bool AnyAvailable
         {

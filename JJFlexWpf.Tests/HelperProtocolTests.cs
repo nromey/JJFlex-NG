@@ -535,7 +535,8 @@ public sealed class HelperProtocolTests
         foreach (var code in Enum.GetValues<WdspResult>())
             Assert.DoesNotContain(WdspProtocol.MapOpenResult(code), new Unavailability?[] { Unavailability.HelperMissing,
                 Unavailability.LibraryMissing, Unavailability.ModelMissing, Unavailability.NoSupportedGpu, Unavailability.GpuTooOld,
-                Unavailability.NotDownloaded, Unavailability.LicenceNotAccepted, Unavailability.NotOn32Bit });
+                Unavailability.NotDownloaded, Unavailability.LicenceNotAccepted, Unavailability.NotOn32Bit,
+                Unavailability.CardLost, Unavailability.DriverTooOld, Unavailability.RuntimeMissing, Unavailability.RuntimeTooOld });
     }
 
     [Fact]

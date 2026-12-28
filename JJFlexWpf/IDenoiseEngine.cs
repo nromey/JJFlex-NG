@@ -49,6 +49,12 @@ namespace JJFlexWpf
         bool IsAvailable { get; }
         Unavailability Unavailability => IsAvailable ? Unavailability.None : Unavailability.InitFailed;
         string UnavailabilityDetail => "";
+        /// <summary>
+        /// True once this instance has stopped for good, so only a new one can run
+        /// (#768). Any thread, no wait: the slot reads it for every buffer, says
+        /// so once, and builds a new instance when the engine is chosen again.
+        /// </summary>
+        bool GaveUp => false;
         IReadOnlyList<EngineSettingDescriptor> Settings => Array.Empty<EngineSettingDescriptor>();
         EngineSettingValue GetSetting(string name) => throw new ArgumentException("Unknown setting", nameof(name));
         bool TrySetSetting(string name, EngineSettingValue value) => false;
