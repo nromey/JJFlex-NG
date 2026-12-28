@@ -390,6 +390,180 @@ public sealed class PcAudioAudioTabTests
             "the failure follows the state it qualifies");
     });
 
+    // ------------------------------------- the connection changes with the tab open
+
+    /// <summary>
+    /// Settings is open on its Audio tab with radio A connected, and the program
+    /// connects to radio B. The follow shows B in every control of the section, saves
+    /// nothing while it repaints, and the next choices are B's. Until then the section
+    /// stayed on A, so they were saved to A.
+    /// </summary>
+    [Fact]
+    public void A_radio_replaced_while_the_Audio_tab_is_open_is_shown_and_saved_as_itself() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        Seed(b, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: false);
+        using var now = new CurrentRadio(() => tab.Rig);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+
+        var second = Tab.Radio(b, pcAudioOn: true);
+        now.Is(() => second);
+        tab.Follow(second);
+
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOff, tab.AudioCombo.SelectedIndex);
+        Assert.True(tab.Check.IsChecked);
+        Assert.StartsWith(Lexicon.Get("settings.audio.pc_audio_on"), tab.Status.Text);
+        Assert.EndsWith(Next("settings.audio.pc_audio_next_every_connect_off"), tab.Status.Text);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));     // the repaint saved nothing
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, OnFile(b));
+
+        tab.AudioChoose(PcAudioOnConnectModes.RememberLast);
+        tab.CheckOff();
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, OnFile(b));
+        Assert.False(second.PCAudio);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+        Assert.False(RadioConfig.LoadForRadio(a).PcAudioLastStateKnown);
+    });
+
+    /// <summary>The radio drops while the Audio tab is open: the button stands where the
+    /// checkbox was, the combo is gone, and the status line agrees.</summary>
+    [Fact]
+    public void A_radio_lost_while_the_Audio_tab_is_open_leaves_the_button() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: true);
+
+        Tab.Connected(tab.Rig, false);
+        tab.Follow(tab.Rig);
+
+        Assert.Equal(NoRadioShown, tab.Shown());
+        Assert.Equal(Lexicon.Get("settings.audio.pc_audio_no_radio"), tab.Status.Text);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+    });
+
+    /// <summary>Settings opened with no radio, then the first connect: the checkbox and
+    /// the combo take the button's place and show that radio.</summary>
+    [Fact]
+    public void A_first_connect_with_the_Audio_tab_open_shows_the_radio() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        Seed(b, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: false);
+        Put(tab.D, "_rig", null);
+        tab.AudioTabShown();
+        Assert.Equal(NoRadioShown, tab.Shown());
+
+        tab.Follow(Tab.Radio(b, pcAudioOn: true));
+
+        Assert.Equal((Visibility.Visible, Visibility.Collapsed, Visibility.Visible), tab.Shown());
+        Assert.True(tab.Check.IsEnabled);
+        Assert.True(tab.Check.IsChecked);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+        Assert.EndsWith(Next("settings.audio.pc_audio_next_every_connect_on"), tab.Status.Text);
+    });
+
+    /// <summary>
+    /// Between the change and the window's next look the section still shows radio A.
+    /// A choice made then belongs to neither radio: nothing is saved, nothing is turned
+    /// on or off, the section shows B, and it is said.
+    /// </summary>
+    [Fact]
+    public void A_choice_made_before_the_follow_saves_to_neither_radio() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        Seed(b, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        var second = Tab.Radio(b, pcAudioOn: true);
+        using var now = new CurrentRadio(() => second);
+
+        var said = Said(() => tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+        Assert.Equal(1, said.Count(s => s == ModeNotSaved));
+
+        now.Is(() => tab.Rig);
+        tab.AudioTabShown();       // A again, so the section is stale once more
+        now.Is(() => second);
+        said = Said(tab.CheckOff);
+        Assert.True(tab.Rig.PCAudio);
+        Assert.True(second.PCAudio);
+        Assert.False(RadioConfig.LoadForRadio(a).PcAudioLastStateKnown);
+        Assert.False(RadioConfig.LoadForRadio(b).PcAudioLastStateKnown);
+        Assert.True(tab.Check.IsChecked);
+        Assert.Contains(tab.Status.Text, said);
+
+        // The section shows B now, so the next press is B's.
+        tab.CheckOff();
+        Assert.False(second.PCAudio);
+        Assert.True(tab.Rig.PCAudio);
+        Assert.True(RadioConfig.LoadForRadio(b).PcAudioLastStateKnown);
+    });
+
+    /// <summary>The same with the radio gone: no save to the radio that was there, and
+    /// the button is what is left.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_choice_made_after_the_radio_was_lost_saves_nothing(bool checkbox) => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOn);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        Tab.Connected(tab.Rig, false);
+
+        var said = Said(() => { if (checkbox) tab.CheckOff(); else tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff); });
+
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+        Assert.False(RadioConfig.LoadForRadio(a).PcAudioLastStateKnown);
+        Assert.Equal(NoRadioShown, tab.Shown());
+        Assert.Contains(checkbox
+            ? Lexicon.Get("connect.no_radio.action", ScreenReaderOutput.CurrentVerbosity,
+                ("actionLabel", Lexicon.Get("settings.audio.action_toggle_pc_audio")))
+            : ModeNotSaved, said);
+    });
+
+    /// <summary>Turning PC audio on can open the device picker, and the radio can be
+    /// replaced while it is open: the check is made again after it. The stand-in answers
+    /// A to the first question and B from then on.</summary>
+    [Fact]
+    public void The_checkbox_looks_again_after_the_device_picker() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOff);
+        Seed(b, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: false);
+        var second = Tab.Radio(b, pcAudioOn: false);
+        int asked = 0;
+        using var now = new CurrentRadio(() => asked++ == 0 ? tab.Rig : second);
+
+        tab.Check.IsChecked = true;
+        tab.Check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+        Assert.False(tab.Rig.PCAudio);
+        Assert.False(second.PCAudio);
+        Assert.False(RadioConfig.LoadForRadio(a).PcAudioLastStateKnown);
+        Assert.False(RadioConfig.LoadForRadio(b).PcAudioLastStateKnown);
+        Assert.False(tab.Check.IsChecked);
+    });
+
+    private static readonly (Visibility, Visibility, Visibility) NoRadioShown =
+        (Visibility.Collapsed, Visibility.Visible, Visibility.Collapsed);
+
+    /// <summary>The program's current radio, for the length of a test.</summary>
+    private sealed class CurrentRadio : IDisposable
+    {
+        private readonly Func<FlexBase?>? _before = CheckYourAudioDialog.RigSource;
+        public CurrentRadio(Func<FlexBase?> rig) => Is(rig);
+        public void Is(Func<FlexBase?> rig) => CheckYourAudioDialog.RigSource = rig;
+        public void Dispose() => CheckYourAudioDialog.RigSource = _before;
+    }
+
     // ---------------------------------------------------------------- the dialog
 
     /// <summary>The Settings dialog with its named controls, its PC audio handlers wired,
@@ -435,13 +609,7 @@ public sealed class PcAudioAudioTabTests
             tab.Check.Click += (RoutedEventHandler)Handler(typeof(RoutedEventHandler), d, "PcAudioCheck_Click");
             tab.Picker.SelectionChanged += (SelectionChangedEventHandler)Handler(typeof(SelectionChangedEventHandler), d, "RadioProfilePicker_SelectionChanged");
 
-            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
-            typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(rig, true);
-            typeof(FlexBase).GetField("_connectedSerial", Any)!.SetValue(rig, connected);
-            typeof(FlexBase).GetProperty(nameof(FlexBase.SelectedRadioSerial))!.SetValue(rig, connected);
-            typeof(FlexBase).GetField("_PCAudio", Any)!.SetValue(rig, pcAudioOn);
-            // No audio thread exists: turning PC audio off must not wait for one.
-            typeof(FlexBase).GetField("stopRemoteAudio", Any)!.SetValue(rig, true);
+            var rig = Radio(connected, pcAudioOn);
             Put(d, "_rig", rig);
             tab.Rig = rig;
             tab.Check.IsChecked = pcAudioOn;
@@ -453,6 +621,37 @@ public sealed class PcAudioAudioTabTests
             Assert.Null(PresentationSource.FromVisual(tab.AudioCombo));   // unhosted: nothing on the desk
             return tab;
         }
+
+        /// <summary>A radio marked connected by its fields; nothing is contacted.</summary>
+        public static FlexBase Radio(string serial, bool pcAudioOn)
+        {
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            Connected(rig, true);
+            typeof(FlexBase).GetField("_connectedSerial", Any)!.SetValue(rig, serial);
+            typeof(FlexBase).GetProperty(nameof(FlexBase.SelectedRadioSerial))!.SetValue(rig, serial);
+            typeof(FlexBase).GetField("_PCAudio", Any)!.SetValue(rig, pcAudioOn);
+            // No audio thread exists: turning PC audio off must not wait for one.
+            typeof(FlexBase).GetField("stopRemoteAudio", Any)!.SetValue(rig, true);
+            return rig;
+        }
+
+        public static void Connected(FlexBase rig, bool connected) =>
+            typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(rig, connected);
+
+        /// <summary>What the window does when its look finds a changed connection: takes
+        /// the radio now current and refreshes. (The look itself is a timer of a shown
+        /// window; SettingsConnectionFollowTests has its decision.)</summary>
+        public void Follow(FlexBase? rig)
+        {
+            Put(D, "_rig", rig);
+            Put(D, "SetupConnectStatus", null);   // Radio Setup is not built here: its refresh returns at once
+            Invoke(D, "RefreshForConnectionChange", rig?.IsConnected == true);
+        }
+
+        /// <summary>Which of the checkbox, the button and the combo are offered.</summary>
+        public (Visibility, Visibility, Visibility) Shown() =>
+            (Check.Visibility, Get<Button>(D, "PcAudioForARadioButton").Visibility,
+                Get<StackPanel>(D, "PcAudioOnConnectPanel").Visibility);
 
         /// <summary>The Audio tab's PC audio group is shown (its Loaded handler).</summary>
         public void AudioTabShown() => Invoke(D, "PcAudioGroup_Loaded", D, new RoutedEventArgs());

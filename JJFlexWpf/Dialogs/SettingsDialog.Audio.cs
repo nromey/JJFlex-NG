@@ -209,13 +209,41 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void ShowPcAudioCheckOrButton()
         {
-            var rig = _rig;
+            var rig = PcAudioRig();
             bool connected = rig != null && rig.IsConnected;
+            _pcAudioShownSerial = connected ? rig!.SelectedRadioSerial ?? "" : null;
+            bool leavesTheFocus = connected
+                ? PcAudioForARadioButton.IsFocused
+                : PcAudioCheck.IsFocused || PcAudioOnConnectCombo.IsFocused || PcAudioOnConnectCombo.IsKeyboardFocusWithin;
             PcAudioCheck.IsEnabled = connected;
             PcAudioCheck.IsChecked = connected && rig!.PCAudio;
             PcAudioCheck.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
             PcAudioForARadioButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+            // The control with the focus is going away: the one that stands in its
+            // place takes it. Nothing else moves the focus.
+            if (leavesTheFocus)
+                (connected ? PcAudioCheck : (UIElement)PcAudioForARadioButton).Focus();
         }
+
+        /// <summary>The radio this section was last shown for: its serial, or null for
+        /// none connected. What its controls save to, checked before each save.</summary>
+        private string? _pcAudioShownSerial;
+
+        /// <summary>
+        /// The radio connected now, as the program holds it. A reconnect builds a new
+        /// one, and until this window's next look (a second at most, longer while a
+        /// window it owns is open) <see cref="_rig"/> is still the last one.
+        /// </summary>
+        private FlexBase? PcAudioRig()
+        {
+            var source = CheckYourAudioDialog.RigSource;
+            return source != null ? source() : _rig;
+        }
+
+        /// <summary>True while the radio this section shows is the one connected.</summary>
+        private bool PcAudioShownIsConnected(FlexBase? rig) =>
+            rig != null && rig.IsConnected && _pcAudioShownSerial != null
+            && string.Equals(_pcAudioShownSerial, rig.SelectedRadioSerial ?? "", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// The per-radio on-connect mode, for the connected radio only: keyed by
@@ -226,7 +254,7 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void RefreshPcAudioOnConnectCombo()
         {
-            var rig = _rig;
+            var rig = PcAudioRig();
             bool connected = rig != null && rig.IsConnected;
             string serial = connected ? rig!.SelectedRadioSerial : "";
             bool was = _suppressRadioOutputEvents;
@@ -257,17 +285,15 @@ namespace JJFlexWpf.Dialogs
         /// <summary>The Audio tab is shown again: a Per-radio settings change made
         /// since is shown here (#694), and so is a radio that connected or dropped
         /// since, checkbox and button included, so the status line never describes a
-        /// connection the controls beside it do not. Nothing here has the focus yet;
-        /// a change of connection while the tab is showing moves nothing.</summary>
-        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e)
-        {
-            ShowPcAudioCheckOrButton();
+        /// connection the controls beside it do not. A change of connection while the
+        /// tab is showing does the same (<see cref="RefreshForConnectionChange"/>).</summary>
+        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e) =>
             RefreshPcAudioOnAudioTab(reload: false);
-        }
 
         /// <summary>
-        /// Repaint the Audio tab's PC audio combo and status line, with the combo's
-        /// selection events held (#694 repair round 1). With <paramref name="reload"/>
+        /// Repaint the Audio tab's PC audio section for the radio connected now:
+        /// checkbox or button, combo and status line together, with the selection
+        /// events held (#694 repair round 1). With <paramref name="reload"/>
         /// the connected radio's settings are read from its file again first: the
         /// cached copy is what the combo's handler saves through, so it is replaced,
         /// never only dropped, or the next choice on this tab would return unsaved
@@ -277,7 +303,14 @@ namespace JJFlexWpf.Dialogs
         {
             if (PcAudioOnConnectPanel == null) return;
             if (reload) _pcAudioRadioCfg = null;
-            RefreshPcAudioOnConnectCombo();
+            bool was = _suppressRadioOutputEvents;
+            _suppressRadioOutputEvents = true;
+            try
+            {
+                ShowPcAudioCheckOrButton();
+                RefreshPcAudioOnConnectCombo();
+            }
+            finally { _suppressRadioOutputEvents = was; }
             RefreshPcAudioStatus();
         }
 
@@ -285,7 +318,7 @@ namespace JJFlexWpf.Dialogs
         {
             if (PcAudioStatusText == null) return;
 
-            var rig = _rig;
+            var rig = PcAudioRig();
             if (rig == null || !rig.IsConnected)
             {
                 // #694: no longer "available once a radio is connected"; it is set
@@ -345,6 +378,20 @@ namespace JJFlexWpf.Dialogs
         private void PcAudioOnConnectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressRadioOutputEvents) return;
+            // The choice was made for the radio shown. If that is no longer the one
+            // connected, it belongs to neither: nothing is saved, the section shows the
+            // radio connected now, and the refusal is said.
+            if (!PcAudioShownIsConnected(PcAudioRig()))
+            {
+                Tracing.TraceLine(
+                    $"Settings: PcAudioOnConnect was not saved; the radio shown ({_pcAudioShownSerial ?? "none"}) is no longer the one connected",
+                    TraceLevel.Info);
+                RefreshPcAudioOnAudioTab(reload: true);
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.audio.pc_audio_mode_not_saved"),
+                    VerbosityLevel.Critical, interrupt: false,
+                    subject: Radios.Speech.SpeechSubject.PcAudioChoiceNotSaved);
+                return;
+            }
             var cfg = _pcAudioRadioCfg;
             if (cfg == null || string.IsNullOrEmpty(_pcAudioRadioSerial)) return;
             int idx = PcAudioOnConnectCombo.SelectedIndex;
@@ -488,17 +535,16 @@ namespace JJFlexWpf.Dialogs
             if (_suppressRadioOutputEvents) return;
 
             bool wanted = PcAudioCheck.IsChecked == true;
-            var rig = _rig;
+            var rig = PcAudioRig();
 
             if (rig == null || !rig.IsConnected)
             {
-                _suppressRadioOutputEvents = true;
-                PcAudioCheck.IsChecked = !wanted;
-                _suppressRadioOutputEvents = false;
+                RefreshPcAudioOnAudioTab(reload: false);
                 ScreenReaderOutput.SpeakNoRadioConnected(
                     Lexicon.Get("settings.audio.action_toggle_pc_audio"));
                 return;
             }
+            if (PcAudioCheckWasForAnotherRadio(rig)) return;
 
             // Turning it on with nothing to play through is the fresh-install
             // failure this whole track exists to kill. Check before starting,
@@ -506,11 +552,15 @@ namespace JJFlexWpf.Dialogs
             // instead of describing where to find it.
             if (wanted && !ConfirmDevicesBeforeStartingPcAudio())
             {
-                _suppressRadioOutputEvents = true;
-                PcAudioCheck.IsChecked = false;
-                _suppressRadioOutputEvents = false;
-                RefreshPcAudioStatus();
+                RefreshPcAudioOnAudioTab(reload: false);
                 return;
+            }
+            if (wanted)
+            {
+                // The device picker ran the message loop: the radio can have gone, or
+                // been replaced, or come back as a new object, while it was open.
+                rig = PcAudioRig()!;
+                if (PcAudioCheckWasForAnotherRadio(rig)) return;
             }
 
             // What Per-radio settings has pending for this radio, before the save (#694).
@@ -578,6 +628,23 @@ namespace JJFlexWpf.Dialogs
 
             RefreshPcAudioStatus();
             RefreshRadioAudioAdvisory();
+        }
+
+        /// <summary>
+        /// The checkbox was pressed for a radio that is no longer the one connected:
+        /// nothing is turned on, off or saved, the section shows the radio connected
+        /// now, and its status line is said, since the press changed nothing.
+        /// </summary>
+        private bool PcAudioCheckWasForAnotherRadio(FlexBase? rig)
+        {
+            if (PcAudioShownIsConnected(rig)) return false;
+            Tracing.TraceLine(
+                $"Settings: the PC audio checkbox did nothing; the radio shown ({_pcAudioShownSerial ?? "none"}) is no longer the one connected",
+                TraceLevel.Info);
+            RefreshPcAudioOnAudioTab(reload: true);
+            ScreenReaderOutput.Speak(PcAudioStatusText.Text, VerbosityLevel.Critical, true,
+                subject: Radios.Speech.SpeechSubject.PcAudio);
+            return true;
         }
 
         /// <summary>

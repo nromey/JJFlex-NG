@@ -37,10 +37,12 @@ namespace JJFlexWpf.Dialogs
     /// (repair 2, Codex's check B1 to B3). And nothing refreshes while the
     /// port-forward commit or any window this one owns (its confirmation, the
     /// device picker) is open. A deferred change is picked up by the next
-    /// look. The Audio tab and the keyer speed are not refreshed here: the
-    /// keyer refresh rewrites the box and its own snapshot, and the Audio tab
-    /// would take the control in use out from under the operator. Its PC audio
-    /// section shows the radio now current when the tab is next shown (#694).</para>
+    /// look. The keyer speed and the radio's own output levels on the Audio
+    /// tab are not refreshed here: the keyer refresh rewrites the box and its
+    /// own snapshot, and the levels would take the control in use out from
+    /// under the operator. The Audio tab's PC audio section IS refreshed
+    /// (#694): left on the last radio, its checkbox and combo saved the next
+    /// choice to that radio.</para>
     /// </remarks>
     public partial class SettingsDialog
     {
@@ -205,8 +207,9 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
-        /// The Network tab and Radio Setup, refilled for the radio now current,
-        /// keeping port fields the operator has edited.
+        /// The Network tab, Radio Setup and the Audio tab's PC audio section,
+        /// refilled for the radio now current, keeping port fields the operator
+        /// has edited.
         /// </summary>
         private void RefreshForConnectionChange(bool connected)
         {
@@ -228,6 +231,7 @@ namespace JJFlexWpf.Dialogs
             }
             else RefreshNetworkTabFromRig();
             RefreshRadioSetupTab();
+            RefreshPcAudioOnAudioTab(reload: true);
             // A network test still running for the radio Settings has just
             // followed away from cannot show its result (repair 4), so its
             // running words do not stay on either line (repair 6).
