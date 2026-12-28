@@ -221,8 +221,14 @@ public sealed class TxSplitRepairTwoTests
     public void A_key_down_and_the_end_of_a_buffer_racing_for_one_hand_over_settle_it_exactly_once()
     {
         int withdrawnRounds = 0, completedRounds = 0;
-        for (int round = 0; round < 300; round++)
+        // 300 rounds, and then on until each side has won. The hand-over wins only
+        // a few of the 300, and once it won none (#1561). From there the side that
+        // has not won gets a head start that doubles each round, so that only one
+        // that CANNOT win is still without a win at the end.
+        for (int round = 0; round < 300 || (round < 340 && (withdrawnRounds == 0 || completedRounds == 0)); round++)
         {
+            int headStart = round < 300 ? 0 : 100 << Math.Min(round - 300, 12);
+            int oldWaits = withdrawnRounds == 0 ? headStart : 0, keyWaits = completedRounds == 0 ? headStart : 0;
             using var p = new Pair();
             int oldAfterCompletion = 0, freshFedWhileWithdrawn = 0;
             bool stop = false;
@@ -231,7 +237,7 @@ public sealed class TxSplitRepairTwoTests
             var oldThread = new Thread(() =>
             {
                 go.Wait();
-                Thread.SpinWait(round % 13 * 20);
+                Thread.SpinWait(round % 13 * 20 + oldWaits);
                 while (!Volatile.Read(ref stop))
                 {
                     if (!Audio.EnterTxChain(p.Handover, p.Gate, p.OldCb)) { Thread.SpinWait(5); continue; }
@@ -241,7 +247,7 @@ public sealed class TxSplitRepairTwoTests
                 }
             }) { IsBackground = true };
             bool withdrew = false;
-            var keyThread = new Thread(() => { go.Wait(); Thread.SpinWait(round % 11 * 20); withdrew = p.Fresh.WithdrawTakeOver(); }) { IsBackground = true };
+            var keyThread = new Thread(() => { go.Wait(); Thread.SpinWait(round % 11 * 20 + keyWaits); withdrew = p.Fresh.WithdrawTakeOver(); }) { IsBackground = true };
             oldThread.Start(); keyThread.Start(); go.Set();
             Assert.True(keyThread.Join(5000));
             Thread.Sleep(1);

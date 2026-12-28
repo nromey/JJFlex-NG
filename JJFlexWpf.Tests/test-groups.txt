@@ -291,6 +291,8 @@ JJFlexWpf.Tests.SlotTallyTests : noise-engines
 JJFlexWpf.Tests.SoundTimingTests : speech-and-sounds
 JJFlexWpf.Tests.SpecbleachEngineTests : noise-engines
 JJFlexWpf.Tests.SpectralCaptureTests : noise-engines
+JJFlexWpf.Tests.SpeechLeftWaitingOneTests : speech-and-sounds
+JJFlexWpf.Tests.SpeechLeftWaitingTwoTests : speech-and-sounds
 JJFlexWpf.Tests.SplitKeySentenceTests : keys-and-tuning
 JJFlexWpf.Tests.SplitStateSentenceTests : keys-and-tuning
 JJFlexWpf.Tests.StartingDesktopJudgementTests : desk-harness

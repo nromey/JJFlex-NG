@@ -58,8 +58,6 @@ public sealed class BandLayerTests : IDisposable
 
     public void Dispose()
     {
-        // C then B, or C then Home, leaves speech waiting up to 1.2 s, to be said inside a later class (#1561).
-        SpeechStateReset.Now();
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
         try { _station.Dispose(); } catch { }
     }

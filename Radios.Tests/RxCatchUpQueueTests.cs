@@ -364,9 +364,10 @@ namespace Radios.Tests
             Func<bool> active = () => true;
             for (int c = 0; c < 30; c++) { Arrive(Bpc); s.Playback.RenderCallback(s.Q, ref buffer, ref offset, output, false, 2, active); }
             Arrive(30);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int c = 0; c < 200; c++) { Arrive(c % 7 == 0 ? 0 : Bpc); s.Playback.RenderCallback(s.Q, ref buffer, ref offset, output, false, 2, active); }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            long allocated = AllocationCount.CountedWithoutCollections(() =>
+            {
+                for (int c = 0; c < 200; c++) { Arrive(c % 7 == 0 ? 0 : Bpc); s.Playback.RenderCallback(s.Q, ref buffer, ref offset, output, false, 2, active); }
+            });
             long worked = s.Playback.ShifterForTest.TotalRemoved + s.Playback.ShifterForTest.TotalAdded;
             Assert.Equal(0, allocated);
             Assert.True(worked > 0);
