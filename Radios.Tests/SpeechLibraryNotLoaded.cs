@@ -10,8 +10,8 @@ using Xunit.Sdk;
 namespace Radios.Tests
 {
     /// <summary>
-    /// Applied to the whole assembly: the test that loads the real speech library
-    /// fails, by name.
+    /// Applied to the whole assembly: the test during which the real speech library
+    /// appears fails, by name.
     /// </summary>
     /// <remarks>
     /// <para><b>Why (#1512).</b> Once a module called <c>prism.dll</c> is in the
@@ -24,6 +24,13 @@ namespace Radios.Tests
     /// <para>Only the first test to end with it loaded fails: a library cannot be
     /// taken back out, and blaming every later test would bury the one name that
     /// matters.</para>
+    /// <para>Looked at before the test as well as after, because <see cref="After"/>
+    /// runs before the test class is disposed: a load in one test's
+    /// <c>Dispose</c>, or before any test, is only seen by the next one, which did
+    /// not do it. That one still fails, so the run is not green, and says that the
+    /// library was there already and that who loaded it is not known.</para>
+    /// <para>One load goes unseen: in the <c>Dispose</c> of the last test of the run.
+    /// xUnit 2 offers nothing after that short of a test framework of our own.</para>
     /// </remarks>
     [AttributeUsage(AttributeTargets.Assembly)]
     internal sealed class SpeechLibraryNotLoaded : BeforeAfterTestAttribute
@@ -32,11 +39,17 @@ namespace Radios.Tests
 
         private static readonly HashSet<string> s_blamed = new(StringComparer.OrdinalIgnoreCase);
         private readonly string _library;
+        private readonly Func<string, bool> _loaded;
+        private bool _thereBefore;
 
-        public SpeechLibraryNotLoaded() : this(Prism) { }
+        public SpeechLibraryNotLoaded() : this(Prism, Loaded) { }
 
-        /// <summary>For the proof: ask about another library.</summary>
-        internal SpeechLibraryNotLoaded(string library) => _library = library;
+        /// <summary>For the proof: another library, and another way to look for it.</summary>
+        internal SpeechLibraryNotLoaded(string library, Func<string, bool> loaded)
+        {
+            _library = library;
+            _loaded = loaded;
+        }
 
         /// <summary>The test this last looked at, so its wiring can be checked.</summary>
         internal static MethodInfo? LastStarted { get; private set; }
@@ -46,15 +59,22 @@ namespace Radios.Tests
 
         internal static bool Loaded(string library) => GetModuleHandleW(library) != IntPtr.Zero;
 
-        public override void Before(MethodInfo methodUnderTest) => LastStarted = methodUnderTest;
+        public override void Before(MethodInfo methodUnderTest)
+        {
+            LastStarted = methodUnderTest;
+            _thereBefore = _loaded(_library);
+        }
 
         public override void After(MethodInfo methodUnderTest)
         {
-            if (!Loaded(_library)) return;
+            if (!_loaded(_library)) return;
             lock (s_blamed) { if (!s_blamed.Add(_library)) return; }
-            throw new InvalidOperationException(
-                methodUnderTest.DeclaringType?.Name + "." + methodUnderTest.Name + " ended with " + _library
-                + " loaded in the test process. The rest of this run could speak through the operator's screen"
+            string test = methodUnderTest.DeclaringType?.Name + "." + methodUnderTest.Name;
+            throw new InvalidOperationException((_thereBefore
+                ? _library + " was already loaded in the test process when " + test + " began. It was loaded earlier,"
+                  + " by a test's Dispose or before any test ran, and by whom is not known."
+                : _library + " was loaded in the test process while " + test + " ran.")
+                + " The rest of this run could speak through the operator's screen"
                 + " reader. Load a renamed copy, as PrismConfigLayoutTests does.");
         }
     }
