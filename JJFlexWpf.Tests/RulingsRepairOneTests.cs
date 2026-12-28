@@ -8,31 +8,12 @@ using Xunit;
 namespace JJFlexWpf.Tests;
 
 /// <summary>
-/// Sprint 49 Track H2, rulings repair 1: #1177, the Slice menu's plain
-/// "Release Slice" row with the last slice active, and #1149, no allocation a
-/// buffer on the transmit callback path. Pure arithmetic, a source check and an
-/// allocation count; no window, no radio.
+/// Sprint 49 Track H2, rulings repair 1: #1177, the doors that release the
+/// slice you are on, and #1149, no allocation a buffer on the transmit callback
+/// path. A source check and an allocation count; no window, no radio.
 /// </summary>
 public sealed class RulingsRepairOneTests
 {
-    [Fact]
-    public void Releasing_the_active_last_slice_moves_the_active_slice_off_it_first()
-    {
-        NoiseReductionPerChannelTests.AssertWindowless();
-        // Two slices, B (the last) active and transmitting: both move to A.
-        Assert.Equal((0, 0), SliceReleasePlan.Before(1, 2, active: 1, transmit: 1, canTransmit: true));
-        // B active, A transmitting: only the active slice moves.
-        Assert.Equal((0, 0), SliceReleasePlan.Before(1, 2, active: 1, transmit: 0, canTransmit: true));
-        // Four slices, D released while B is active: nothing moves.
-        Assert.Equal((1, 2), SliceReleasePlan.Before(3, 4, active: 1, transmit: 2, canTransmit: true));
-        // No transmit (a receive-only client): the transmit slice is left alone.
-        Assert.Equal((0, 1), SliceReleasePlan.Before(1, 2, active: 1, transmit: 1, canTransmit: false));
-        // Release Active Slice's own case: A released while active goes to B.
-        Assert.Equal((1, 1), SliceReleasePlan.Before(0, 2, active: 0, transmit: 0, canTransmit: true));
-        // Nowhere to move with one slice.
-        Assert.Null(SliceReleasePlan.Before(0, 1, active: 0, transmit: 0, canTransmit: true));
-    }
-
     /// <summary>
     /// #1149: the transmit callback path allocates nothing a buffer. One frame
     /// through the pipeline every producer uses (injection, the conditioner with
@@ -92,19 +73,28 @@ public sealed class RulingsRepairOneTests
     }
 
     [Fact]
-    public void Both_release_rows_move_off_the_slice_through_the_one_plan_before_releasing()
+    public void Every_door_that_releases_the_slice_you_are_on_asks_the_rig_for_all_of_it()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
-        string src = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "NativeMenuBar.cs"));
-        foreach (string row in new[] { "\"Release Slice\"", "\"Release Active Slice\"" })
+        // The Slice menu's own "Release Slice" row is gone (#1431): it let go the last slice, not yours.
+        foreach (var (file, door) in new[]
         {
-            int at = src.IndexOf("AddWired(", src.IndexOf(row, System.StringComparison.Ordinal) - 40, System.StringComparison.Ordinal);
-            int remove = src.IndexOf("rig.RemoveSlice(toRemove)", at, System.StringComparison.Ordinal);
-            Assert.True(at >= 0 && remove > at, row + " not found");
-            string body = src.Substring(at, remove - at);
-            Assert.Contains("MoveOffBeforeRelease(rig, toRemove);", body);
-            // Nothing else in the row writes the active or transmit slice.
-            Assert.DoesNotMatch(new Regex(@"rig\.(RXVFO|TXVFO)\s*="), body);
+            ("NativeMenuBar.cs", "AddWired(selSub, \"Release Active Slice\""),
+            (Path.Combine("Controls", "ScreenFieldsPanel.xaml.cs"), "_releaseSliceButton.Click +="),
+            ("FreqOutHandlers.cs", "private void ReleaseActiveSliceAndAnnounce()"),
+        })
+        {
+            string src = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", file));
+            int at = src.IndexOf(door, System.StringComparison.Ordinal);
+            Assert.True(at > 0, door + " not found");
+            string body = src.Substring(at, 2200);
+            Assert.Matches(@"ig\.ReleaseActiveSlice\(out string \w+\)", body);
+            // What moves where, and what is put back, is the rig's (SliceReleaseDoorsTests).
+            Assert.DoesNotMatch(new Regex(@"ig\.(RXVFO|TXVFO)\s*="), body);
         }
+        // And nobody releases a slice by its position.
+        foreach (string file in Directory.GetFiles(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf"), "*.cs", SearchOption.AllDirectories))
+            if (!file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
+                Assert.DoesNotMatch(@"\.RemoveSlice\(", File.ReadAllText(file));
     }
 }

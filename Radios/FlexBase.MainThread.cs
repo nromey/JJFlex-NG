@@ -290,24 +290,30 @@ namespace Radios
                     stopCW();
                     return;
                 }
-                // Admitted before a drop or a teardown, or on another
-                // connection (#596 N4): dropped, not sent.
-                string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
-                // While an Audio Check holds the transmitter (#1444, repair round
-                // nine): CW asked before the hold is held at its run, silently,
-                // and asked again at the bytes.
-                if (CheckHoldsTransmitterSilently(cwWhat)) return;
-                // Nor under an operator with no callsign (#1477), asked again at
-                // the bytes. The stop above is never asked.
-                if (HeldForNoCallsignSilently(cwWhat)) return;
-                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
-                {
-                    if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
-                    else sendCWString(cwt.Text);
-                }, () => NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy());
+                try { RunQueuedCw(cwt); }
+                finally { CwSendLeftTheQueue(); }
             }
             // A raw char item (sent without an admission check) is no longer
             // accepted: characters are admitted cwText items (integration fix).
+        }
+
+        private void RunQueuedCw(cwText cwt)
+        {
+            // Admitted before a drop or a teardown, or on another
+            // connection (#596 N4): dropped, not sent.
+            string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
+            // While an Audio Check holds the transmitter (#1444, repair round
+            // nine): CW asked before the hold is held at its run, silently,
+            // and asked again at the bytes.
+            if (CheckHoldsTransmitterSilently(cwWhat)) return;
+            // Nor under an operator with no callsign (#1477), asked again at
+            // the bytes. The stop above is never asked.
+            if (HeldForNoCallsignSilently(cwWhat)) return;
+            SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
+            {
+                if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
+                else sendCWString(cwt.Text);
+            }, () => NoCallsignForQueuedKeyWhy() ?? CheckHoldingTransmitterWhy());
         }
 
         /// <summary>
@@ -944,6 +950,7 @@ namespace Radios
                 written = false;
             }
             if (written) System.Threading.Interlocked.Increment(ref _cwSends);
+            if (written) NoteCwSending();
             // A CW send keys our transmitter by its own road: written, it
             // replaces an early zero's watch as a key ON does (#1452 repair
             // round 6, Codex's stranded recheck 5).

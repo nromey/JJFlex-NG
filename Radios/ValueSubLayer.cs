@@ -1962,12 +1962,22 @@ namespace Radios
         /// <summary>Switch the active group and announce it.</summary>
         public void SwitchGroup(string group)
         {
-            if (!_live) return;
+            string said = SwitchGroupUnsaid(group);
+            if (said.Length > 0) EmitSay(said);
+        }
+
+        /// <summary>
+        /// Switch the active group and hand back what it would have announced,
+        /// for a host whose own sentence comes first (the slice jump, #1575).
+        /// </summary>
+        public string SwitchGroupUnsaid(string group)
+        {
+            if (!_live) return "";
             _group = group;
             _addressed = null;
             Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): group " + group, TraceLevel.Info);
             if (_current != null && !InGroup(_current)) _current = null;
-            if (_def.DescribeGroup != null) EmitSay(_def.DescribeGroup(group));
+            return _def.DescribeGroup?.Invoke(group) ?? "";
         }
 
         /// <summary>
@@ -2141,7 +2151,19 @@ namespace Radios
         /// </summary>
         public void Rebind(Func<ValueTarget, bool> affected)
         {
-            if (!_live) return;
+            string said = RebindUnsaid(affected);
+            if (said.Length > 0) EmitAnswer(said, SubjectOf(_current!));
+        }
+
+        /// <summary>
+        /// <see cref="Rebind"/>, handing back what it would have announced
+        /// (empty when the current target was not affected), for a host whose
+        /// own sentence comes first (the slice jump, #1575).
+        /// </summary>
+        public string RebindUnsaid(Func<ValueTarget, bool> affected)
+        {
+            string said = "";
+            if (!_live) return said;
             foreach (var s in _slots.Where(s => affected(s.Def)).ToList())
             {
                 s.Seeded = false;
@@ -2150,9 +2172,10 @@ namespace Radios
                 if (s == _current)
                 {
                     EnsureSeeded(s);
-                    EmitAnswer(DescribeSelection(s), SubjectOf(s));
+                    said = DescribeSelection(s);
                 }
             }
+            return said;
         }
 
         // ────────────────────────────────────────────────────────────────

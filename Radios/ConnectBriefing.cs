@@ -23,6 +23,8 @@ namespace Radios
         ProfileStewardship = 0,
         /// <summary>The radio's mic-profile selection: repaired, or empty and warned about.</summary>
         MicProfileOnRadio = 1,
+        /// <summary>A system-wide key was left to the program that already has it.</summary>
+        SystemWideKeyLeft = 5,
         /// <summary>What the per-radio PC audio policy did.</summary>
         PcAudio = 2,
         /// <summary>Instrumentation running that the operator cannot see.</summary>
@@ -61,6 +63,16 @@ namespace Radios
 
         /// <summary>The warning alarm earcon precedes this fact when it is spoken.</summary>
         public bool Alarm { get; }
+
+        /// <summary>
+        /// Set for a fact that belongs to the program and not to the radio
+        /// (#1578): a radio that goes away, or another one chosen, does not
+        /// clear it, and it waits until it has been said once. Asked just
+        /// before it is said for the sentence as it stands then; null when
+        /// there is nothing to say any more. Never set for anything about a
+        /// radio.
+        /// </summary>
+        public Func<string?>? OfTheProgram { get; init; }
 
         /// <summary>
         /// Where the fact came from, so the speech trace keeps naming the
@@ -312,8 +324,9 @@ namespace Radios
             {
                 _inFlight = true;
                 _radioChosen = true;
-                _facts.Clear();
+                ForgetTheRadiosFactsLocked();
                 _reference.Clear();
+                _reference.AddRange(_facts.Select(f => f.Full));
             }
             Tracing.TraceLine("ConnectBriefing: radio chosen — collecting facts until settle", System.Diagnostics.TraceLevel.Info);
         }
@@ -335,7 +348,7 @@ namespace Radios
                 if (_inFlight)
                 {
                     _radioChosen = false;
-                    _facts.Clear();
+                    ForgetTheRadiosFactsLocked();
                 }
             }
 
@@ -391,10 +404,11 @@ namespace Radios
                 _inFlight = false;
                 arrival = _heldArrival;
                 _heldArrival = null;
-                _facts.Clear();
+                ForgetTheRadiosFactsLocked();
             }
             Tracing.TraceLine("ConnectBriefing: flow ended with no radio — Home is settled", System.Diagnostics.TraceLevel.Info);
             if (arrival != null) EmitAsserting(arrival.Value);
+            SayProgramFactsWaiting();
         }
 
         // ── The facts ───────────────────────────────────────────────────
@@ -411,7 +425,9 @@ namespace Radios
             if (fact == null) throw new ArgumentNullException(nameof(fact));
             lock (_gate)
             {
-                if (_inFlight && _radioChosen)
+                // A program fact also waits behind Home's arrival, held or waiting
+                // for the operator to come back (#1578).
+                if (_inFlight && _radioChosen || fact.OfTheProgram != null && (_inFlight || _carried != null))
                 {
                     // One verdict per kind: a later verdict on the same
                     // subject replaces an earlier one, the way the ledger
@@ -433,7 +449,44 @@ namespace Radios
                 $"ConnectBriefing: {fact.Kind} arrived with no connect in flight — spoken in full now",
                 System.Diagnostics.TraceLevel.Info);
             if (fact.Alarm) _alarm();
-            EmitAsserting(Utterance(fact.Full, fact));
+            Say(fact, fact.Full);
+        }
+
+        /// <summary>What is known of a radio that is gone, or not yet chosen, goes. The program's own facts stay until said.</summary>
+        private void ForgetTheRadiosFactsLocked() => _facts.RemoveAll(f => f.OfTheProgram == null);
+
+        /// <summary>
+        /// Home is settled: the program's facts still waiting are said, behind
+        /// its arrival. Not while a cancelled connect's ending waits for the
+        /// operator, who may be in another program: the landing that says it
+        /// says these after it.
+        /// </summary>
+        private void SayProgramFactsWaiting()
+        {
+            ConnectFact[] waiting;
+            lock (_gate)
+            {
+                if (_inFlight || _carried != null) return;
+                waiting = _facts.Where(f => f.OfTheProgram != null).OrderBy(f => (int)f.Kind).ToArray();
+                _facts.RemoveAll(f => f.OfTheProgram != null);
+            }
+            foreach (var fact in waiting) Say(fact, fact.Full);
+        }
+
+        private void Say(ConnectFact fact, string text)
+        {
+            if (SentenceNow(fact, text) is { } now) EmitAsserting(Utterance(now, fact), aboutTheRadio: fact.OfTheProgram == null);
+        }
+
+        private static string? SentenceNow(ConnectFact fact, string text)
+        {
+            if (fact.OfTheProgram == null) return text;
+            try { return fact.OfTheProgram(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("ConnectBriefing: asking for a program fact's sentence failed: " + ex.Message, System.Diagnostics.TraceLevel.Error);
+                return text;
+            }
         }
 
         // ── Home ────────────────────────────────────────────────────────
@@ -707,6 +760,7 @@ namespace Radios
             Tracing.TraceLine($"ConnectBriefing: saying the carried '{said.Text}' {by}",
                 System.Diagnostics.TraceLevel.Info);
             EmitAsserting(said);
+            SayProgramFactsWaiting();
             carried.Behind?.Invoke();
             return true;
         }
@@ -824,6 +878,7 @@ namespace Radios
             if (string.IsNullOrEmpty(lead)) throw new ArgumentException("The settle needs its lead sentence.", nameof(lead));
 
             var emitted = new List<BriefingUtterance>();
+            var ofTheProgram = new HashSet<BriefingUtterance>();
             bool alarm = false;
             BriefingUtterance? arrival;
             CarriedEnding? staleCarried;
@@ -836,8 +891,10 @@ namespace Radios
                 foreach (var fact in _facts.OrderBy(f => (int)f.Kind))
                 {
                     if (fact.Brief == null) continue;
+                    if (SentenceNow(fact, fact.Brief) is not { } sentence) continue;
                     if (fact.Alarm) alarm = true;
-                    emitted.Add(Utterance(fact.Brief, fact));
+                    emitted.Add(Utterance(sentence, fact));
+                    if (fact.OfTheProgram != null) ofTheProgram.Add(emitted[^1]);
                 }
 
                 if (censusFull != null)
@@ -869,7 +926,7 @@ namespace Radios
                 System.Diagnostics.TraceLevel.Info);
 
             if (alarm) _alarm();
-            foreach (var u in emitted) EmitAsserting(u);
+            foreach (var u in emitted) EmitAsserting(u, aboutTheRadio: !ofTheProgram.Contains(u));
             if (arrival != null)
             {
                 EmitAsserting(arrival.Value);
@@ -884,9 +941,10 @@ namespace Radios
         /// that connection ends, and the only list that cannot drift from what
         /// was actually said is one built at the moment of saying it.
         /// </summary>
-        private void EmitAsserting(BriefingUtterance u)
+        /// <param name="aboutTheRadio">False for a program fact: a radio going away does not make it untrue, so it is not retired then.</param>
+        private void EmitAsserting(BriefingUtterance u, bool aboutTheRadio = true)
         {
-            lock (_gate) { if (!string.IsNullOrEmpty(u.Subject)) _asserted.Add(u.Subject); }
+            lock (_gate) { if (aboutTheRadio && !string.IsNullOrEmpty(u.Subject)) _asserted.Add(u.Subject); }
             _emit(u);
             var emitted = Emitted;
             if (emitted == null) return;

@@ -159,6 +159,15 @@ public class FreqOutHandlers
             subject: Radios.Speech.SpeechSubject.Split);
 
     /// <summary>
+    /// Whether the answer to a key on the slice fields interrupts, as the slice
+    /// letters' does (#1049). Queued, the answer was withdrawn with the sentence
+    /// the key press had just cut short, and nothing was said. While the radio
+    /// transmits or tunes, or is about to, it still queues, so no transmit
+    /// warning is cut by a key that did not cut one before.
+    /// </summary>
+    private bool SliceKeyInterrupts => Rig is { TransmittingOrAboutTo: false };
+
+    /// <summary>
     /// Toggle frequency readout on/off (Ctrl+Shift+F global hotkey).
     /// When off, Up/Down tuning doesn't auto-speak the new frequency.
     /// </summary>
@@ -1533,7 +1542,7 @@ public class FreqOutHandlers
                 : "";
             string arrived = Lexicon.Get("settings.slice.with_detail",
                 ("letter", letter), ("freqSuffix", freqSuffix), ("ownerSuffix", ownerSuffix));
-            SaySlice(Rig.IsSplit ? SliceSentence.WithSplit(Rig, arrived + ".") : arrived, interrupt: false);
+            SaySlice(Rig.IsSplit ? SliceSentence.WithSplit(Rig, arrived + ".") : arrived, SliceKeyInterrupts);
         }
         else
         {
@@ -1612,7 +1621,7 @@ public class FreqOutHandlers
                 break;
             case 'M':
                 // Toggle mute on current slice — same property as menu checkmark
-                ToggleSliceMuteAndAnnounce(interrupt: false);
+                ToggleSliceMuteAndAnnounce(SliceKeyInterrupts);
                 e.Handled = true;
                 break;
             case 'T':
@@ -1621,7 +1630,7 @@ public class FreqOutHandlers
                     // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
                     bool wasSplit = Rig.IsSplit;
                     if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
-                        SaySlice(SliceSentence.Transmit(Rig, wasSplit), interrupt: false);
+                        SaySlice(SliceSentence.Transmit(Rig, wasSplit), SliceKeyInterrupts);
                 }
                 e.Handled = true;
                 break;
@@ -1635,7 +1644,7 @@ public class FreqOutHandlers
                     Rig.RXVFO = vfo;
                     // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
                     if (!(Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo)))
-                        SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), interrupt: false);
+                        SaySlice(SliceSentence.Transmit(Rig, wasSplit, transceive: true), SliceKeyInterrupts);
                 }
                 e.Handled = true;
                 break;
@@ -1699,7 +1708,7 @@ public class FreqOutHandlers
                         {
                             Rig.SetVFOPan(vfo, FlexBase.MinPan);
                             Radios.ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.pan.left"), VerbosityLevel.Terse);
+                                Lexicon.Get("settings.pan.left"), VerbosityLevel.Terse, SliceKeyInterrupts);
                         }
                         e.Handled = true;
                         break;
@@ -1708,7 +1717,7 @@ public class FreqOutHandlers
                         {
                             Rig.SetVFOPan(vfo, (FlexBase.MaxPan - FlexBase.MinPan) / 2);
                             Radios.ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.pan.center"), VerbosityLevel.Terse);
+                                Lexicon.Get("settings.pan.center"), VerbosityLevel.Terse, SliceKeyInterrupts);
                         }
                         e.Handled = true;
                         break;
@@ -1717,7 +1726,7 @@ public class FreqOutHandlers
                         {
                             Rig.SetVFOPan(vfo, FlexBase.MaxPan);
                             Radios.ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.pan.right"), VerbosityLevel.Terse);
+                                Lexicon.Get("settings.pan.right"), VerbosityLevel.Terse, SliceKeyInterrupts);
                         }
                         e.Handled = true;
                         break;
@@ -1732,7 +1741,7 @@ public class FreqOutHandlers
                     if (Rig.ValidVFO(target))
                     {
                         Rig.RXVFO = target;
-                        SaySlice(SliceSentence.Active(Rig), interrupt: false);
+                        SaySlice(SliceSentence.Active(Rig), SliceKeyInterrupts);
                     }
                     else if (target < 8)
                     {
@@ -1784,7 +1793,7 @@ public class FreqOutHandlers
         int newVal = Math.Clamp(current + delta, FlexBase.MinPan, FlexBase.MaxPan);
         Rig.SetVFOPan(vfo, newVal);
         Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.pan.level", ("level", newVal)), VerbosityLevel.Terse);
+            Lexicon.Get("settings.pan.level", ("level", newVal)), VerbosityLevel.Terse, SliceKeyInterrupts);
     }
 
     /// <summary>
@@ -3069,7 +3078,6 @@ public class FreqOutHandlers
     private void ReleaseActiveSliceAndAnnounce()
     {
         if (Rig == null) return;
-        int vfo = Rig.RXVFO;
         if (Rig.MyNumSlices <= 1)
         {
             Radios.ScreenReaderOutput.Speak(
@@ -3077,36 +3085,22 @@ public class FreqOutHandlers
             return;
         }
 
-        int toRemove = vfo;
         int countBefore = Rig.MyNumSlices;
-        string removedLetter = Rig.VFOToLetter(toRemove);
-        // Find another slice to switch to
-        int switchTo = -1;
-        for (int i = 0; i < countBefore; i++)
-        {
-            if (i != toRemove)
-            {
-                switchTo = i;
-                break;
-            }
-        }
-        if (switchTo < 0) return;
-
         bool wasSplit = Rig.IsSplit;
-        // Move TX away from the slice being removed if needed
-        if (Rig.CanTransmit && toRemove == Rig.TXVFO)
-            Rig.TXVFO = switchTo;
-        Rig.RXVFO = switchTo;
-        if (Rig.RemoveSlice(toRemove))
+        var answer = Rig.ReleaseActiveSlice(out string removedLetter);
+        if (answer == SliceReleaseAnswer.Asked)
         {
             Radios.ScreenReaderOutput.Speak(
                 SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
                     ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
                 VerbosityLevel.Terse, true);
         }
+        else if (answer == SliceReleaseAnswer.WhileTransmitting)
+        {
+            FlexBase.SayReleaseRefusedWhileTransmitting();
+        }
         else
         {
-            Rig.RXVFO = toRemove; // revert
             Radios.ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, true);
         }
@@ -3122,6 +3116,7 @@ public class FreqOutHandlers
                 Lexicon.Get("settings.slice.only_one_active"), VerbosityLevel.Terse, interrupt: true);
             return;
         }
+        if (Rig.ReleasingExtrasWouldHitTransmit) { FlexBase.SayReleaseRefusedWhileTransmitting(); return; }
         bool wasSplit = Rig.IsSplit;
         if (Rig.ReleaseAllExtraSlices())
         {
@@ -3295,7 +3290,7 @@ public class FreqOutHandlers
         // the only thing keeping Shift+M (mute all) out of this branch.
         if (key == Key.Space || (ch == 'M' && Keyboard.Modifiers == ModifierKeys.None))
         {
-            ToggleSliceMuteAndAnnounce(interrupt: false);
+            ToggleSliceMuteAndAnnounce(SliceKeyInterrupts);
             e.Handled = true;
         }
 

@@ -9779,6 +9779,8 @@ namespace Radios
         {
             Tracing.TraceLine("charSent:" + id, TraceLevel.Info);
             if (firstCharID == -1) firstCharID = id;
+            // The radio reports any station's; only ours keeps ours going.
+            if (_cwSentThisConnection) NoteCwSending();
         }
 
         // ── S-meter units: one switch, remembered per radio (#337) ──
@@ -10458,30 +10460,34 @@ namespace Radios
         public int TXVFO
         {
             get { return _TXVFO; }
-            set
+            set { SetTransmitVFO(value, null); }
+        }
+
+        /// <param name="forRelease">The release this move is for, which asks again as it is sent (#1431).</param>
+        private void SetTransmitVFO(int value, TransmitMoveForRelease forRelease)
+        {
+            if (_TXVFO != value)
             {
-                if (_TXVFO != value)
+                // While an Audio Check holds the transmitter, moving the
+                // transmit slice is refused before anything records it
+                // (#1444, repair round eight).
+                if (ValidVFO(value) && VFOToSlice(value) is Slice moving
+                    && RefusedWhileCheckHolds("transmit-slice",
+                        new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
+                    return;
+                _TXVFO = value;
+                if (ValidVFO(value))
                 {
-                    // While an Audio Check holds the transmitter, moving the
-                    // transmit slice is refused before anything records it
-                    // (#1444, repair round eight).
-                    if (ValidVFO(value) && VFOToSlice(value) is Slice moving
-                        && RefusedWhileCheckHolds("transmit-slice",
-                            new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
-                        return;
-                    _TXVFO = value;
-                    if (ValidVFO(value))
-                    {
-                        // Capture at set time — see RXVFO. The old raw
-                        // mySlices[value] inside the lambda resolved the
-                        // position at queue-execution time, which could be a
-                        // different slice (or out of range) after churn.
-                        Slice s = VFOToSlice(value);
-                        // Through the one designation path (#1444, repair round
-                        // six): pending from now, noticed as it is sent.
-                        if (s != null) QueueTransmitDesignation(s, true, "the transmit slice designation");
-                        //await(() => { return (_TXVFO == value); }, 1000);
-                    }
+                    // Capture at set time — see RXVFO. The old raw
+                    // mySlices[value] inside the lambda resolved the
+                    // position at queue-execution time, which could be a
+                    // different slice (or out of range) after churn.
+                    Slice s = VFOToSlice(value);
+                    // Through the one designation path (#1444, repair round
+                    // six): pending from now, noticed as it is sent.
+                    if (s != null) QueueTransmitDesignationUnless(s, true, "the transmit slice designation",
+                        forRelease == null ? null : () => TransmitMoveRefusedAtItsRun(forRelease, s));
+                    //await(() => { return (_TXVFO == value); }, 1000);
                 }
             }
         }
@@ -10557,14 +10563,7 @@ namespace Radios
         public void SetVFOAudio(int v, bool on)
         {
             Tracing.TraceLine("SetVFOAudio:" + v + ' ' + on.ToString(), TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.Mute = !on;
-                }
-            }), "Mute");
+            EnqueueForSlice(v, s => s.Mute = !on, "Mute");
         }
 
         /// <summary>
@@ -10593,14 +10592,7 @@ namespace Radios
         public void SetVFOPan(int v, int pan)
         {
             Tracing.TraceLine("SetVFOPan:" + v + ' ' + pan, TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.AudioPan = pan;
-                }
-            }), "AudioPan");
+            EnqueueForSlice(v, s => s.AudioPan = pan, "AudioPan");
         }
 
         /// <summary>
@@ -10629,14 +10621,7 @@ namespace Radios
         public void SetVFOGain(int v, int gain)
         {
             Tracing.TraceLine("SetVFOGain:" + v + ' ' + gain, TraceLevel.Info);
-            q.Enqueue((FunctionDel)(() =>
-            {
-                lock (mySlices)
-                {
-                    Slice s = VFOToSlice(v);
-                    if (s != null) s.AudioGain = gain;
-                }
-            }), "AudioGain");
+            EnqueueForSlice(v, s => s.AudioGain = gain, "AudioGain");
         }
 
         // Can't add/remove VFOs during this.
@@ -11227,13 +11212,18 @@ namespace Radios
         /// loop, and not at all if the write never runs.
         /// </summary>
         public void SetFilter(int low, int high, Action<FilterApplied> applied)
+            => SetFilterOf(() => theRadio?.ActiveSlice, low, high, applied);
+
+        /// <param name="sliceNow">The slice to write, asked now and again as the queue runs. Null when it is gone.</param>
+        private void SetFilterOf(Func<Slice> sliceNow, int low, int high, Action<FilterApplied> applied)
         {
             // A write that cannot run says so (round eight, Codex F3): no
             // slice, or a command loop that is not running (the queue would
             // drop the write), used to end in silence.
-            if (!HasActiveSlice || !q.MainLoop)
+            var asked = sliceNow();
+            if (asked == null || !q.MainLoop)
             {
-                Refuse(applied, FilterApplied.Refused(theRadio?.ActiveSlice?.DemodMode ?? "", low, high, FilterLow, FilterHigh), "SetFilter");
+                Refuse(applied, FilterApplied.Refused(asked?.DemodMode ?? "", low, high, asked?.FilterLow ?? 0, asked?.FilterHigh ?? 0), "SetFilter");
                 return;
             }
             NoteOperatorChangedRadioSetting("SetFilter");
@@ -11242,7 +11232,7 @@ namespace Radios
             object requestConnection = requestRadio?.CurrentCommandConnection;
             q.Enqueue((FunctionDel)(() =>
             {
-                var slice = theRadio?.ActiveSlice;
+                var slice = sliceNow();
                 if (slice == null)
                 {
                     Refuse(applied, FilterApplied.Refused("", low, high, low, high), "SetFilter (slice gone at the write)");
@@ -11294,11 +11284,14 @@ namespace Radios
             => ApplyFilterPreset(preset, mode, (said, _) => say?.Invoke(said));
 
         /// <summary>As above, handing the caller the result too, so a delayed speaker can check it is still true.</summary>
-        public void ApplyFilterPreset(FilterPreset preset, string mode, Action<string, FilterApplied> say)
+        /// <param name="vfo">The slice it is for; the active one when not given (<see cref="SetVFOFilter"/>).</param>
+        public void ApplyFilterPreset(FilterPreset preset, string mode, Action<string, FilterApplied> say, int? vfo = null)
         {
             var (low, high) = FilterPresets.MirrorForMode(mode ?? "USB", preset.Low, preset.High);
-            SetFilter(low, high, applied =>
-                say?.Invoke(preset.SayApplied(applied, ScreenReaderOutput.CurrentVerbosity), applied));
+            void Said(FilterApplied applied) =>
+                say?.Invoke(preset.SayApplied(applied, ScreenReaderOutput.CurrentVerbosity), applied);
+            if (vfo is int v) SetVFOFilter(v, low, high, Said);
+            else SetFilter(low, high, Said);
         }
 
 #if zero
@@ -12034,7 +12027,15 @@ namespace Radios
             // If TX is on a different slice from RX, move TX to the kept slice
             // so the old TX slice can be released along with the other extras.
             // The user ends up with a single-slice transceive configuration.
-            if (CanTransmit && (VFOToSlice(TXVFO) != keep)) TXVFO = SliceToVFO(keep);
+            // Never in, or just before, an over (#1431): nothing is changed then.
+            if (ReleasingExtrasWouldHitTransmit) return false;
+            Slice transmits = CanTransmit ? VFOToSlice(TXVFO) : null;
+            TransmitMoveForRelease move = null;
+            if (CanTransmit && transmits != keep)
+            {
+                if (transmits == null) TXVFO = SliceToVFO(keep);
+                else move = MoveTransmitForRelease(transmits, keep);
+            }
 
             // Snapshot the extras, then release each by object so no list
             // shift can retarget a removal.
@@ -12049,7 +12050,7 @@ namespace Radios
             bool released = false;
             foreach (Slice s in extras)
             {
-                if (RemoveSlice(s)) released = true;
+                if (RemoveSlice(s, s == transmits ? move : null)) released = true;
             }
             return released;
         }
@@ -15390,7 +15391,7 @@ namespace Radios
                     // The queue's own answer is returned (#1364, repair round
                     // 1): a queue that has stopped accepting work refuses, and
                     // the message key must not then say "Sending".
-                    return q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
+                    return EnqueueCw(new cwText(str), "SendCW");
                 }
             }
             return true;
@@ -15425,7 +15426,7 @@ namespace Radios
                 // A character carries its connection's work generation too
                 // (#596 N4), so it rides the queue as a one-character item.
                 // The queue's answer is returned, as the string form's is.
-                return q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
+                return EnqueueCw(new cwText(c.ToString()) { IsChar = true }, null);
             }
             return true;
         }

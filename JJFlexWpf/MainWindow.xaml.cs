@@ -385,7 +385,7 @@ public partial class MainWindow : UserControl
             SystemWideKeys.LeaderHelpLetGo = KeyCommands.SystemWideLeaderHelpLetGo;
             Dialogs.SystemWideKeysDialog.InAppConflictsSource =
                 key => KeyCommandsRef?.DescribeBindingsOf(key) ?? Array.Empty<string>();
-            SystemWideKeys.Install(systemWide.ToKeySet(), Dispatcher);
+            SystemWideKeys.Install(SystemWideKeys.LeaveTakenKeys(systemWide.ToKeySet(), HotkeyOwnershipProbe.Probe), Dispatcher);
             SystemWideKeys.HoldKeysForLayerWindow();
         }
         catch (Exception ex)
@@ -767,13 +767,33 @@ public partial class MainWindow : UserControl
     private bool RequestWelcomeArrival(string message, string? runningNotice)
     {
         // Read again when it is said: the recording may have ended or begun by then.
-        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn)) return false;
+        if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn))
+        {
+            NoteSystemWideKeysLeft();   // waits with it, and outlives it if it is never said (#1578)
+            return false;
+        }
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
+        NoteSystemWideKeysLeft();
         return admitted;
     }
 
     private static void NoteInstrumentationOnReturn() => NoteRunningInstrumentation(ReadRunningNotice());
+
+    /// <summary>
+    /// A system-wide key left to another program at start is said behind
+    /// Home's arrival, once a launch (#1578). Critical, because the key will
+    /// do nothing for us and nothing else would say so. It belongs to the
+    /// program, so a connect that fails or another radio chosen does not lose
+    /// it, and it is not said for a key the operator has changed by then.
+    /// </summary>
+    private static void NoteSystemWideKeysLeft()
+    {
+        if (SystemWideKeys.TakeLeftNotice() is not { } left) return;
+        Radios.ConnectBriefing.Current.Note(new Radios.ConnectFact(
+            Radios.ConnectFactKind.SystemWideKeyLeft, left, left,
+            Radios.VerbosityLevel.Critical, Radios.Speech.SpeechSubject.SystemWideKeyLeft) { OfTheProgram = SystemWideKeys.LeftNotice });
+    }
 
     private static string? ReadRunningNotice()
     {
@@ -2096,11 +2116,11 @@ public partial class MainWindow : UserControl
     /// Home has no radio: start the countdown to the rescue page.
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
-    /// point where Home becomes a no-radio Home however the radio went away —
-    /// operator disconnect, unexpected drop, or a failed reconnect. One rule
-    /// for all three, because from Home's point of view they are the same
-    /// state, and two descriptions of "no radio" is the whole reason this work
-    /// exists.</para>
+    /// point where Home becomes a no-radio Home once its radio is closed.
+    /// A failed connect waits here, and so does any close that is not the
+    /// operator's own Disconnect. A connection that falls on its own does not
+    /// come here today. His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
+    /// <see cref="DisconnectForOperator"/>.</para>
     /// </summary>
     private void BeginRescueCountdown()
     {
@@ -2117,6 +2137,70 @@ public partial class MainWindow : UserControl
         Tracing.TraceLine(
             $"Rescue Home: no radio on Home — rescue page in {RescueGracePeriod.TotalMinutes} minutes unless one arrives",
             TraceLevel.Info);
+    }
+
+    /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
+    private bool _operatorDisconnecting;
+
+    /// <summary>The operator's own Disconnect has let go of the radio's events, so a teardown that fails owes them back.</summary>
+    private bool _radioEventsLetGo;
+
+    /// <summary>
+    /// The operator's own Disconnect: close the radio, then offer a connection
+    /// at once instead of after <see cref="RescueGracePeriod"/> (#1337, ruled
+    /// by Noel 2026-12-07, J6). The wait is for a radio that may come back by
+    /// itself; one he let go will not.
+    /// </summary>
+    /// <remarks>
+    /// Only the Radio menu's Disconnect comes this way. Choosing another radio,
+    /// a failed connect and closing the program close the radio without it, so
+    /// none of them shows the page between two radios.
+    /// </remarks>
+    public void DisconnectForOperator()
+    {
+        // Read first: a field group with the focus is hidden on the way, and
+        // WPF may have let the focus go by the time the page is up.
+        bool homeHadFocus = IsKeyboardFocusWithin;
+        bool pageWasUp = _rescueMode;
+        bool wasPowered = _radioPowerOn;
+        _radioEventsLetGo = false;
+        _operatorDisconnecting = true;
+        try
+        {
+            CloseRadioCallback?.Invoke();
+            EnterRescueMode("");
+        }
+        finally
+        {
+            _operatorDisconnecting = false;
+            // The teardown failed before the page was up. The countdown only
+            // counts for a radio that has gone; its tick checks.
+            if (!_rescueMode)
+            {
+                BeginRescueCountdown();
+                if (RigControl?.IsConnected == true) RadioStayed(wasPowered);
+            }
+        }
+        if (homeHadFocus && !pageWasUp && !IsKeyboardFocusWithin && !AnotherOwnWindowHasForeground())
+            FocusRescuePage();
+    }
+
+    /// <summary>
+    /// The teardown failed with the radio still connected (#1337): what keys it
+    /// and what releases it come back together, by the rules a connect uses.
+    /// Nothing is said, and the rest of Home stays as the teardown left it.
+    /// </summary>
+    private void RadioStayed(bool wasPowered)
+    {
+        Tracing.TraceLine("Disconnect: the teardown failed and the radio is still connected; its buttons and events are back",
+            TraceLevel.Error);
+        if (_radioEventsLetGo)
+        {
+            SubscribeToRadio();
+            if (wasPowered) SubscribeToPoweredRadio();
+        }
+        _radioPowerOn = wasPowered;
+        ConfigureVariableControls();
     }
 
     private void CancelRescueCountdown()
@@ -2159,10 +2243,11 @@ public partial class MainWindow : UserControl
     {
         if (_rescueMode || RigControl != null) return;
         _rescueMode = true;
-        _rescueReason = "mid-session: " + lead;
-        Tracing.TraceLine($"Rescue Home: entering mid-session — {lead}", TraceLevel.Info);
+        _rescueReason = "mid-session: " + (lead.Length == 0 ? "the operator disconnected" : lead);
+        Tracing.TraceLine("Rescue Home: entering " + _rescueReason, TraceLevel.Info);
 
-        RescuePanel.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, lead + " " + RescuePanelBaseName);
+        RescuePanel.SetValue(System.Windows.Automation.AutomationProperties.NameProperty,
+            lead.Length == 0 ? RescuePanelBaseName : lead + " " + RescuePanelBaseName);
         RescuePanel.GotKeyboardFocus -= RescuePanel_GotKeyboardFocus;
         RescuePanel.GotKeyboardFocus += RescuePanel_GotKeyboardFocus;
 
@@ -3339,6 +3424,10 @@ public partial class MainWindow : UserControl
         var rawKey = e.Key == Key.System ? e.SystemKey : e.Key;
         // Any key outlives a pending late reply (#1117, repair round 3).
         NoteOperatorKey();
+        // Before any key the window takes itself, a number half typed in a
+        // value field goes (#1574). An Escape taken here drops it too, in the
+        // field, after the unkeying or stopping it came for.
+        Controls.ValueFieldControl.BeforeAWindowActsOn(e);
         if (KeyCommands.AValueLayerIsLive && KeyCommandsRef?.StopLayerTune(WpfKeyConverter.ToWinFormsKeys(e)) == true)
         {
             e.Handled = true;
@@ -3572,9 +3661,11 @@ public partial class MainWindow : UserControl
         // second special case: is a number pending on the focused slice-row
         // field, the Offset field's size or a Frequency field entry (#1414's
         // second blocker was this same gate missed for the Frequency field).
+        // And a number waiting in a value field (#1574): it reaches that field.
         if (rawKey == Key.Escape && Keyboard.Modifiers == ModifierKeys.None &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin) &&
             !(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.SliceRowEntryPending == true) &&
+            !Controls.ValueFieldControl.ANumberIsWaiting &&
             FieldsPanel.TryCloseExpandedGroups())
         {
             e.Handled = true;
@@ -4636,7 +4727,6 @@ public partial class MainWindow : UserControl
     {
         HideDisconnectedRecorderStop();
         if (RigControl == null) return;
-        WatchConnection(RigControl);
 
         // Sprint 42 Track D (#395): a connect is genuinely starting — this is
         // the one call every path makes before Start(), including auto-connect
@@ -4647,9 +4737,42 @@ public partial class MainWindow : UserControl
         // collecting this radio's facts for the composed statement.
         Radios.ConnectBriefing.Current.RadioChosen();
 
+        SubscribeToRadio();
+    }
+
+    /// <summary>
+    /// What the window listens to from the moment a radio is chosen.
+    /// <see cref="UnwireRadioEvents"/> lets it go again.
+    /// </summary>
+    private void SubscribeToRadio()
+    {
+        if (RigControl == null) return;
+        WatchConnection(RigControl);
         RigControl.PowerStatus += PowerStatusHandler;
         RigControl.NoSliceError += NoSliceErrorHandler;
         RigControl.FeatureLicenseChanged += FeatureLicenseChangedHandler;
+    }
+
+    /// <summary>
+    /// What the window listens to while the radio is on, the reports that end
+    /// a transmission among them.
+    /// </summary>
+    private void SubscribeToPoweredRadio()
+    {
+        if (RigControl == null) return;
+        WireDropHandler(RigControl);
+        RigControl.TransmitChange += TransmitChangeHandler;
+        RigControl.TransmitChange += TuneReminderTransmitEdge;
+        // The radio's own refusal warning, when spoken, gets the tune
+        // refusal's error tone (#1419). A property, so no unwiring is owed.
+        RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
+        RigControl.TuneCarrierFell += TuneCarrierFellHandler;
+        RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
+        RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+        RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+        RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
+        RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
+        RigControl.ConnectedEvent += ConnectedEventHandler;
     }
 
     /// <summary>
@@ -5183,6 +5306,7 @@ public partial class MainWindow : UserControl
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
         UnwireDropHandler();
+        _radioEventsLetGo = true;
         _powerOffCauses.Boundary();   // #564: this connection's teardown is complete
 
         FreqOut.Clear();
@@ -5230,7 +5354,17 @@ public partial class MainWindow : UserControl
                 + " | before: " + DescribeHomePanelVisibility(),
                 TraceLevel.Info);
 
-            RadioControlsPanel.Visibility = Visibility.Visible;
+            // In Logging mode the log is what the operator is using, so the
+            // radio controls stay away and the focus stays where it is (#1337).
+            bool logging = ActiveUIMode == UIMode.Logging;
+            RadioControlsPanel.Visibility = logging ? Visibility.Collapsed : Visibility.Visible;
+            // Nothing to tune or key with until a radio is back (#1337, J6).
+            // Each one by itself, not their panel: the frequency display is in
+            // it, and leaving Logging mode shows the panel again.
+            // ConfigureVariableControls brings them back.
+            AntennaTuneButton.Visibility = Visibility.Collapsed;
+            TuneToggleButton.Visibility = Visibility.Collapsed;
+            TransmitButton.Visibility = Visibility.Collapsed;
             FieldsPanel.Visibility = Visibility.Collapsed;
             // Capture once, before the shell hides it. A failed reconnect or
             // repeated disconnect must not overwrite this with the shell's collapse.
@@ -5241,6 +5375,12 @@ public partial class MainWindow : UserControl
             // #410: the next radio to arrive owes a restore, whether the
             // rescue page has engaged by then or not.
             _disconnectShellUp = true;
+            // A connect started from the no-radio page that failed leaves the
+            // page up: it is still what Home is, so nothing shows behind it.
+            ApplyRescueVisibility();
+            // His own Disconnect opens the page as soon as the radio is gone
+            // (DisconnectForOperator): no landing on the way, and no wait.
+            if (_operatorDisconnecting) return;
             // FreqOut is the cold-start focus anchor (SpeakWelcome focuses it
             // after MainWindow loads). Returning focus here means the user
             // doesn't lose a meaningful focus location during the visibility
@@ -5248,10 +5388,9 @@ public partial class MainWindow : UserControl
             // it Collapses gets routed by WPF to whatever the next visible
             // focusable element happens to be, which is screen-reader hostile.
             //
-            // Through FocusHome so this stays correct if the mid-session
-            // radio-lost case ever adopts the rescue page (Sprint 30 Track A
-            // deliberately scoped that OUT; today this is always FreqOut).
-            FocusHome();
+            // Through FocusHome, which lands on the no-radio page when that is
+            // what is up.
+            if (!logging) FocusHome();
 
             // Sprint 31 Track R — it adopted it. This shell is the interim
             // state now, not the destination: three minutes from here, with no
@@ -5898,6 +6037,8 @@ public partial class MainWindow : UserControl
             TransmitButton.Visibility = Visibility.Collapsed;
             TuneToggleButton.Visibility = Visibility.Collapsed;
         }
+        // Offered on every radio; only the no-radio shell hides it (#1337).
+        AntennaTuneButton.Visibility = Visibility.Visible;
     }
 
     // ── Event Handlers ──────────────────────────────────────
@@ -6687,22 +6828,7 @@ public partial class MainWindow : UserControl
         EnableDisableWindowControls(true);
 
         // Wire additional event handlers
-        if (RigControl != null)
-        {
-            WireDropHandler(RigControl);
-            RigControl.TransmitChange += TransmitChangeHandler;
-            RigControl.TransmitChange += TuneReminderTransmitEdge;
-            // The radio's own refusal warning, when spoken, gets the tune
-            // refusal's error tone (#1419). A property, so no unwiring is owed.
-            RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
-            RigControl.TuneCarrierFell += TuneCarrierFellHandler;
-            RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
-            RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
-            RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
-            RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
-            RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
-            RigControl.ConnectedEvent += ConnectedEventHandler;
-        }
+        SubscribeToPoweredRadio();
 
         // Status updates
         WriteStatus("Power", "On");

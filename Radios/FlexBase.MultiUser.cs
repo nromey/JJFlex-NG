@@ -222,11 +222,16 @@ namespace Radios
         /// Remove a pan and slice by identity. Refuses the active (RX) slice
         /// and the transmit slice.
         /// </summary>
-        internal bool RemoveSlice(Slice slc)
+        internal bool RemoveSlice(Slice slc) => RemoveSlice(slc, null);
+
+        /// <param name="move">The move of transmit off this slice that goes before it on the queue, if there is one.</param>
+        private bool RemoveSlice(Slice slc, TransmitMoveForRelease move)
         {
             if (slc == null) return false;
             // Can't remove the active or transmit slice.
             if ((slc == VFOToSlice(RXVFO)) | (CanTransmit & (slc == VFOToSlice(TXVFO)))) return false;
+            // Nor the slice that still transmits, by the radio's own account (#1431).
+            if (ReleaseWouldHitTransmit(slc)) return false;
             // Nor the slice an Audio Check's transmit route is on, while the check
             // holds the transmitter (#1444, repair round eight): refused here and
             // said, and asked again when the queued close runs.
@@ -243,8 +248,10 @@ namespace Radios
             // still costs one receipt, not one per slice.
             NoteOperatorChangedSliceSet();
             _pendingRemovals++;
-            q.Enqueue((FunctionDel)(() =>
+            bool queued = q.Enqueue((FunctionDel)(() =>
             {
+                // A key may have come between the press and here (#1431).
+                if (RemovalRefusedAtItsRun(slc, move)) { _pendingRemovals--; return; }
                 // Noticed as it is sent (#1444, repair round six): a check whose
                 // route is on this slice is broken here, whatever was true when
                 // the removal was asked.
@@ -263,7 +270,8 @@ namespace Radios
                     Tracing.TraceLine($"RemoveSlice:confirmed, new count={MyNumSlices}", TraceLevel.Info);
                 }
             }));
-            return true;
+            if (!queued) _pendingRemovals--;
+            return queued;
         }
 
         // ══ The slice vocabulary, and the provisional-change receipt ══

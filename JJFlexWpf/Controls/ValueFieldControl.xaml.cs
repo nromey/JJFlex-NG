@@ -28,12 +28,50 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     // Minus toggles this; it applies to the whole buffer at confirm time.
     private bool _numberNegative;
 
+    // The field a number is waiting in, or null. One at a time: a field that
+    // loses the keyboard drops its number (#1574).
+    [ThreadStatic] private static ValueFieldControl? t_numberWaitingIn;
+
+    /// <summary>
+    /// A number has been typed and not finished in the field with the
+    /// keyboard. A window asks before it gives Escape a meaning of its own.
+    /// </summary>
+    internal static bool ANumberIsWaiting => t_numberWaitingIn != null;
+
+    /// <summary>
+    /// A window with keys of its own calls this before it acts on any: a key
+    /// that is no part of a number drops a waiting one first. Never for Escape,
+    /// held with a modifier or not: unkeying and stopping come before anything
+    /// a field does, and the field drops its number when the key reaches it.
+    /// </summary>
+    internal static void BeforeAWindowActsOn(KeyEventArgs e)
+    {
+        if (RealKey(e) != Key.Escape && t_numberWaitingIn is { } field && !PartOfANumber(RealKey(e), Keyboard.Modifiers))
+            field.DropTypedNumber("a key that is no part of a number");
+    }
+
+    /// <summary>
+    /// This Escape is on its way to a field with a number half typed, which
+    /// cancels the number with it. A window that closes on Escape asks first
+    /// and leaves this one alone. It asks about the field the key is going to,
+    /// not only whether a number waits, so no number left behind anywhere can
+    /// ever keep a window from closing.
+    /// </summary>
+    internal static bool EscapeIsForANumber(KeyEventArgs e) =>
+        t_numberWaitingIn is { } field && e.Key == Key.Escape && PartOfANumber(e.Key, Keyboard.Modifiers)
+        && e.OriginalSource is System.Windows.Media.Visual at && field.IsAncestorOf(at);
+
+    private static Key RealKey(KeyEventArgs e) => e.Key == Key.System ? e.SystemKey : e.Key;
+
     /// <summary>Fired when user adjusts the value via keyboard.</summary>
     public event EventHandler<int>? ValueChanged;
 
     public ValueFieldControl()
     {
         InitializeComponent();
+        // Taken keys too: a key a window took on its way here (talk, Escape
+        // that unkeyed, a command) ends a number half typed (#1574).
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnPreviewKeyDown), handledEventsToo: true);
     }
 
     /// <summary>Human-readable label (e.g., "Volume").</summary>
@@ -264,9 +302,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         DecimalPlaces = decimalPlaces;
         Unit = unit;
         // Cancel any in-flight typed entry — the old buffer's scale no longer applies.
-        _numberEntryMode = false;
-        _numberBuffer = "";
-        _numberNegative = false;
+        ForgetTypedNumber();
         _value = Math.Clamp(initialValue, min, max);
         UpdateDisplay();
     }
@@ -474,12 +510,60 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         }
     }
 
+    /// <summary>
+    /// Whether a key belongs to a number being typed: the keys that build it,
+    /// Enter and Escape that end it, and a modifier or lock key on its own,
+    /// which has not done anything yet.
+    /// </summary>
+    internal static bool PartOfANumber(Key key, ModifierKeys mods)
+    {
+        if (DoesNothingAlone(key)) return true;
+        if ((mods & ~ModifierKeys.Shift) != 0) return false;
+        return key is (>= Key.D0 and <= Key.D9) or (>= Key.NumPad0 and <= Key.NumPad9)
+            or Key.OemMinus or Key.Subtract or Key.OemPeriod or Key.Decimal
+            or Key.Back or Key.Enter or Key.Escape;
+    }
+
+    private static bool DoesNothingAlone(Key key) => key is Key.LeftShift or Key.RightShift
+        or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin
+        or Key.CapsLock or Key.NumLock;
+
+    private void ForgetTypedNumber()
+    {
+        _numberEntryMode = false;
+        _numberBuffer = "";
+        _numberNegative = false;
+        if (ReferenceEquals(t_numberWaitingIn, this)) t_numberWaitingIn = null;
+    }
+
+    /// <summary>
+    /// Drop a number typed and not finished, so it can never join the next one
+    /// (#1574: 3, Escape, 5 was taken as 35). Nothing is written, and only
+    /// Escape says so.
+    /// </summary>
+    private void DropTypedNumber(string how, bool say = false)
+    {
+        if (!_numberEntryMode) return;
+        ForgetTypedNumber();
+        EndEntryEchoes(how);
+        if (say) ScreenReaderOutput.Speak(Lexicon.Get("audio.field.cancelled"), VerbosityLevel.Terse);
+        UpdateDisplay();
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Handled)
+        {
+            if (!DoesNothingAlone(RealKey(e))) DropTypedNumber("a key taken before the field");
+            return;
+        }
+
         // Number entry mode: intercept digits, backspace, enter, escape
         if (_numberEntryMode)
         {
-            if (HandleNumberEntryKey(e.Key))
+            if (!PartOfANumber(RealKey(e), Keyboard.Modifiers))
+                DropTypedNumber("a key that is no part of a number");
+            else if (HandleNumberEntryKey(e.Key))
             {
                 e.Handled = true;
                 return;
@@ -487,6 +571,9 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         }
 
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        // A key that could not continue a number cannot start one (#1574):
+        // Ctrl+7 dropped the number waiting and then began the next with a 7.
+        bool ofANumber = PartOfANumber(RealKey(e), Keyboard.Modifiers);
         int up = UpLowers ? -1 : 1;
 
         switch (e.Key)
@@ -528,7 +615,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             case Key.D5: case Key.D6: case Key.D7: case Key.D8: case Key.D9:
             case Key.NumPad0: case Key.NumPad1: case Key.NumPad2: case Key.NumPad3: case Key.NumPad4:
             case Key.NumPad5: case Key.NumPad6: case Key.NumPad7: case Key.NumPad8: case Key.NumPad9:
-                if (!shift) // Don't trigger on Shift+digit (special chars)
+                if (!shift && ofANumber) // Don't trigger on Shift+digit (special chars)
                 {
                     BeginNumberEntry(e.Key);
                     e.Handled = true;
@@ -540,7 +627,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             // RX RF gain; refusal speech per QB Track I). OemMinus with Shift
             // is underscore, so only the unshifted key counts.
             case Key.OemMinus:
-                if (!shift)
+                if (!shift && ofANumber)
                 {
                     if (_min < 0)
                         BeginNumberEntry(e.Key);
@@ -552,6 +639,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
             // NumPad Subtract is minus regardless of Shift (QB Track A).
             case Key.Subtract:
+                if (!ofANumber) break;
                 if (_min < 0)
                     BeginNumberEntry(e.Key);
                 else
@@ -562,7 +650,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
             // QB Track I — decimal point can START entry on decimal fields
             // (".5" dBm). Integer fields speak the refusal.
             case Key.OemPeriod: case Key.Decimal:
-                if (!shift)
+                if (!shift && ofANumber)
                 {
                     if (DecimalPlaces > 0)
                         BeginNumberEntry(e.Key);
@@ -583,6 +671,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     private void BeginNumberEntry(Key firstKey)
     {
         _numberEntryMode = true;
+        t_numberWaitingIn = this;
         _numberBuffer = "";
         _numberNegative = false;
         // A value still owed from before (the last entry's "Bench level 150",
@@ -739,12 +828,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         // Escape: cancel entry
         if (key == Key.Escape)
         {
-            _numberEntryMode = false;
-            _numberBuffer = "";
-            _numberNegative = false;
-            EndEntryEchoes("the entry being cancelled");
-            ScreenReaderOutput.Speak(Lexicon.Get("audio.field.cancelled"), VerbosityLevel.Terse);
-            UpdateDisplay();
+            DropTypedNumber("the entry being cancelled", say: true);
             return true;
         }
 
@@ -769,6 +853,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     private TypedEntry ConfirmNumberEntry()
     {
         _numberEntryMode = false;
+        t_numberWaitingIn = null;
         bool parsed;
         int val = 0;
         if (DecimalPlaces > 0)
@@ -837,8 +922,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
                 }
                 break;
         }
-        _numberBuffer = "";
-        _numberNegative = false;
+        ForgetTypedNumber();
         return entry;
     }
 
@@ -1070,11 +1154,13 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     /// <summary>
     /// #1013: a name that trailed the number while the field held keyboard
     /// focus is brought up to date as that focus leaves (a dialog, Alt+Tab, or
-    /// Tab), so the reader reads the current number when it comes back.
+    /// Tab), so the reader reads the current number when it comes back. A
+    /// number not finished goes first (#1574): its digits are the name.
     /// </summary>
     protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnLostKeyboardFocus(e);
+        DropTypedNumber("the keyboard leaving the field");
         ReaderAway.KeyboardFocusLeft(this, IsKeyboardFocusWithin);
     }
 }

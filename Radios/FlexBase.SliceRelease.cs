@@ -1,0 +1,144 @@
+#nullable enable
+using System;
+using System.Linq;
+using Flex.Smoothlake.FlexLib;
+using JJTrace;
+
+namespace Radios;
+
+/// <summary>What came of asking to release a slice.</summary>
+public enum SliceReleaseAnswer
+{
+    /// <summary>The radio has been asked. It has not answered yet.</summary>
+    Asked,
+    /// <summary>Refused: it would take the transmit slice away in, or just before, an over. Nothing was changed.</summary>
+    WhileTransmitting,
+    /// <summary>Refused for another reason. You are where you were, and so is transmit.</summary>
+    Refused,
+}
+
+/// <summary>
+/// Releasing slices without ever taking the transmit slice from under a
+/// transmission (#1431). The one question is <see cref="ReleaseWouldHitTransmit"/>;
+/// it is asked before anything changes, and again as the queued commands run.
+/// </summary>
+public partial class FlexBase
+{
+    /// <summary>
+    /// Whether releasing <paramref name="leaving"/> would take away the slice
+    /// that transmits while the radio does, or is about to. The slice counts
+    /// by our own designation, which moves at once, and by the radio's, which
+    /// follows later.
+    /// </summary>
+    private bool ReleaseWouldHitTransmit(Slice leaving) =>
+        (leaving.IsTransmitSlice || ReferenceEquals(leaving, VFOToSlice(TXVFO))) && TransmittingOrAboutTo;
+
+    /// <summary>
+    /// Asked once more on the command queue by the designation and the removal
+    /// of one release. Once it has said no it stays no, so the slice is never
+    /// removed when transmit was not moved off it.
+    /// </summary>
+    private sealed class TransmitMoveForRelease
+    {
+        public readonly Slice Leaving;
+        public bool Refused;
+        public TransmitMoveForRelease(Slice leaving) => Leaving = leaving;
+    }
+
+    /// <summary>
+    /// Release the slice you are on. Receive, and transmit if it was there,
+    /// move to the first of our other slices first, because the radio lets go
+    /// neither the active nor the transmit slice. The slices are held as
+    /// themselves throughout: their positions can change at any moment.
+    /// </summary>
+    /// <param name="letter">The letter of the slice it was about.</param>
+    public SliceReleaseAnswer ReleaseActiveSlice(out string letter)
+    {
+        letter = "";
+        Slice? leaving, to;
+        lock (mySlices)
+        {
+            leaving = VFOToSlice(RXVFO);
+            to = mySlices.FirstOrDefault(s => !ReferenceEquals(s, leaving));
+        }
+        if (leaving == null) return SliceReleaseAnswer.Refused;
+        letter = leaving.Letter;
+        if (to == null) return SliceReleaseAnswer.Refused;
+        if (ReleaseWouldHitTransmit(leaving))
+        {
+            Tracing.TraceLine("ReleaseSlice: refused, slice " + letter + " transmits and the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
+            return SliceReleaseAnswer.WhileTransmitting;
+        }
+
+        TransmitMoveForRelease? move = null;
+        if (CanTransmit && ReferenceEquals(leaving, VFOToSlice(TXVFO)))
+        {
+            move = MoveTransmitForRelease(leaving, to);
+            if (move == null) return SliceReleaseAnswer.Refused;   // an Audio Check holds the transmitter, and has said so
+        }
+        RXVFO = SliceToVFO(to);
+        if (RemoveSlice(leaving, move)) return SliceReleaseAnswer.Asked;
+
+        // Refused after all: you are back where you were, and so is transmit.
+        RXVFO = SliceToVFO(leaving);
+        if (move != null) TXVFO = SliceToVFO(leaving);
+        return SliceReleaseAnswer.Refused;
+    }
+
+    /// <summary>
+    /// Whether <see cref="ReleaseAllExtraSlices"/> would take the transmit
+    /// slice away in, or just before, an over. It refuses then, and changes
+    /// nothing.
+    /// </summary>
+    public bool ReleasingExtrasWouldHitTransmit
+    {
+        get
+        {
+            Slice keep = VFOToSlice(RXVFO);
+            Slice[] ours;
+            lock (mySlices) ours = mySlices.ToArray();
+            return ours.Any(s => !ReferenceEquals(s, keep) && ReleaseWouldHitTransmit(s));
+        }
+    }
+
+    /// <summary>Move transmit off a slice about to be released. Null when an Audio Check refused it.</summary>
+    private TransmitMoveForRelease? MoveTransmitForRelease(Slice leaving, Slice to)
+    {
+        var move = new TransmitMoveForRelease(leaving);
+        SetTransmitVFO(SliceToVFO(to), move);
+        return ReferenceEquals(VFOToSlice(TXVFO), to) ? move : null;
+    }
+
+    /// <summary>
+    /// The queued designation of a release: whether the transmitter came into
+    /// use since it was asked. If it did nothing is sent, and our own record
+    /// goes back to the slice that does transmit.
+    /// </summary>
+    private bool TransmitMoveRefusedAtItsRun(TransmitMoveForRelease move, Slice to)
+    {
+        if (!TransmittingOrAboutTo) return false;
+        move.Refused = true;
+        if (ReferenceEquals(VFOToSlice(TXVFO), to)) _TXVFO = SliceToVFO(move.Leaving);
+        Tracing.TraceLine("ReleaseSlice: transmit was not moved off slice " + move.Leaving.Letter + ", the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
+        return true;
+    }
+
+    /// <summary>
+    /// The queued removal: the same question once more. "Released" has been
+    /// said by now, so this one is said too.
+    /// </summary>
+    private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move)
+    {
+        if (move?.Refused != true && !(move != null && TransmittingOrAboutTo) && !ReleaseWouldHitTransmit(slice)) return false;
+        Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
+        SayReleaseRefusedWhileTransmitting();
+        return true;
+    }
+
+    /// <summary>WORDING PLACEHOLDER: why a slice was not released (#1431).</summary>
+    public static string ReleaseWhileTransmittingRefusal => Lexicon.Get("settings.slice.release_while_transmitting");
+
+    /// <summary>Say it. Never an interrupt: the radio is transmitting, and a warning about that may be what is being said.</summary>
+    public static void SayReleaseRefusedWhileTransmitting() =>
+        ScreenReaderOutput.Speak(ReleaseWhileTransmittingRefusal, VerbosityLevel.Critical, subject: Speech.SpeechSubject.Split);
+}
