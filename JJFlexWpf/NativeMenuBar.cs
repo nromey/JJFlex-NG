@@ -4181,10 +4181,7 @@ public partial class NativeMenuBar : IDisposable
             if (!string.IsNullOrEmpty(rootConfigDir))
             {
                 var rootConfig = AudioOutputConfig.Load(rootConfigDir);
-                if (!string.IsNullOrEmpty(rootConfig.TuningHash))
-                    audioConfig.TuningHash = rootConfig.TuningHash;
-                if (rootConfig.TypingSound != TypingSoundMode.Beep)
-                    audioConfig.TypingSound = rootConfig.TypingSound;
+                audioConfig.TakeTypingChoicesFrom(rootConfig);   // #1445
                 // #642, #863: root decides these, with a radio or without.
                 audioConfig.TakeOperatorChoicesFrom(rootConfig);
             }

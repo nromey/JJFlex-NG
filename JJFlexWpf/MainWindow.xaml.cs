@@ -769,11 +769,14 @@ public partial class MainWindow : UserControl
         // Read again when it is said: the recording may have ended or begun by then.
         if (ArrivalWaitsForReturn(message, NoteInstrumentationOnReturn))
         {
-            NoteSystemWideKeysLeft();   // waits with it, and outlives it if it is never said (#1578)
+            // These wait with it, and outlive it if it is never said (#1578, #1445).
+            DamagedAudioSettingsNotice.SayIfDue();
+            NoteSystemWideKeysLeft();
             return false;
         }
         bool admitted = Radios.ConnectBriefing.Current.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         NoteRunningInstrumentation(runningNotice);
+        DamagedAudioSettingsNotice.SayIfDue();   // #1445
         NoteSystemWideKeysLeft();
         return admitted;
     }
@@ -7008,7 +7011,8 @@ public partial class MainWindow : UserControl
             {
                 string baseConfigDir = System.IO.Path.Combine(
                     Radios.RadioConfig.AppDataRoot);
-                if (System.IO.Directory.Exists(baseConfigDir))
+                // Not from settings that stand in for a file that could not be read (#1445).
+                if (System.IO.Directory.Exists(baseConfigDir) && !CurrentAudioConfig.StandsInForSavedFile)
                 {
                     var rootConfig = AudioOutputConfig.Load(baseConfigDir);
                     rootConfig.CwNotificationsEnabled = CurrentAudioConfig.CwNotificationsEnabled;
