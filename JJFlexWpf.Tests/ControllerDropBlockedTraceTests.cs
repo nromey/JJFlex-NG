@@ -175,13 +175,10 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         // with the cut setting on (the default): the share rung cuts. The
         // meter fields are set on the bare rig by name, as the radio's meter
         // callbacks would (the shape of EscapeKillHeldKeyTests.ReflectedCutNow).
-        long now = Stopwatch.GetTimestamp();
-        foreach (var (field, value) in new (string, object)[]
-                 { ("_PowerDBM", 50f), ("_ReflectedPower", 46.02f), ("_forwardStamp", now), ("_reflectedStamp", now) })
-            typeof(FlexBase).GetField(field, Any)!.SetValue(_rig, value);
-        typeof(PttSafetyController).GetField("_healthReflectedWarned", Any)!.SetValue(_controller, true);
+        // Read inside the blocked call: a reading is judged by its real age, and
+        // on a busy computer it was too old by the time the call came (#1561).
         MethodInfo check = Private("CheckReflectedPower");
-        Blocked(() => check.Invoke(_controller, new object[] { _rig }), false, out _, out long released, out int queued, out _, offs: 1);
+        Blocked(() => { ReflectedCutReading(); check.Invoke(_controller, new object[] { _rig }); }, false, out _, out long released, out int queued, out _, offs: 1);
         Assert.Equal(1, released);
         Assert.Equal(1, queued);
     }
@@ -227,9 +224,9 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         Assert.Equal(RefusalWatchStep.Keyed, new TransmitRefusalWatch(() => keyed, () => true, () => 0, () => true).Step());   // positive control: this watch answers Keyed
         typeof(PttSafetyController).GetField("_radioRefusalWatch", Any)!.SetValue(_controller, watch);
         typeof(PttSafetyController).GetField("_radioRefusalRig", Any)!.SetValue(_controller, _rig);
-        ReflectedCutReading();
         MethodInfo tick = Private("AlcTimerTick");
-        Blocked(() => tick.Invoke(_controller, new object?[] { null, EventArgs.Empty }), false,
+        // Read inside the blocked call, for the reason above (#1561).
+        Blocked(() => { ReflectedCutReading(); tick.Invoke(_controller, new object?[] { null, EventArgs.Empty }); }, false,
             out _, out long released, out int queued, out _, offs: 1);
         Assert.Equal(1, released);
         Assert.Equal(1, queued);
