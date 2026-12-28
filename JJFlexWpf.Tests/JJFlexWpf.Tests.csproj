@@ -103,9 +103,4 @@
     <None Update="Fixtures\Contract2\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- A run that finds no tests fails, as in Radios.Tests.csproj, which says why.
-       RadiosTestsRunGuardTests pins it. -->
-  <PropertyGroup>
-    <VSTestCLIRunSettings>$(VSTestCLIRunSettings);RunConfiguration.TreatNoTestsAsError=true</VSTestCLIRunSettings>
-  </PropertyGroup>
 </Project>
