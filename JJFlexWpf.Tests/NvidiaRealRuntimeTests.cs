@@ -448,8 +448,17 @@ public sealed class NvidiaRealRuntimeTests
         Assert.True(Offline(engine, voice, again) == 0, "a frame had no answer after the last reset");
         Healthy(b, engine);
         Audible("after a reset", again, 0.05 * Rms(voice));
-        Assert.True(EngineDelayFinder.Find(voice.AsSpan(3 * Rate), again.AsSpan(3 * Rate)) is { } heard && Math.Abs(heard - engine.LatencySamples) <= 1,
-            "after many resets what comes out is not as late as the engine says");
+        // Asked all along the voice: in a soft passage the finder may not be able to
+        // tell, which it says, and which is no sign of a wrong delay.
+        int asked = 0, found = 0;
+        for (int at = Rate / 2; at + EngineDelayFinder.SamplesNeeded <= voice.Length; at += Rate / 2)
+        {
+            asked++;
+            if (EngineDelayFinder.Find(voice.AsSpan(at), again.AsSpan(at)) is not { } heard) continue;
+            found++;
+            Assert.True(Math.Abs(heard - engine.LatencySamples) <= 1, "after many resets what comes out is not as late as the engine says");
+        }
+        Assert.True(found * 2 > asked, "after many resets the delay could not be told in most of the voice");
     }
 
     [Fact]
