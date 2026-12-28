@@ -58,21 +58,33 @@ public sealed class AudioConfigBeforeLoadTests
             Assert.True(after.AutoEnableOnTune);
         });
 
+    /// <summary>
+    /// After the load too, the verbosity is written as that one choice. The engine can
+    /// hold the defaults of a file that could not be read as the radio connected, and
+    /// capturing it whole wrote those over the file once it could be read again.
+    /// </summary>
     [Fact]
-    public void Once_the_saved_config_is_in_the_engine_a_verbosity_save_captures_everything()
+    public void A_verbosity_change_after_the_load_saves_the_verbosity_and_nothing_else()
         => WithSavedFile((dir, saved) =>
         {
-            // Positive control: after the load, the capture is whole, so the
-            // guard above is the load state and not a capture that never runs.
             AudioOutputConfig.EngineHoldsSavedConfig = true;
-            ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
-
-            FlushVerbositySave(dir);
+            var inUse = new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty };
+            var held = JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource;
+            JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource = () => inUse;
+            try
+            {
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+                FlushVerbositySave(dir);
+            }
+            finally { JJFlexWpf.Dialogs.AudioWorkshopDialog.AudioConfigSource = held; }
 
             var after = AudioOutputConfig.Load(dir);
             Assert.Equal((int)VerbosityLevel.Terse, after.SpeechVerbosity);
-            Assert.Equal(3, after.MeterSpeechIntervalSeconds);   // the engine's value, captured
-            Assert.Empty(after.Meters);                          // the engine's (test) slot list
+            Assert.Equal(5, after.MeterSpeechIntervalSeconds);   // the operator's, not the engine's
+            Assert.Equal("Operator's SWR", Assert.Single(after.Meters).Name);
+            Assert.False(after.PeakWatcherEnabled);
+            // And in the settings in use, so a later save of those does not undo it.
+            Assert.Equal((int)VerbosityLevel.Terse, inUse.SpeechVerbosity);
         });
 
     /// <summary>
@@ -110,7 +122,7 @@ public sealed class AudioConfigBeforeLoadTests
             DateTime before = File.GetLastWriteTimeUtc(Path.Combine(dir, "audioConfig.xml"));
             string text = File.ReadAllText(Path.Combine(dir, "audioConfig.xml"));
 
-            bool persisted = MetersPanel.PersistMeterChoices(() => null, null, dir,
+            bool persisted = MetersPanel.PersistMeterChoices(() => null, dir,
                 c => c.Meters = MeterToneEngine.ExportDefinitions());
 
             Assert.False(persisted);

@@ -187,7 +187,6 @@ public sealed class MetersPanelGlobalsTests
             bool oldAuto = MeterToneEngine.AutoEnableOnTune;
             bool oldTimer = MeterToneEngine.SpeechTimerActive;
             var oldSource = MetersPanel.AudioConfigSource;
-            var oldSave = MetersPanel.AudioConfigSave;
             bool oldLoaded = AudioOutputConfig.EngineHoldsSavedConfig;
             MetersPanel? panel = null;
             try
@@ -202,8 +201,7 @@ public sealed class MetersPanelGlobalsTests
                 AudioOutputConfig.EngineHoldsSavedConfig = true;   // a connect has applied the saved config
                 var live = new AudioOutputConfig();
                 int saves = 0;
-                MetersPanel.AudioConfigSource = () => live;
-                MetersPanel.AudioConfigSave = () => { saves++; return true; };
+                MetersPanel.AudioConfigSource = () => { saves++; return live; };   // asked once by each save
 
                 panel = new MetersPanel { Visibility = Visibility.Collapsed };
                 Assert.Null(PresentationSource.FromVisual(panel));
@@ -221,7 +219,6 @@ public sealed class MetersPanelGlobalsTests
                         System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                         .Invoke(panel, null);
                 MetersPanel.AudioConfigSource = oldSource;
-                MetersPanel.AudioConfigSave = oldSave;
                 AudioOutputConfig.EngineHoldsSavedConfig = oldLoaded;
                 MeterToneEngine.QuietStateRestore = true;
                 MeterToneEngine.SpeechIntervalSeconds = oldInterval;

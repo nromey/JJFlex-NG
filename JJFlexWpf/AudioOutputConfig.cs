@@ -1813,7 +1813,8 @@ namespace JJFlexWpf
         /// <see cref="Load(string)"/> returns for it is the defaults, and saving those
         /// with one choice changed would replace everything the operator had set. It is
         /// looked at before <see cref="Load(string)"/>, which can itself write (an
-        /// older copy moved forward, a one-time upgrade).
+        /// older copy moved forward, a one-time upgrade). The config in use is never
+        /// written from here: it may have been loaded while the file could not be read.
         /// </remarks>
         internal static bool UpdateSaved(string? rootDir, System.Action<AudioOutputConfig> choose)
         {
@@ -1836,14 +1837,6 @@ namespace JJFlexWpf
                 return false;
             }
         }
-
-        /// <summary>
-        /// <see cref="Save"/> for the config a connected radio's choices live in, under
-        /// the same rule as <see cref="UpdateSaved"/>: never over a file that cannot be
-        /// read, and the answer is whether the write happened.
-        /// </summary>
-        internal bool TrySave(string? configDir) =>
-            !string.IsNullOrWhiteSpace(configDir) && !SavedFileCannotBeRead(configDir!) && WriteTo(CanonicalDir(configDir!));
 
         /// <summary>True when the settings file is there and cannot be read: the file
         /// itself, or with none the older copy that would stand in for it.</summary>
@@ -1875,8 +1868,7 @@ namespace JJFlexWpf
         /// <remarks>
         /// Before the saved config has reached the engine
         /// (<see cref="EngineHoldsSavedConfig"/> false), only the speech
-        /// verbosity is captured: it is live from launch, and it is what the one
-        /// caller that can run then (the verbosity key's save) is saving. Every
+        /// verbosity is captured: it is live from launch. Every
         /// other field is left as loaded, because the engine's value is a
         /// default, not a choice.
         /// </remarks>

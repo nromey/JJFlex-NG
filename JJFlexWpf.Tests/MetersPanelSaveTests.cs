@@ -36,23 +36,22 @@ public sealed class MetersPanelSaveTests : IDisposable
     }
 
     [Fact]
-    public void With_a_radio_open_the_change_goes_into_the_live_config_and_is_saved()
+    public void With_a_radio_open_the_change_goes_into_the_live_config_and_the_file()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         string dir = TempDir();
         try
         {
+            new AudioOutputConfig { CwSpeedWpm = 31 }.Save(dir);
             var live = new AudioOutputConfig();
-            int saves = 0;
 
-            bool saved = MetersPanel.PersistMeterChoices(
-                () => live, () => { saves++; return true; }, dir, c => c.MeterSpeechIntervalSeconds = 7);
+            bool saved = MetersPanel.PersistMeterChoices(() => live, dir, c => c.MeterSpeechIntervalSeconds = 7);
 
             Assert.True(saved);
             Assert.Equal(7, live.MeterSpeechIntervalSeconds);
-            Assert.Equal(1, saves);
-            // The live route does not also write the root file behind its back.
-            Assert.False(File.Exists(Path.Combine(dir, "audioConfig.xml")));
+            var reopened = AudioOutputConfig.Load(dir);
+            Assert.Equal(7, reopened.MeterSpeechIntervalSeconds);
+            Assert.Equal(31, reopened.CwSpeedWpm);   // the change alone, not the live config whole
         }
         finally
         {
@@ -70,14 +69,10 @@ public sealed class MetersPanelSaveTests : IDisposable
             File.WriteAllText(Path.Combine(dir, "audioConfig.xml"),
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?><AudioOutputConfig><CwSpeedWpm>31</CwSpeedWpm></AudioOutputConfig>");
 
-            // The live source answers null with no radio powered on; the save
-            // hook alone must not be enough to take the live route.
-            int saves = 0;
-            bool saved = MetersPanel.PersistMeterChoices(
-                () => null, () => { saves++; return true; }, dir, c => c.MeterSpeechIntervalSeconds = 9);
+            // The live source answers null with no radio powered on.
+            bool saved = MetersPanel.PersistMeterChoices(() => null, dir, c => c.MeterSpeechIntervalSeconds = 9);
 
             Assert.True(saved);
-            Assert.Equal(0, saves);
             var reopened = AudioOutputConfig.Load(dir);
             Assert.Equal(9, reopened.MeterSpeechIntervalSeconds);
             Assert.Equal(31, reopened.CwSpeedWpm); // the rest of the root file as it was
@@ -95,7 +90,7 @@ public sealed class MetersPanelSaveTests : IDisposable
         string dir = TempDir();
         try
         {
-            bool saved = MetersPanel.PersistMeterChoices(null, null, dir, c => c.MeterSpeechIntervalSeconds = 4);
+            bool saved = MetersPanel.PersistMeterChoices(null, dir, c => c.MeterSpeechIntervalSeconds = 4);
 
             Assert.True(saved);
             Assert.Equal(4, AudioOutputConfig.Load(dir).MeterSpeechIntervalSeconds);
@@ -154,14 +149,12 @@ public sealed class MetersPanelSaveTests : IDisposable
         string root = Radios.RadioConfig.AppDataRoot;
         bool was = MeterToneEngine.PeakWatcherEnabled;
         var source = MetersPanel.AudioConfigSource;
-        var save = MetersPanel.AudioConfigSave;
         try
         {
             var live = new AudioOutputConfig { PeakWatcherEnabled = true };
             live.Save(root);
             MeterToneEngine.PeakWatcherEnabled = true;
             MetersPanel.AudioConfigSource = () => radioOpen ? live : null;
-            MetersPanel.AudioConfigSave = () => live.TrySave(root);
 
             OnItsOwnThread(road == "menu" ? PressPeakWatcherItem : () => PressHomesBox("_peakWatcherCheck", false));
 
@@ -171,7 +164,6 @@ public sealed class MetersPanelSaveTests : IDisposable
         finally
         {
             MetersPanel.AudioConfigSource = source;
-            MetersPanel.AudioConfigSave = save;
             MeterToneEngine.PeakWatcherEnabled = was;
             try { File.Delete(Path.Combine(root, "audioConfig.xml")); } catch (IOException) { }
         }
@@ -253,13 +245,51 @@ public sealed class MetersPanelSaveTests : IDisposable
         });
 
     /// <summary>
-    /// After a disconnect the last radio's settings object is still held, and the Check
-    /// Your Audio tool saves it whole. A choice made in between is in that object too,
-    /// so that save does not undo it.
+    /// The settings file could not be read as the radio connected, so the settings in
+    /// use are the defaults, and it can be read again now. One choice is written into the
+    /// file as that one choice: everything else in it is still the operator's, not the
+    /// defaults.
     /// </summary>
-    [Fact]
-    public void With_no_radio_a_later_save_of_the_held_settings_does_not_undo_the_choice()
-        => WithDoors("no radio", startOn: false, (root, live) =>
+    [Theory]
+    [InlineData("tones key")]
+    [InlineData("VOX send")]
+    [InlineData("preset key")]
+    public void A_choice_never_brings_the_defaults_of_an_unreadable_file_into_the_recovered_one(string door)
+        => WithDoors("radio open", startOn: false, (root, live) =>
+        {
+            string path = Path.Combine(root, "audioConfig.xml");
+            AudioOutputConfig inUse;
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                inUse = AudioOutputConfig.Load(root);
+            Assert.NotEqual(27, inUse.CwSpeedWpm);   // the defaults
+            Dialogs.AudioWorkshopDialog.AudioConfigSource = () => inUse;
+            MetersPanel.AudioConfigSource = () => inUse;
+
+            if (door == "tones key") MeterToneEngine.ToggleEnabled();
+            else if (door == "VOX send") VoxSendBoxControl.Set(true, announce: false);
+            else MeterToneEngine.CyclePreset();
+
+            var after = AudioOutputConfig.Load(root);
+            Assert.Equal(27, after.CwSpeedWpm);
+            foreach (var config in new[] { after, inUse })   // in the file, and in use
+            {
+                if (door == "tones key") Assert.True(config.MeterTonesEnabled);
+                else if (door == "VOX send") Assert.True(config.VoxSendKeysRadio);
+                else Assert.Equal(MeterToneEngine.CurrentPreset, config.MeterPreset);
+            }
+            if (door != "preset key") Assert.Equal("Operator's SWR", Assert.Single(after.Meters).Name);
+        });
+
+    /// <summary>
+    /// The Check Your Audio tool saves the settings object in use, whole, with a radio
+    /// open or after a disconnect. A choice made in between is in that object too, so
+    /// that save does not undo it.
+    /// </summary>
+    [Theory]
+    [InlineData("no radio")]
+    [InlineData("radio open")]
+    public void A_later_save_of_the_held_settings_does_not_undo_the_choice(string state)
+        => WithDoors(state, startOn: false, (root, live) =>
         {
             Dialogs.AudioWorkshopDialog.AudioConfigSource = () => live;   // the first connect set it
             MeterToneEngine.ToggleEnabled();
@@ -375,7 +405,7 @@ public sealed class MetersPanelSaveTests : IDisposable
         Assert.True(Infrastructure.QuietRun.Silenced, Infrastructure.QuietRun.Describe());
         Assert.True(Infrastructure.TestSettingsRoot.Isolated, Infrastructure.TestSettingsRoot.Failure);
         string root = Radios.RadioConfig.AppDataRoot;
-        var (source, save) = (MetersPanel.AudioConfigSource, MetersPanel.AudioConfigSave);
+        var source = MetersPanel.AudioConfigSource;
         var held = Dialogs.AudioWorkshopDialog.AudioConfigSource;
         bool wasOn = MeterToneEngine.Enabled, wasTicked = Radios.VoxSendBox.Ticked;
         string wasPreset = MeterToneEngine.CurrentPreset;
@@ -391,14 +421,12 @@ public sealed class MetersPanelSaveTests : IDisposable
             AudioOutputConfig.EngineHoldsSavedConfig = state != "before load";
             Dialogs.AudioWorkshopDialog.AudioConfigSource = state == "radio open" ? () => live : null;
             MetersPanel.AudioConfigSource = () => state == "radio open" ? live : null;
-            MetersPanel.AudioConfigSave = () => live.TrySave(root);
 
             body(root, live);
         }
         finally
         {
             MetersPanel.AudioConfigSource = source;
-            MetersPanel.AudioConfigSave = save;
             Dialogs.AudioWorkshopDialog.AudioConfigSource = held;
             MeterToneEngine.Slots.Clear();
             MeterToneEngine.ApplyPreset(wasPreset);   // no slots: the name only
@@ -492,19 +520,14 @@ public sealed class MetersPanelSaveTests : IDisposable
     [Fact]
     public void The_live_route_is_offered_only_while_a_radio_is_powered_on()
     {
-        // OpenParms and CurrentAudioConfig outlive a disconnect; saving that
-        // older object whole would put back what Settings changed since.
+        // CurrentAudioConfig outlives a disconnect; it is the live one only
+        // while a radio is powered on.
         NoiseReductionPerChannelTests.AssertWindowless();
         string main = File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "MainWindow.xaml.cs"));
         int at = main.IndexOf("Controls.MetersPanel.AudioConfigSource =", StringComparison.Ordinal);
         Assert.True(at >= 0, "MainWindow sets the meters panel's live source");
         int end = main.IndexOf(';', at);
         Assert.Contains("_radioPowerOn", main.Substring(at, end - at));
-        // And it answers whether the file was written, by the guarded save.
-        int save = main.IndexOf("Controls.MetersPanel.AudioConfigSave =", StringComparison.Ordinal);
-        Assert.True(save >= 0, "MainWindow sets the meters panel's live save");
-        Assert.Contains("CurrentAudioConfig.TrySave(OpenParms.ConfigDirectory)",
-            main.Substring(save, main.IndexOf(';', save) - save));
     }
 
     private static string PanelSource() =>

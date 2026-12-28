@@ -51,10 +51,6 @@ public partial class MetersPanel : UserControl
     /// </summary>
     public static Func<AudioOutputConfig?>? AudioConfigSource { get; set; }
 
-    /// <summary>Writes the live audio config to disk, and answers whether it was
-    /// written. Set beside <see cref="AudioConfigSource"/>.</summary>
-    public static Func<bool>? AudioConfigSave { get; set; }
-
     /// <summary>
     /// True while the code is pushing engine state INTO the controls, so the
     /// change handlers know not to push it straight back out again. Without it,
@@ -1427,7 +1423,7 @@ public partial class MetersPanel : UserControl
     private void PersistMeterChoices()
     {
         if (_loading) return;
-        PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot, SaveToConfig);
+        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, SaveToConfig);
     }
 
     /// <summary>
@@ -1473,7 +1469,7 @@ public partial class MetersPanel : UserControl
         if (AudioOutputConfig.EngineHoldsSavedConfig
             && Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held)
             writeInto(held);
-        return PersistMeterChoices(AudioConfigSource, AudioConfigSave, RadioConfig.AppDataRoot, writeInto);
+        return PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, writeInto);
     }
 
     /// <summary>
@@ -1485,19 +1481,19 @@ public partial class MetersPanel : UserControl
     /// it), so the meters are kept there whichever radio is open. They
     /// describe what the operator listens for; a meter a radio does not report
     /// is shown as such and kept as it was left.</para>
-    /// <para><b>With a radio open</b> the change goes into the live config and
-    /// that is saved, so the config the app holds and the file agree, and a
-    /// later save of the live config cannot write the old meters back.</para>
-    /// <para><b>With no radio open</b> the live save has nowhere to write (it
-    /// needs the open radio's paths), so the file at the root is read, the
-    /// change written into it and saved, leaving every other setting in it as
-    /// it was. The next connect loads that file.</para>
+    /// <para><b>The change alone is written:</b> the file is read, the change set
+    /// in it and saved, leaving every other setting in it as it was
+    /// (<see cref="AudioOutputConfig.UpdateSaved"/>). Never the live config whole:
+    /// that one holds the defaults when the file could not be read as the radio
+    /// connected, and would write them over it once it could be.</para>
+    /// <para><b>With a radio open</b> the change also goes into the live config, so
+    /// the config the app holds and the file agree, and a later save of the live
+    /// config cannot write the old meters back.</para>
     /// </remarks>
     /// <returns>True when the change was written. One that could not be is said
     /// (<see cref="AudioOutputConfig.SayChoiceNotSaved"/>), and stays in use.</returns>
     internal static bool PersistMeterChoices(
-        Func<AudioOutputConfig?>? liveSource, Func<bool>? liveSave, string? rootDir,
-        Action<AudioOutputConfig> writeInto)
+        Func<AudioOutputConfig?>? liveSource, string? rootDir, Action<AudioOutputConfig> writeInto)
     {
         // Before the saved config has reached the engine, the engine holds no
         // meters, and saving it would write an empty list over the operator's.
@@ -1509,16 +1505,8 @@ public partial class MetersPanel : UserControl
         bool saved = false;
         try
         {
-            AudioOutputConfig? live = liveSource?.Invoke();
-            if (live != null && liveSave != null)
-            {
-                writeInto(live);
-                saved = liveSave();
-            }
-            else
-            {
-                saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto);
-            }
+            if (liveSource?.Invoke() is { } live) writeInto(live);
+            saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto);
         }
         catch (Exception ex)
         {
