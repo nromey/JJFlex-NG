@@ -128,7 +128,8 @@ namespace Radios.Tests
                 + "the manual tuner's delayed finish, the tune probe's end; and a stranded key's automatic unkey (#1452 J1), "
                 + "which asks its own question at the write, the admission and the bytes and is never owed"),
             ("Radios/FlexBase.OwnRelease.cs", "ClearBuffer", "own", 1, "StopCW's clear: F12, and the hand key taking over a CW message"),
-            ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 1, "a send's own release: voice message, slice send, box send"),
+            ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 2,
+                "a send's own release: voice message, slice send, box send; and one that failed as it began letting go of its own key alone (#1567)"),
             ("Radios/FlexBase.TeardownUnkey.cs", "SendMoxOff", "own", 1,
                 "UnkeyOwnCarrier: the teardown, and push to talk released at a dropped connection or the controller closing"),
             ("Radios/FlexBase.TeardownUnkey.cs", "ClearBuffer", "own", 1, "the teardown's clear of our CW queue"),

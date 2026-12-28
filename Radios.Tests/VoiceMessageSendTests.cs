@@ -47,8 +47,12 @@ namespace Radios.Tests
             public bool FilePlaying { get; set; }
             public bool FileReachedEnd { get; set; }
             public double FileSeconds { get; set; } = 8.0;
-            public void FileStart() { FilePlaying = true; Did("FileStart"); }
-            public void FileStartForVox() { FilePlaying = true; Did("FileStartForVox"); }
+            public void FileStart() { Engage(); Did("FileStart"); }
+            public void FileStartForVox() { Engage(); Did("FileStartForVox"); }
+            private bool _ownStart;                       // as the player: a start while one is playing begins nothing
+            private void Engage() { _ownStart = !FilePlaying; FilePlaying = true; }
+            public void StopOwnStart() { if (_ownStart) FileStop(); }
+            public void LetGoOfOwnKey() { if (_transmit) Transmit = false; }
             public void FileStop() { FilePlaying = false; Did("FileStop"); }
             public bool VoxOn { get; set; }
 

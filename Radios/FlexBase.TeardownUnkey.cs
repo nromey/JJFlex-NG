@@ -178,11 +178,13 @@ public partial class FlexBase
     /// queued, so a receive the OFF provokes can never be read before the
     /// release is counted (Codex's re-check: a prompt OFF raced the count).
     /// </summary>
-    private void NoteKeyOffAsked()
+    /// <param name="only">The one key let go of (<see cref="LetGoOfAdmittedKey"/>, #1567): only its own ON is void, and nothing is counted, so a key the operator has asked for since still goes out. Null for every other release.</param>
+    private void NoteKeyOffAsked(OwnKey? only = null)
     {
         lock (_keyReleaseGate)
         {
-            Interlocked.Increment(ref _keyOffAsks);
+            if (only != null) only.LetGo = true;
+            else Interlocked.Increment(ref _keyOffAsks);
             int writer = _keyOnAtTheBytesThread;
             // The key-on's own thread (a handler its setter raised) has nothing to wait for.
             if (writer == 0 || writer == Environment.CurrentManagedThreadId) return;
@@ -217,10 +219,11 @@ public partial class FlexBase
     /// and takes only <see cref="_keyReleaseGate"/>, which no holder keeps
     /// across a wait for the write gate.
     /// </summary>
-    private string KeyOnAtTheBytes(long offAsksAtKey)
+    private string KeyOnAtTheBytes(long offAsksAtKey, OwnKey key)
     {
         lock (_keyReleaseGate)
         {
+            if (key.LetGo) return KeyLetGo;
             if (Volatile.Read(ref _keyOffAsks) != offAsksAtKey)
                 return "a release of our key was asked before its bytes went out";
             // From here the ON has begun: the adapter calls its writer next.
@@ -229,6 +232,8 @@ public partial class FlexBase
             return null;
         }
     }
+
+    private const string KeyLetGo = "the send that asked for this key let it go before its bytes went out";
 
     /// <summary>The key-on at its bytes has finished, written or not: a release waiting for it goes on.</summary>
     private void KeyOnBytesDone()

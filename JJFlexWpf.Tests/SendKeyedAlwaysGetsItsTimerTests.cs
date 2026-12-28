@@ -71,6 +71,8 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
         public Action? Started;
         public void FileStart() { Calls.Add("start"); FilePlaying = true; Started?.Invoke(); }
         public void FileStartForVox() => FileStart();
+        public void StopOwnStart() => FileStop();
+        public void LetGoOfOwnKey() => Transmit = false;
         public Exception? StopThrows;
         public void FileStop()
         {

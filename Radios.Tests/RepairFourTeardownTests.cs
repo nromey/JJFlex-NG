@@ -427,6 +427,8 @@ namespace Radios.Tests
             public void FileStart() { }
             public void FileStartForVox() { }
             public void FileStop() => FileStopped = true;
+            public void StopOwnStart() => FileStop();
+            public void LetGoOfOwnKey() => Transmit = false;
             public bool VoxOn => false;
         }
 

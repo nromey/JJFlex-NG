@@ -45,6 +45,23 @@ namespace Radios
         void FileStop();
 
         /// <summary>
+        /// Stop the recording THIS rig last started, and nothing else (#1567): a
+        /// start that began nothing, or whose recording another source has replaced
+        /// since, leaves what is playing alone. Only for a send that failed as it
+        /// began. No default on purpose: a wrapper that did not pass it on would
+        /// leave the recording going out.
+        /// </summary>
+        void StopOwnStart();
+
+        /// <summary>
+        /// Let go of the key THIS rig last asked for, and no other (#1567): nothing
+        /// when that ask never became a key, and never the operator's own. Only for
+        /// a send that failed as it began, and no default, as
+        /// <see cref="StopOwnStart"/>.
+        /// </summary>
+        void LetGoOfOwnKey();
+
+        /// <summary>
         /// How far the loaded recording has played since it was last started,
         /// in seconds (#835, the ten-minute pause). The send pauses when this
         /// reaches <see cref="VoiceMessageSend.PauseAfterSeconds"/>, and a
@@ -64,6 +81,39 @@ namespace Radios
         bool VoxOn { get; }
     }
 
+    /// <summary>
+    /// The key one send asked for itself (#1567), for the sends' rigs: kept as it
+    /// is asked, so a send that fails as it begins lets go of that key and no other.
+    /// </summary>
+    public sealed class SendsOwnKey
+    {
+        private readonly FlexBase _rig;
+        private FlexBase.OwnKey? _key;
+        public SendsOwnKey(FlexBase rig) => _rig = rig;
+
+        /// <summary>Run <paramref name="ask"/>, a write of the send's key; after an ON, remember the key it made, whether it returned or threw.</summary>
+        public void Ask(bool on, Action ask)
+        {
+            if (!on) { ask(); return; }
+            _key = null;
+            // The thread's last ask may be an older one's: refused before it
+            // reached the rig, this ask leaves that standing.
+            var before = _rig.KeyAskedOnThisThread;
+            try { ask(); }
+            finally
+            {
+                var asked = _rig.KeyAskedOnThisThread;
+                if (!ReferenceEquals(asked, before)) _key = asked;
+            }
+        }
+
+        /// <summary>Let go of that key alone; nothing when no ask of this send made one.</summary>
+        public void LetGo(object admission, string what)
+        {
+            if (_key is { } key) _rig.LetGoOfAdmittedKey(admission, key, what);
+        }
+    }
+
     /// <summary>The <see cref="IVoiceMessageRig"/> over a live <see cref="FlexBase"/>.</summary>
     public sealed class FlexBaseVoiceMessageRig : IVoiceMessageRig
     {
@@ -81,6 +131,7 @@ namespace Radios
             _name = name;
             _rig = rig ?? throw new ArgumentNullException(nameof(rig));
             _admission = rig.TransmitAdmissionNow();
+            _own = new SendsOwnKey(rig);
         }
         public bool Transmit
         {
@@ -88,14 +139,28 @@ namespace Radios
             // The admission travels to the write (repair round 5, #596 B7):
             // the key-on is pinned to it, and the release is checked when it
             // runs, not only when it is asked for.
-            set => _rig.TransmitAdmitted(_admission, value, value ? "a send's key" : "a send's unkey");
+            set => _own.Ask(value, () =>
+                _rig.TransmitAdmitted(_admission, value, value ? "a send's key" : "a send's unkey"));
         }
+        private readonly SendsOwnKey _own;
+        public void LetGoOfOwnKey() => _own.LetGo(_admission, "a send's key, let go as it failed");
+
+        // The pass of the player this rig's last start began (#1567), told
+        // whether that start returned or threw.
+        private long _pass;
+        private bool Start(bool vox, float[]? samples = null, int rate = 0, string? name = null)
+        {
+            _pass = 0;
+            try { return _rig.TryStartSendFile(vox, samples, rate, name); }
+            finally { _pass = _rig.SendPassStartedOnThisThread; }
+        }
+        public void StopOwnStart() => _rig.StopSendPass(_pass);
         public bool FilePlaying => _rig.TxFilePlaying;
         public bool FileReachedEnd => _rig.TxFilePlayer.ReachedEnd;
         public double FileSeconds => _rig.TxFilePlayer.ContentSeconds;
-        public bool TryFileStart(bool vox) => _rig.TryStartSendFile(vox, _samples, _rate, _name);
-        public void FileStart() => _rig.TxFileStart();
-        public void FileStartForVox() => _rig.TxFileStartForVox();
+        public bool TryFileStart(bool vox) => Start(vox, _samples, _rate, _name);
+        public void FileStart() => Start(false);
+        public void FileStartForVox() => Start(true);
         public void FileStop() => _rig.TxFileStop();
         public double FilePlayedSeconds => _rig.TxFilePlayer.PlayedSeconds;
         public bool VoxOn => _rig.Vox == FlexBase.OffOnValues.on;
@@ -472,47 +537,36 @@ namespace Radios
             // place of the microphone at key-down is already the recording. A
             // source that starts on the key is not engaged here: started
             // unkeyed, the radio's playback goes to the speakers.
-            bool started = !options.StartSourceWhenKeyed;
-            if (started && !StartSource(rig, vox: false)) return null;
-            try { rig.Transmit = true; }
+            try
+            {
+                if (!options.StartSourceWhenKeyed && !rig.TryFileStart(vox: false)) return null;
+                rig.Transmit = true;
+            }
             catch
             {
-                Undo(rig, started, ourKey: true);
+                Undo(rig);
                 throw;
             }
             return send;
         }
 
         /// <summary>
-        /// Start the recording. An error once it has started stops it again before
-        /// the error goes on (#1567): the caller has no send to stop, and with VOX on
-        /// a recording left flowing keys the radio. One already playing before this
-        /// is not this send's to stop.
+        /// A send that failed while it was beginning, before the error goes on
+        /// (#1567): its recording stopped, then its own key let go, each whatever the
+        /// other does, as <see cref="Finish"/> ends one. The caller has no send to
+        /// stop, and with VOX on a recording left flowing keys the radio. Only what
+        /// this send itself started and asked for, which the rig knows: a recording
+        /// or a key that came up meanwhile is somebody else's.
         /// </summary>
-        private static bool StartSource(IVoiceMessageRig rig, bool vox)
-        {
-            bool before = rig.FilePlaying;
-            try { return rig.TryFileStart(vox); }
-            catch
-            {
-                if (!before && rig.FilePlaying) Undo(rig, started: true, ourKey: false);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// A send that failed while it was beginning: its recording stopped, then its
-        /// own key let go, each whatever the other does, as <see cref="Finish"/> ends one.
-        /// </summary>
-        private static void Undo(IVoiceMessageRig rig, bool started, bool ourKey)
+        private static void Undo(IVoiceMessageRig rig)
         {
             using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();
-            try { if (started) rig.FileStop(); }
+            try { rig.StopOwnStart(); }
             catch (Exception ex)
             {
                 Tracing.TraceLine("VoiceMessageSend: a send that failed as it began could not stop its recording: " + ex.Message, TraceLevel.Error);
             }
-            try { if (ourKey) rig.Transmit = false; }
+            try { rig.LetGoOfOwnKey(); }
             catch (Exception ex)
             {
                 Tracing.TraceLine("VoiceMessageSend: a send that failed as it began could not let its key go: " + ex.Message, TraceLevel.Error);
@@ -533,12 +587,15 @@ namespace Radios
             if (rig == null) throw new ArgumentNullException(nameof(rig));
             bool already = rig.Transmit;
             bool vox = !already && rig.VoxOn;
-            if (!StartSource(rig, vox)) return null;
             bool key = !already && !vox;
-            try { if (key) rig.Transmit = true; }
+            try
+            {
+                if (!rig.TryFileStart(vox)) return null;
+                if (key) rig.Transmit = true;
+            }
             catch
             {
-                Undo(rig, started: true, ourKey: true);
+                Undo(rig);
                 throw;
             }
             return new VoiceMessageSend(rig, label ?? "", nowMs, weKeyed: key, viaVox: vox);

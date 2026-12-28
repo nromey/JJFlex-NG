@@ -2399,6 +2399,7 @@ namespace Radios
         // stops the current source, so defer it until admission, too.
         internal bool TryStartSendFile(bool vox, float[] samples = null, int rate = 0, string name = null)
         {
+            t_sendPassStartedHere = 0;
             if (RefusedForCheckTeardown("a recording")) return false;
             if (vox && RefusedForNoCallsign("a recording for VOX")) return false;
             if (samples != null && SourceInTheWayOfASend() is { } inTheWay)
@@ -2435,7 +2436,7 @@ namespace Radios
             _txFileFlowsWhileReceiving = false;
             StaleReferenceSilenceWaits();   // a new pass; no older wait may act for it
             if (reference) txFilePlayer.StartHoldingSilenceAtEnd();
-            else txFilePlayer.Start();
+            else t_sendPassStartedHere = txFilePlayer.StartNumbered();
             if (vox) _txFileFlowsWhileReceiving = true;
             SignalRemoteAudioWake(); // #1156: the gate reacts to the engage
             Tracing.TraceLine("TxFileStart: \"" + txFilePlayer.ContentName + "\", "
@@ -2476,6 +2477,26 @@ namespace Radios
         /// </para>
         /// </remarks>
         public void TxFileStartForVox() => TryStartSendFile(true);
+
+        /// <summary>
+        /// The player's pass the calling thread's last <see cref="TryStartSendFile"/>
+        /// began, or 0 when it began none; told even when that call threw after the
+        /// start, as <see cref="KeyAskedOnThisThread"/> tells of a key (#1567).
+        /// </summary>
+        internal long SendPassStartedOnThisThread => t_sendPassStartedHere;
+        [ThreadStatic] private static long t_sendPassStartedHere;
+
+        /// <summary><see cref="TxFileStop"/>, only while the recording going out is the one <paramref name="pass"/> began (#1567).</summary>
+        internal void StopSendPass(long pass)
+        {
+            using var nothingWaitsOnTheLog = Tracing.DeferLinesOnThisThread();   // as TxFileStop
+            lock (_voxPauseGate)   // a reference is armed under it, so none comes between the question and the stop
+            {
+                if (txFilePlayer.IsPass(pass)) { TxFileStop(); return; }
+                Tracing.TraceLine("StopSendPass: nothing stopped, because "
+                    + (pass == 0 ? "this send started no recording" : "its recording is no longer the one playing"), TraceLevel.Info);
+            }
+        }
 
         /// <summary>Stop transmitting the recording and restore the microphone.</summary>
         /// <remarks>

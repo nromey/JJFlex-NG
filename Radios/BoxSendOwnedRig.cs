@@ -53,7 +53,13 @@ namespace Radios
             _source = source;
             _arm = arm;
             _admission = rig.TransmitAdmissionNow();
+            _own = new SendsOwnKey(rig);
         }
+
+        // This send's own key (#1567).
+        private readonly SendsOwnKey _own;
+        public void LetGoOfOwnKey() => _own.LetGo(_admission, "a box send's key, let go as it failed");
+        public void StopOwnStart() => _source.StopOwnStart();
 
         /// <summary>
         /// Arm the kill switch for this send and wrap its source. Call
@@ -113,7 +119,7 @@ namespace Radios
         public bool Transmit
         {
             get => _source.Transmit;
-            set
+            set => _own.Ask(value, () =>
             {
                 if (!_rig.TransmitAdmissionStands(_admission, value ? "a box send's key" : "a box send's unkey"))
                 {
@@ -130,7 +136,7 @@ namespace Radios
                     }
                 }
                 else _rig.TransmitAdmitted(_admission, false, "a box send's unkey");
-            }
+            });
         }
 
         public bool FilePlaying => _source.FilePlaying;

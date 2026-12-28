@@ -9513,6 +9513,14 @@ namespace Radios
                             heldForCheck = true;
                             return;
                         }
+                        // Let go of on its own (#1567): as a held key, it
+                        // continues nothing, and no OFF of it follows.
+                        if (key.LetGo)
+                        {
+                            Tracing.TraceLine("TransmitWork: " + what + " was not written - " + KeyLetGo, TraceLevel.Info);
+                            heldForCheck = true;
+                            return;
+                        }
                         // Checked with the write, under the same gate as the
                         // revocation check (#1419, repair round 2).
                         if (KeyOnReleasedBeforeItsWrite(offAsks, what)) { aReleaseOfOursFollows = true; return; }
@@ -9609,7 +9617,8 @@ namespace Radios
                     {
                         string why = powerClaim == null ? claimAtTheBytes?.Invoke() : null;
                         if (why != null) return why;
-                        why = KeyOnAtTheBytes(offAsks);
+                        why = KeyOnAtTheBytes(offAsks, key);
+                        if (why == KeyLetGo) return heldAtTheBytes = why;   // settled as a held key: the cache put back, no OFF (#1567)
                         if (why != null) { releasedAtTheBytes = true; return why; }
                         if (powerClaim != null && claimAtTheBytes?.Invoke() is { } claimRefused) return claimRefused;
                         // Admitted: the writer is next, with nothing between
@@ -9643,6 +9652,7 @@ namespace Radios
                     // was refused): the watch stands and is judged again, here,
                     // holding no lock (#1452 repair round 6).
                     if (markedAtTheBytes && !keySettled) { keySettled = true; SettleOurKeyOn(what, written: false); }
+                    key.OwnOnMayBeOut = on || markedAtTheBytes;   // before it settles, for a release of this key alone (#1567)
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only

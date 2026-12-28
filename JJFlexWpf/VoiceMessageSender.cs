@@ -1912,6 +1912,7 @@ internal static class VoiceMessageSender
             _rig = rig;
             _target = target;
             _admission = rig.TransmitAdmissionNow();
+            _own = new SendsOwnKey(rig);
         }
 
         /// <summary>The slice recorder refused or failed the start; its own outcome says why.</summary>
@@ -1922,8 +1923,14 @@ internal static class VoiceMessageSender
         {
             get => _rig.Transmit;
             // Carried to the write (repair round 5, #596 B7).
-            set => _rig.TransmitAdmitted(_admission, value, value ? "a slice send's key" : "a slice send's unkey");
+            set => _own.Ask(value, () =>
+                _rig.TransmitAdmitted(_admission, value, value ? "a slice send's key" : "a slice send's unkey"));
         }
+        private readonly SendsOwnKey _own;
+        public void LetGoOfOwnKey() => _own.LetGo(_admission, "a slice send's key, let go as it failed");
+        // This rig's own start only already: FileStop does nothing until FileStart
+        // here has asked. A box send starts it only once keyed, after its beginning.
+        public void StopOwnStart() => FileStop();
 
         // Playing only once asked and not failed: the recorder marks a slice
         // playing BEFORE the radio confirms, so a refused start reads as
