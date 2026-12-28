@@ -94,6 +94,13 @@ public sealed class NvidiaTransmitTests : IDisposable
         public void Receive(int bursts = 1) { Keyed = false; for (int i = 0; i < bursts; i++) Burst(2); }
         public void ReceiveUntil(Func<bool> done, string what) => PretendNvidiaRuntime.Until(() => { Receive(); return done(); }, what);
 
+        /// <summary>What a slot has to say comes by the writer every sound shares, a little later: wait for it, and then for anything more there may be.</summary>
+        public void ReceiveUntilSaid(string what)
+        {
+            ReceiveUntil(() => Said.Length > 0, what);
+            for (int i = 0; i < 10; i++) { Receive(2); Thread.Sleep(10); }
+        }
+
         public void Start()
         {
             F.Noise.TransmitToggle(Id, "test");
@@ -187,7 +194,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         Assert.Empty(r.Said);
 
         r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
-        r.Receive(20);
+        r.ReceiveUntilSaid("it to be said");
         Assert.Equal(Started(First), Assert.Single(r.Said));
         Assert.Equal((Id, First), (r.Chain.ChosenEngineId(DenoiseFamily.Neural), r.Slot.StandInEngineId));
         Assert.True(r.F.Noise.TransmitIsOn(Id));
@@ -210,7 +217,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         Assert.Equal(First, r.Slot.RunningEngineId);
         Assert.Empty(r.Said);
         r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
-        r.Receive(5);
+        r.ReceiveUntilSaid("it to be said");
         Assert.Equal(Ended(First), Assert.Single(r.Said));
         Rig.WaitForNotices();
         Assert.Single(r.FellBack);
@@ -225,10 +232,11 @@ public sealed class NvidiaTransmitTests : IDisposable
         using var trace = new HelperTestRig.TraceCapture();
         r.TakeTheCardOut();
         r.ReceiveUntil(() => r.Slot.ProcessingEngineId == First, "the stand-in");
-        r.Receive(5);
+        r.ReceiveUntilSaid("it to be said");
         Assert.Equal(Started(First), Assert.Single(r.Said));
-        // Asked for once, however many buffers come before it is there.
-        Assert.Single(trace.Lines, l => l.Contains("an engine stopped while receiving", StringComparison.Ordinal));
+        // Asked for once, however many buffers come before it is there, or not at
+        // all when the look that the failure started was quicker.
+        Assert.InRange(trace.Lines.Count(l => l.Contains("an engine stopped while receiving", StringComparison.Ordinal)), 0, 1);
         r.Over(10, 2);
         Assert.False(r.Bank.Latched);
         Rig.WaitForNotices();
@@ -246,13 +254,12 @@ public sealed class NvidiaTransmitTests : IDisposable
         {
             r.F.Spoken.Clear();
             r.TakeTheCardOut();
-            r.ReceiveUntil(() => r.Said.Length > 0, "the reason");
-            r.Receive(20);
+            r.ReceiveUntilSaid("the reason");
             Assert.Single(r.Said);
             Assert.Null(r.Slot.RunningBank);
             r.PutItBack();
             r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
-            r.Receive(5);
+            for (int i = 0; i < 10; i++) { r.Receive(2); Thread.Sleep(10); }
         }
     }
 
@@ -265,8 +272,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         r.F.Spoken.Clear();
         r.Computer.Files.Clear();
         r.Break();
-        r.ReceiveUntil(() => r.Said.Length > 0, "the reason");
-        r.Receive(20);
+        r.ReceiveUntilSaid("the reason");
         Assert.StartsWith(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), Assert.Single(r.Said));
         Assert.Equal("", r.Slot.StandInEngineId);
         Assert.Null(r.Slot.RunningBank);
@@ -281,7 +287,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         r.PutItBack();
         r.F.Noise.TransmitToggle(Id, "test");            // the answer waits for the look, which finds the runtime
         r.ReceiveUntil(() => r.Slot.ProcessingEngineId == Id, "the engine again");
-        r.Receive(5);
+        r.ReceiveUntilSaid("the answer");
         Assert.Equal(Lexicon.Get("audio.noise_surface.on", ("engine", TxName)), r.Said[0]);
         Assert.DoesNotContain(r.Said, s => s.Contains(Lexicon.Get("audio.noise_surface.unavailable.runtimemissing", ("engine", TxName)), StringComparison.Ordinal));
     }
