@@ -286,6 +286,77 @@ public sealed class QueuedKeyCallsignTests : IDisposable
         NothingOfOursIsUp();
     }
 
+    // ── A refused start does not hold an off behind it on the log ────────
+
+    /// <summary>
+    /// An emergency off queued behind the start, of the carrier that does not
+    /// itself revoke it: a tune off revokes a queued tune, a key off a queued key.
+    /// </summary>
+    private (TransmitKillSwitch.Carrier Carrier, string Command) TheOffBehind(string start)
+    {
+        bool mox = start is "tune" or "manual tuner";
+        typeof(FlexBase).GetField(mox ? "_ownKeyRequested" : "_ownTuneRequested", Any)!.SetValue(Rig, true);   // so the off is written
+        return mox ? (TransmitKillSwitch.Carrier.Mox, "xmit 0") : (TransmitKillSwitch.Carrier.Tune, "transmit tune 0");
+    }
+
+    private void WithTracingOn(Action work)
+    {
+        bool on = JJTrace.Tracing.On;
+        var level = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        try { work(); }
+        finally { JJTrace.Tracing.On = on; JJTrace.Tracing.TheSwitch.Level = level; }
+    }
+
+    [Theory]
+    [MemberData(nameof(Starts))]
+    public void An_off_behind_a_start_dropped_at_its_run_goes_out_while_the_log_is_stalled(string start, string command)
+    {
+        WithTracingOn(() =>
+        {
+            using var after = Ask(start);
+            int before = Sent(command);
+            var off = TheOffBehind(start);
+            TransmitKillSwitch.DropCarrier(Rig, off.Carrier);
+            Operator("");
+            int offs = QueuedCommandTraceTests.WhileTheLogIsStalled(Drain, () => Sent(off.Command), out _);
+            Assert.Equal(1, offs);
+            Assert.Equal(before, Sent(command));           // control: the start was refused
+        });
+    }
+
+    [Theory]
+    [InlineData("transmit", "xmit 1")]
+    [InlineData("tune", "transmit tune 1")]
+    [InlineData("manual tuner", "transmit tune 1")]
+    [InlineData("CW message", "cwx send")]
+    [InlineData("CW typing", "cwx send")]
+    [InlineData("check's own key", "xmit 1")]
+    public void An_off_behind_a_start_dropped_at_its_bytes_goes_out_while_the_log_is_stalled(string start, string command)
+    {
+        WithTracingOn(() =>
+        {
+            using var after = Ask(start);
+            var off = TheOffBehind(start);
+            TransmitKillSwitch.DropCarrier(Rig, off.Carrier);
+            bool reached = false;
+            _c.F.Vendor.Transport.BeforeTheBytes = text =>
+            {
+                if (reached || !text.StartsWith(command, StringComparison.OrdinalIgnoreCase)) return;
+                reached = true;
+                // On a thread of its own: the change of operator is not the worker's work.
+                var change = new System.Threading.Thread(() => Operator("")) { IsBackground = true };
+                change.Start();
+                change.Join();
+            };
+            int offs = QueuedCommandTraceTests.WhileTheLogIsStalled(Drain, () => Sent(off.Command), out _);
+            Assert.True(reached, "control: the start reached the transport");
+            Assert.Equal(1, offs);
+            Assert.Equal(0, Sent(command));                // control: the start was refused
+        });
+    }
+
     // ── An off is never refused, held or delayed ─────────────────────────
 
     [Fact]
