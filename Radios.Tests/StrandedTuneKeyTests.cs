@@ -3137,7 +3137,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     [Theory]
-    [InlineData("TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);", 2)]
+    [InlineData("TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);", 3)]   // the hard kill, DropCarrierNow and, since #1492, every other safety stop (SetTx)
     public void The_ptt_controllers_stops_drop_the_tune_carrier(string line, int times)
     {
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/PttSafetyController.cs"));

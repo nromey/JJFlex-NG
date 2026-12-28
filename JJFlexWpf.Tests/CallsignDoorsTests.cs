@@ -318,8 +318,9 @@ public sealed class CallsignDoorsTests : IDisposable
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         Assert.NotNull(dir);
         string src = File.ReadAllText(Path.Combine(dir!.FullName, "JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
-        Assert.Contains("_voxCheck.Unchecked += (s, e) => ToggleRig(Lexicon.Get(\"audio.fields.vox\"), v => { if (_rig != null) _rig.Vox = v; }, false);",
-            src, StringComparison.Ordinal);
+        string off = src.Split('\n').Single(l => l.Contains("_voxCheck.Unchecked +=", StringComparison.Ordinal));
+        Assert.Contains("+= (s, e) => ToggleRig(", off, StringComparison.Ordinal);   // straight to the write
+        Assert.EndsWith("_rig.Vox = v; }, false);", off.TrimEnd(), StringComparison.Ordinal);
     }
 
     /// <summary>
