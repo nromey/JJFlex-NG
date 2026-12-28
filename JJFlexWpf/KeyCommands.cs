@@ -7051,10 +7051,12 @@ public class KeyCommands
             DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.ModeLayerContext),
             DescribeClosed = () => Radios.Lexicon.Get("settings.mode_layer.closed"),
             Snapshot = () => () => putBack = keys.PutBack(),
-            DescribeLayerRestored = (layer, restored) => keys.RestoreRefusal ?? Radios.Lexicon.Get(
-                putBack ? "settings.mode_layer.restored"
-                : keys.Changed ? "settings.mode_layer.closed"
-                : "settings.mode_layer.restored_nothing"),
+            DescribeLayerRestored = (layer, restored) => keys.RestoreRefusal is { } why
+                ? Radios.Lexicon.Get("settings.mode_layer.not_restored", ("reason", why))
+                : Radios.Lexicon.Get(
+                    putBack ? "settings.mode_layer.restored"
+                    : keys.Changed ? "settings.mode_layer.closed"
+                    : "settings.mode_layer.restored_nothing"),
             // An arrow, Home, End or a digit has nothing to move here.
             PickTargetHint = () => LayerUnknownKey(KeyInventory.ModeLayerContext, Keys.None, Radios.ValueLayerRefusal.NowhereToGo),
             PassThroughKeys = ActsInPlaceInsideALayer,

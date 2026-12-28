@@ -243,7 +243,9 @@ public sealed class NoiseLevelTruthTests
             f.Radio.RefusesLevel = _ => true;
             keys.Handle(Keys.Up);
             for (int i = 0; i < 5; i++) f.Clock.RunAll();
-            Assert.DoesNotContain("55", Assert.Single(f.Spoken.Said).Text);
+            // Not "Not allowed" either: the radio was never asked.
+            Assert.Equal(Lexicon.Get("audio.noise_surface.level_unknown", ("engine", EngineName(StandardNr))),
+                Assert.Single(f.Spoken.Said).Text);
             Assert.Equal(50, f.Noise.NumberOf(f.Noise.CurrentLever!));
         }
     }
@@ -284,6 +286,27 @@ public sealed class NoiseLevelTruthTests
             f.Spoken.Clear();
             f.Noise.SpeakActive();
             Assert.Contains(item, f.Spoken.Last);
+        }
+    }
+
+    [Theory]
+    [InlineData(VerbosityLevel.Critical)]
+    [InlineData(VerbosityLevel.Terse)]
+    [InlineData(VerbosityLevel.Chatty)]
+    public void A_correction_heard_on_another_engine_names_its_own(VerbosityLevel verbosity)
+    {
+        var (f, keys) = On(StandardNr, 50);
+        using (f)
+        {
+            f.Spoken.Verbosity = verbosity;
+            keys.Handle(Keys.Up);
+            f.Clock.RunAll();
+            f.Radio.Levels[StandardNr] = 50;   // the old level arrives late
+            keys.Handle(NoiseLayerKeys.EngineKeys.Single(k => k.Value == "radio_nb").Key);
+            f.Spoken.Clear();
+            f.Clock.RunAll();
+            Assert.Contains(f.Spoken.Said, s => s.Text.Contains(Lexicon.Get("audio.noise_surface.level", VerbosityLevel.Chatty,
+                ("engine", EngineName(StandardNr)), ("value", "50"))));
         }
     }
 

@@ -53,9 +53,12 @@ internal sealed class ModeLayerKeys
     internal void StartHere()
     {
         _slice = _rig.RXSliceIdentity;
-        _opened = _rig.Mode ?? "";
+        _opened = Now;
         _asked = null;
     }
+
+    /// <summary>The slice's own mode. Not <see cref="FlexBase.Mode"/>, which on split reads the transmit slice while transmitting.</summary>
+    private string Now => _rig.RXMode ?? "";
 
     internal bool Handle(Keys k)
     {
@@ -98,19 +101,20 @@ internal sealed class ModeLayerKeys
     /// <summary>
     /// Escape: the mode the layer opened in, on the slice it was opened on.
     /// Only the layer's own change is undone: a mode chosen elsewhere since
-    /// stays. True when a mode was asked for.
+    /// stays. True when a mode was asked for; a refusal, transmitting included,
+    /// is kept for the closing sentence.
     /// </summary>
     internal bool PutBack()
     {
-        string now = _rig.Mode ?? "";
-        bool ours = _asked != null && (Same(now, _asked) || Same(now, _opened));
+        bool ours = _asked != null && (Same(Now, _asked) || Same(Now, _opened));
         if (!ours || Same(_asked, _opened) || _opened.Length == 0
-            || !ReferenceEquals(_slice, _rig.RXSliceIdentity) || _rig.Transmit)
+            || !ReferenceEquals(_slice, _rig.RXSliceIdentity))
             return false;
         RestoreRefusal = _window.AskRadioForMode(_rig, _opened);
         return RestoreRefusal == null;
     }
 
+    /// <summary>Why the way back was refused, or null.</summary>
     internal string? RestoreRefusal { get; private set; }
 
     /// <summary>True when the layer asked for a mode and the slice is left in another than it opened in.</summary>

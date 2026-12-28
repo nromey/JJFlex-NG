@@ -4865,6 +4865,7 @@ namespace Radios.Tests
                 "settings.mode_layer.transmitting",
                 "settings.mode_layer.no_slice",
                 "settings.mode_layer.stopped",
+                "settings.mode_layer.not_restored",
                 "audio.noise_surface.level_unknown",
                 "settings.mode_help.usb",
                 "settings.mode_help.lsb",

@@ -9598,9 +9598,11 @@ public partial class MainWindow : UserControl
     /// menu's Next and Previous Mode rows say it once the menu has closed, so
     /// the menu's own close announcements do not cut it (#1117, repair round 1).
     /// Null when there is no radio to ask, or when the cycle has nowhere to
-    /// go (that refusal is said here, as main's cycle always said it).
+    /// go, or when the radio is not asked. That refusal is said here, unless
+    /// <paramref name="sayRefusal"/> takes it: the menu's rows say it once the
+    /// menu has closed, as they do the mode.
     /// </summary>
-    public string? CycleModeQuietly(int direction)
+    public string? CycleModeQuietly(int direction, Action<string>? sayRefusal = null)
     {
         if (RigControl == null || !_radioPowerOn) return null;
 
@@ -9618,31 +9620,34 @@ public partial class MainWindow : UserControl
         {
             // DRAFT PROSE: an emptied cycle has nowhere to go; a cycle whose
             // modes this radio does not have says so instead.
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(saved.Count > 0
+            Refuse(Radios.Lexicon.Get(saved.Count > 0
                     ? "settings.mode_cycle.none_on_radio_press"
-                    : "settings.mode_cycle.empty_press"),
-                Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
-                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+                    : "settings.mode_cycle.empty_press"));
             return null;
         }
         if (string.Equals(newMode, currentMode, StringComparison.OrdinalIgnoreCase))
         {
             // DRAFT PROSE: one mode in the cycle, and the slice is already in it.
-            Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get(Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle), ("mode", Radios.ModeWords.Spoken(newMode))),
-                Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
-                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+            Refuse(Radios.Lexicon.Get(Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle), ("mode", Radios.ModeWords.Spoken(newMode))));
             return null;
         }
 
-        return TryChooseMode(newMode) ? newMode : null;
+        return TryChooseMode(newMode, sayRefusal) ? newMode : null;
+
+        void Refuse(string sentence)
+        {
+            if (sayRefusal != null) sayRefusal(sentence);
+            else Radios.ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
+                subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+        }
     }
 
-    private bool TryChooseMode(string mode)
+    private bool TryChooseMode(string mode, Action<string>? sayRefusal = null)
     {
         string? refusal = AskRadioForMode(RigControl!, mode);
         if (refusal == null) return true;
-        Radios.ScreenReaderOutput.Speak(refusal, VerbosityLevel.Terse, true);
+        if (sayRefusal != null) sayRefusal(refusal);
+        else Radios.ScreenReaderOutput.Speak(refusal, VerbosityLevel.Terse, true);
         return false;
     }
 

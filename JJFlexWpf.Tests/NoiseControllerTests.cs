@@ -1398,9 +1398,10 @@ public sealed class NoiseControllerTests
         }
 
         // The mode rows: hold the noise answer, then write at the click, then hand the sentence on. No wait before the write.
-        string row = Body("AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () =>", "() => string.Equals(Rig?.Mode, m");
+        Assert.Contains("AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () => ChooseModeFromMenu(m),", menu);
+        string row = Body("internal void ChooseModeFromMenu(string m)", "\n    }\n");
         int hold = row.IndexOf("_window.Noise.HoldModeAnswer()", StringComparison.Ordinal);
-        int write = row.IndexOf("_window.AskRadioForMode(() => rig.Mode = m);", StringComparison.Ordinal);
+        int write = row.IndexOf("_window.AskRadioForMode(rig, m)", StringComparison.Ordinal);
         int say = row.IndexOf("SayModeAfterMenuClose(", StringComparison.Ordinal);
         Assert.True(hold >= 0 && write > hold && say > write, "hold " + hold + ", write " + write + ", say " + say);
         Assert.DoesNotContain("Delay", row);
@@ -1408,8 +1409,9 @@ public sealed class NoiseControllerTests
 
         // Next and Previous Mode: the same, through CycleModeQuietly.
         // The write at the click, in the row itself; the word and the hold after it.
-        Assert.Contains("AddWired(modeSub, \"Next Mode\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));", menu);
-        Assert.Contains("AddWired(modeSub, \"Previous Mode\", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));", menu);
+        Assert.Contains("AddWired(modeSub, \"Next Mode\", () => CycleModeFromMenu(1));", menu);
+        Assert.Contains("AddWired(modeSub, \"Previous Mode\", () => CycleModeFromMenu(-1));", menu);
+        Assert.Contains("SayCycledModeAfterMenuClose(_window.CycleModeQuietly(direction, SayModeRefusalAfterMenuClose));", menu);
         Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Next Mode\", CommandValues.ModeNext));", menu);
         Assert.Contains("_modeShortcuts.Add((modeSub, _nextId - 1, \"Previous Mode\", CommandValues.ModePrev));", menu);
         string cycle = Body("private void SayCycledModeAfterMenuClose(string? mode)", "\n    }\n");

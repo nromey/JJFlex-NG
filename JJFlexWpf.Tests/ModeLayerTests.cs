@@ -296,6 +296,143 @@ public sealed class ModeLayerTests : IDisposable
         Assert.True(commands.LiveValueLayer!.IsLive);
     }
 
+    // ── Escape when the way back is refused ──
+
+    private void SetRig(string field, object value) => typeof(FlexBase).GetField(field, Any)!.SetValue(_station.Rig, value);
+
+    private void StopTheQueue()
+    {
+        object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(_station.Rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, false);
+    }
+
+    /// <summary>
+    /// On split the rig's Mode is the transmit slice's while transmitting, so
+    /// the layer has to know its own change by the receive slice.
+    /// </summary>
+    [Theory]
+    [InlineData("transmitting")]
+    [InlineData("transmitting on split")]
+    [InlineData("stopped")]
+    public void Escape_refused_the_way_back_says_why_that_the_mode_stays_and_that_the_layer_closed(string state)
+    {
+        var commands = Open();
+        Press(commands, Keys.L);
+        Assert.Equal(new[] { "LSB" }, Asked());
+        SetRig("_RXMode", "LSB");   // the radio answered
+        if (state == "stopped") StopTheQueue();
+        else
+        {
+            SetRig("_TXMode", state == "transmitting" ? "LSB" : "CW");
+            SetRig("_Transmit", true);
+            Assert.Equal(state == "transmitting" ? "LSB" : "CW", _station.Rig.Mode);
+        }
+
+        string? said = SpokenAfter(() => Press(commands, Keys.Escape));
+
+        string why = state == "stopped" ? Lexicon.Get("settings.mode_layer.stopped") : Lexicon.Get("settings.mode_layer.transmitting");
+        Assert.Equal(Lexicon.Get("settings.mode_layer.not_restored", ("reason", why)), said);
+        Assert.Contains("stays", said);
+        Assert.Contains("closed", said);
+        Assert.DoesNotContain("unchanged", said);
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(new[] { "LSB" }, Asked());
+    }
+
+    [Fact]
+    public void Escape_while_transmitting_with_nothing_changed_says_only_that()
+    {
+        var commands = Open();
+        SetRig("_Transmit", true);
+        Assert.Equal(Lexicon.Get("settings.mode_layer.restored_nothing"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Empty(Asked());
+    }
+
+    // ── The Slice menu's Mode rows, and Next and Previous Mode there ──
+
+    /// <summary>
+    /// Run one menu row on a private STA thread the (uninitialized) window
+    /// answers to. No menu, no window. Returns what was said at the click, what
+    /// was said by the time the menu would have closed, and whether the noise
+    /// controller's answer was still held after the click.
+    /// </summary>
+    private (List<string> AtClick, List<string> After, int Held) FromMenu(Action<NativeMenuBar> row)
+    {
+        var main = _station.Main;
+        var menu = (NativeMenuBar)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(NativeMenuBar));
+        typeof(NativeMenuBar).GetField("_window", Any)!.SetValue(menu, main);
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        List<string> Since() => ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).ToList();
+        List<string> atClick = new(), after = new();
+        int held = -1;
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(dispatcher));
+                typeof(System.Windows.Threading.DispatcherObject).GetField("_dispatcher", Any)!.SetValue(main, dispatcher);
+                ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+                row(menu);
+                atClick = Since();
+                held = (int)typeof(NoiseController).GetField("_modeAnswerHolds", Any)!.GetValue(main.Noise)!;
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                _ = System.Threading.Tasks.Task.Delay(MenuModeSentence.AfterMenuCloseMs + 700)
+                    .ContinueWith(_ => frame.Continue = false);
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                after = Since();
+                dispatcher.InvokeShutdown();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the STA thread did not finish");
+        if (failure != null) throw failure;
+        return (atClick, after, held);
+    }
+
+    [Theory]
+    [InlineData("row", "transmitting")]
+    [InlineData("row", "stopped")]
+    [InlineData("next", "transmitting")]
+    [InlineData("next", "stopped")]
+    [InlineData("previous", "transmitting")]
+    public void A_mode_refused_from_the_menu_is_explained_after_it_closes_and_never_said_as_selected(string item, string reason)
+    {
+        if (reason == "stopped") StopTheQueue(); else SetRig("_Transmit", true);
+        int before = _station.Main.ModeChoices;
+
+        var (atClick, after, held) = FromMenu(menu =>
+        {
+            if (item == "row") menu.ChooseModeFromMenu("LSB");
+            else menu.CycleModeFromMenu(item == "next" ? 1 : -1);
+        });
+
+        string why = reason == "stopped" ? Lexicon.Get("settings.mode_layer.stopped") : Lexicon.Get("settings.mode_layer.transmitting");
+        Assert.DoesNotContain(why, atClick);          // the closing menu would cut it off
+        Assert.Single(after, m => m == why);
+        Assert.DoesNotContain(after, m => m.StartsWith(Lexicon.Get("settings.mode.selected", ("m", "LSB")), StringComparison.Ordinal));
+        Assert.DoesNotContain("LSB", after);
+        Assert.Equal(before, _station.Main.ModeChoices);
+        Assert.Equal(0, held);                        // the noise answer is not kept waiting for a sentence that never comes
+        Assert.Empty(Asked());
+    }
+
+    [Fact]
+    public void A_mode_the_menu_did_ask_for_is_counted_and_said_after_it_closes()
+    {
+        int before = _station.Main.ModeChoices;
+        string selected = Lexicon.Get("settings.mode.selected", ("m", "LSB"));
+        var (atClick, after, held) = FromMenu(menu => menu.ChooseModeFromMenu("LSB"));
+        Assert.DoesNotContain(selected, atClick);
+        Assert.Contains(after, m => m.StartsWith(selected, StringComparison.Ordinal));
+        Assert.Equal(before + 1, _station.Main.ModeChoices);
+        Assert.Equal(1, held);
+        Assert.Equal(new[] { "LSB" }, Asked());
+    }
+
     [Fact]
     public void The_list_forwards_the_repeat_of_Enter_and_of_the_key_itself()
     {

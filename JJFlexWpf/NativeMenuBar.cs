@@ -2767,36 +2767,16 @@ public partial class NativeMenuBar : IDisposable
                 // and a screen reader had nothing to announce. The operator had
                 // to leave the menu to find out, then come back.
                 // In words, as every announcement says it (#942): "Digital USB", not "DIGU".
-                AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () =>
-                {
-                    if (Rig is not { } rig) { SpeakNoRadio(); return; }
-                    if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(rig.RadioModeList), m))
-                    {
-                        // The same sentence SetMode refuses with (DRAFT there).
-                        SpeakAfterMenuClose(Radios.Lexicon.Get("settings.mode.not_on_radio",
-                            ("mode", Radios.ModeWords.Spoken(m))));
-                        return;
-                    }
-                    // The radio is asked AT THE CLICK, so the setter captures the
-                    // slice the operator is on now (#1117, repair round 1: asked
-                    // half a second later, a newer choice or another slice could
-                    // be overwritten). Only the sentence waits for the menu to
-                    // close, with the noise controller's answer held behind it.
-                    var noiseAnswer = _window.Noise.HoldModeAnswer();
-                    int slice = rig.RXVFO;
-                    _window.AskRadioForMode(() => rig.Mode = m);
-                    int choice = _window.ModeChoices;
-                    SayModeAfterMenuClose(Radios.Lexicon.Get("settings.mode.selected", ("m", Radios.ModeWords.Spoken(m))), rig, slice, choice, noiseAnswer);
-                },
+                AddRadioChecked(modeSub, Radios.ModeWords.Spoken(m) + accel, () => ChooseModeFromMenu(m),
                 () => string.Equals(Rig?.Mode, m, StringComparison.OrdinalIgnoreCase));
                 if (command.HasValue)
                     _modeShortcuts.Add((modeSub, _checkItems[^1].id, Radios.ModeWords.Spoken(m), command.Value));
             }
             AddSep(modeSub);
             // Asked for at the click; said once the menu has closed (#1117, repair round 1).
-            AddWired(modeSub, "Next Mode", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(1)));
+            AddWired(modeSub, "Next Mode", () => CycleModeFromMenu(1));
             _modeShortcuts.Add((modeSub, _nextId - 1, "Next Mode", CommandValues.ModeNext));
-            AddWired(modeSub, "Previous Mode", () => SayCycledModeAfterMenuClose(_window.CycleModeQuietly(-1)));
+            AddWired(modeSub, "Previous Mode", () => CycleModeFromMenu(-1));
             _modeShortcuts.Add((modeSub, _nextId - 1, "Previous Mode", CommandValues.ModePrev));
 
             // Audio
@@ -3831,6 +3811,45 @@ public partial class NativeMenuBar : IDisposable
         {
             SpeakAfterMenuClose(Radios.Lexicon.Get("settings.menu.coming_soon", ("text", text)));
         };
+    }
+
+    /// <summary>A Mode row: the same request as the mode keys, so a mode is said as selected only when the radio was asked for it.</summary>
+    internal void ChooseModeFromMenu(string m)
+    {
+        if (Rig is not { } rig) { SpeakNoRadio(); return; }
+        if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(rig.RadioModeList), m))
+        {
+            // The same sentence SetMode refuses with (DRAFT there).
+            SpeakAfterMenuClose(Radios.Lexicon.Get("settings.mode.not_on_radio",
+                ("mode", Radios.ModeWords.Spoken(m))));
+            return;
+        }
+        // The radio is asked AT THE CLICK, so the request captures the
+        // slice the operator is on now (#1117, repair round 1: asked
+        // half a second later, a newer choice or another slice could
+        // be overwritten). Only the sentence waits for the menu to
+        // close, with the noise controller's answer held behind it.
+        var noiseAnswer = _window.Noise.HoldModeAnswer();
+        int slice = rig.RXVFO;
+        if (_window.AskRadioForMode(rig, m) is { } refusal)
+        {
+            noiseAnswer.Dispose();
+            SayModeRefusalAfterMenuClose(refusal);
+            return;
+        }
+        int choice = _window.ModeChoices;
+        SayModeAfterMenuClose(Radios.Lexicon.Get("settings.mode.selected", ("m", Radios.ModeWords.Spoken(m))), rig, slice, choice, noiseAnswer);
+    }
+
+    /// <summary>Next and Previous Mode.</summary>
+    internal void CycleModeFromMenu(int direction) =>
+        SayCycledModeAfterMenuClose(_window.CycleModeQuietly(direction, SayModeRefusalAfterMenuClose));
+
+    /// <summary>Why no mode was asked for, once the menu has closed; dropped if a mode has been chosen since.</summary>
+    private void SayModeRefusalAfterMenuClose(string refusal)
+    {
+        int choice = _window.ModeChoices;
+        SpeakAfterMenuClose(refusal, stillTrue: () => _window.ModeChoices == choice);
     }
 
     /// <summary>

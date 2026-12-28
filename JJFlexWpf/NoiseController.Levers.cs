@@ -736,11 +736,15 @@ namespace JJFlexWpf
                     {
                         _levelShadow.Remove(e.Id);
                         // A correction still matters after a different action.
-                        // Queue it behind that action rather than interrupting.
+                        // Queue it behind that action rather than interrupting,
+                        // and take the level sentence that names its engine:
+                        // the operator may be on another one by now.
+                        bool movedOn = _operatorActions != actions;
                         string correction = L("audio.noise_surface.lever_refused", ("lever", LeverName(lever)))
-                            + " " + L(IsOn(e.Id) ? "audio.noise_surface.level" : "audio.noise_surface.level_off",
+                            + " " + Lexicon.Get(IsOn(e.Id) ? "audio.noise_surface.level" : "audio.noise_surface.level_off",
+                                movedOn ? VerbosityLevel.Chatty : _speaker.Verbosity,
                                 ("engine", NameOf(e.Id)), ("value", ValueText(lever)));
-                        if (_operatorActions == actions) Say(correction, SpeechSubject.NoiseLevel);
+                        if (!movedOn) Say(correction, SpeechSubject.NoiseLevel);
                         else SayAfter(correction, SpeechSubject.NoiseLevel);
                         return;
                     }
