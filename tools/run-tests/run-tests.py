@@ -255,19 +255,20 @@ def built_file(project_file, configuration):
 
 
 def find_tests(dll):
-    """How many tests the built assembly lists for each method."""
+    """The tests the built assembly lists, by name, and how many have that name: a
+    long value is shown cut short, so two rows of one theory can look alike."""
     code, out, err = output_of(["dotnet", "vstest", dll, "--ListTests"])
     rows = [line[4:] for line in out.splitlines() if line.startswith("    ")]
     if code != 0 or not rows:
         raise Refused("The tests in %s could not be listed:\n%s" % (dll, (out + err).strip()[-2000:]))
-    return collections.Counter(method_of(r) for r in rows)
+    return collections.Counter(rows)
 
 
-def hold_list_to_assembly(project, groups, counts):
+def hold_list_to_assembly(project, groups, tests):
     listed = {c: g for g in groups for c in g.classes}
     in_class = collections.Counter()
-    for method, n in counts.items():
-        in_class[class_of(method)] += n
+    for test, n in tests.items():
+        in_class[class_of(test)] += n
     problems = ["%s is in no group. Give it a line in %s/%s." % (c, project, LIST_NAME)
                 for c in sorted(set(in_class) - set(listed))]
     problems += ["%s is listed in %s/%s, but the built tests have no such class." % (c, project, LIST_NAME)
@@ -361,7 +362,6 @@ class Outcome:
         self.passed = self.ran = self.answered = 0  # listed tests that ran; that ran or were skipped
         self.skipped = []  # names
         self.executions = []  # (execution id, name) of each result
-        self.results = collections.Counter()  # how many of them each method has
         self.seconds = 0.0
         self.times = {}  # seconds in each test
 
@@ -369,17 +369,11 @@ class Outcome:
 def read_results(path, outcome):
     ns = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
     root = ET.parse(path).getroot()
-    methods = {}
-    for unit in root.iter(ns + "UnitTest"):
-        method = unit.find(ns + "TestMethod")
-        if method is not None:
-            methods[unit.get("id")] = method_of("%s.%s" % (method.get("className"), method.get("name")))
     ran, answered = set(), set()
     for r in root.iter(ns + "UnitTestResult"):
         name, verdict = r.get("testName"), r.get("outcome")
         answered.add(r.get("testId"))
         outcome.executions.append((r.get("executionId"), name))
-        outcome.results[methods.get(r.get("testId"))] += 1
         if verdict != "NotExecuted":
             ran.add(r.get("testId"))
             outcome.times[name] = max(outcome.times.get(name, 0), seconds(r.get("duration")))
@@ -393,7 +387,7 @@ def read_results(path, outcome):
             outcome.failures.append((name, (message.text or "") if message is not None else verdict,
                                      (stack.text or "") if stack is not None else ""))
     # A theory whose rows cannot be listed is one listed test with several results
-    # under one id. So the ids are held to the listing, and the results as well.
+    # under one id, so this counts ids; the names are held to the listing as well.
     outcome.ran, outcome.answered = len(ran), len(answered)
     summary = root.find(ns + "ResultSummary")
     counters = summary.find(ns + "Counters") if summary is not None else None
@@ -404,10 +398,30 @@ def read_results(path, outcome):
     if total != str(len(outcome.executions)):
         outcome.problems.append("its results file gives %s as the total and holds %s" % (
             total, plural(len(outcome.executions), "result")))
-    return collections.Counter(methods.get(i, "a test the results file does not describe") for i in answered)
 
 
-def run_group(group, dll, counts, results, minutes, may_skip):
+def not_as_listed(listed, results):
+    """Each test that was listed and has no result, or has a result and was not listed,
+    row by row and by name: one row must not stand in for another. Said once a method."""
+    differing = {}
+    for sort, names in enumerate((listed - results, results - listed)):
+        for name in names.elements():
+            differing.setdefault(method_of(name), ([], []))[sort].append(name)
+    problems = []
+    for method, (missing, unlisted) in sorted(differing.items()):
+        if missing == [method] and unlisted:
+            problems.append("%s: 1 test listed, and %s. Its rows are found only while it runs, so nobody would notice a "
+                            "missing one. Let each row be a plain value, such as a name the test looks its data up by"
+                            % (method, plural(len(unlisted), "result")))
+            continue
+        for names, what in (missing, "was listed and has no result"), (unlisted, "has a result and was not listed"):
+            if names:
+                more = len(names) - 1
+                problems.append("%s %s%s" % (sorted(names)[0], what, ", and %d more of %s" % (more, method) if more else ""))
+    return problems
+
+
+def run_group(group, dll, tests, results, minutes, may_skip):
     outcome = Outcome(group)
     folder = os.path.join(results, "%s-%s" % (group.project, group.name))
     os.makedirs(folder)
@@ -436,7 +450,7 @@ def run_group(group, dll, counts, results, minutes, may_skip):
         outcome.problems.append("it left no results" if late else "its process ended with code %d and left no results" % code)
         return outcome
     try:
-        answered = read_results(path, outcome)
+        read_results(path, outcome)
     except ET.ParseError as e:
         outcome.problems.append("its results could not be read (%s)" % e)
         return outcome
@@ -445,15 +459,9 @@ def run_group(group, dll, counts, results, minutes, may_skip):
     for name in outcome.skipped:
         if (group.project, without_values(name)) not in may_skip:
             outcome.problems.append("%s was skipped, and %s gives no reason for it" % (name, SKIP_LIST))
-    # Each method, not each class: one test must not stand in for another.
-    listed = {m: n for m, n in counts.items() if class_of(m) in group.classes}
-    for m in sorted(set(listed) | set(answered)):
-        if answered[m] != listed.get(m, 0):
-            outcome.problems.append("%s: %s listed, %d with a result" % (m, plural(listed.get(m, 0), "test"), answered[m]))
-        elif outcome.results[m] > answered[m]:
-            outcome.problems.append("%s: %s listed, and %d results. Its rows are found only while it runs, so nobody would "
-                                    "notice a missing one. Let each row be a plain value, such as a name the test looks "
-                                    "its data up by" % (m, plural(listed[m], "test"), outcome.results[m]))
+    outcome.problems += not_as_listed(
+        collections.Counter({t: n for t, n in tests.items() if class_of(t) in group.classes}),
+        collections.Counter(name for _, name in outcome.executions))
     if code != 0 and not outcome.failures and not outcome.problems:
         outcome.problems.append("every test in it passed but its process ended with code %d" % code)
     return outcome
@@ -528,8 +536,8 @@ def run(args):
     outcomes = []
 
     def one(g):
-        dll, counts = found[g.project]
-        return run_group(g, dll, counts, results, args.minutes, may_skip)
+        dll, tests = found[g.project]
+        return run_group(g, dll, tests, results, args.minutes, may_skip)
 
     def side_by_side(these, at_once):
         pool = ThreadPoolExecutor(at_once)
