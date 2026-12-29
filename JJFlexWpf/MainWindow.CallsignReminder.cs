@@ -324,7 +324,8 @@ public partial class MainWindow
         if (_pendingSettle is { } settle)
         {
             _pendingSettle = null;
-            ConnectBriefing.Current.Settle(settle.lead, settle.censusFull);
+            if (RigControl is { IsConnected: false }) BriefingEndsWithoutRadio();   // it went while the notice was up (#1596)
+            else ConnectBriefing.Current.Settle(settle.lead, settle.censusFull);
         }
     }
 }

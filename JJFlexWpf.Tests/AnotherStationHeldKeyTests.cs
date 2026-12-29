@@ -156,10 +156,21 @@ public sealed class AnotherStationHeldKeyTests : IDisposable
         string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "PttSafetyController.cs"));
         // Internal since the third 2026-11-09 junk box batch: Check your
         // audio's start path calls it with its own door names (#910).
-        int at = src.IndexOf("internal bool RefuseWhileAnotherStationTransmits(string door)", StringComparison.Ordinal);
-        Assert.True(at > 0);
-        string body = src.Substring(at, src.IndexOf("\n        }", at, StringComparison.Ordinal) - at);
-        Assert.Contains("if (!AnotherStationRefusalIsNew(door)) return true;", body, StringComparison.Ordinal);
+        string Body(string signature)
+        {
+            int at = src.IndexOf(signature, StringComparison.Ordinal);
+            Assert.True(at > 0, signature);
+            return src.Substring(at, src.IndexOf("\n        }", at, StringComparison.Ordinal) - at);
+        }
+        // Refused on the reading alone, whatever the gate then says; the gate
+        // stands only in the part that says it (#1590, repair 1: a recorded
+        // message says its refusals through that part too).
+        string refuses = Body("internal bool RefuseWhileAnotherStationTransmits(string door)");
+        Assert.Contains("if (!AnotherStationTransmitting(SafeRig())) return false;", refuses, StringComparison.Ordinal);
+        Assert.Contains("SayRefusedOncePerPress(door, ", refuses, StringComparison.Ordinal);
+        Assert.DoesNotContain("AnotherStationRefusalIsNew", refuses, StringComparison.Ordinal);
+        string body = Body("internal void SayRefusedOncePerPress(string door, string because, string sentence)");
+        Assert.Contains("if (!AnotherStationRefusalIsNew(door)) return;", body, StringComparison.Ordinal);
         Assert.DoesNotContain("ZeroPowerDoors", body, StringComparison.Ordinal);
         Assert.DoesNotContain(".Decide(", src, StringComparison.Ordinal);
         Assert.Contains("EarconPlayer.Warning2Beep();", body, StringComparison.Ordinal);

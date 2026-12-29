@@ -183,6 +183,149 @@ public sealed class SystemWideKeysAtStartTests : IDisposable
         finally { try { Directory.Delete(folder, true); } catch { } }
     });
 
+    // ── our default, chosen on purpose, is a choice (#1598) ──
+
+    /// <summary>A panel on its own folder, and what an operator does in it. The conflict report, which asks Windows for real, is never run.</summary>
+    private static void InSettings(SystemWideKeysConfig config, Action<SystemWideKeysPanel, string> body) => FrequencyRowRig.OnSta(() =>
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "jjflex-chosen-key-" + Guid.NewGuid().ToString("N"));
+        try { body(new SystemWideKeysPanel(config, folder), folder); }
+        finally { try { Directory.Delete(folder, true); } catch { } }
+    });
+
+    /// <summary>What a key capture does with the chord he pressed, without the conflict report.</summary>
+    private static void Pick(SystemWideKeysPanel panel, SystemWideRole role, Keys chord)
+    {
+        var draft = typeof(SystemWideKeysPanel).GetField("_draft", Any)!;
+        draft.SetValue(panel, ((SystemWideKeySet)draft.GetValue(panel)!).Choose(role, chord));
+        typeof(SystemWideKeysPanel).GetMethod("RefreshRoleLabel", Any)!.Invoke(panel, new object[] { role });
+    }
+
+    private static void Reset(SystemWideKeysPanel panel) =>
+        FrequencyRowRig.Said(() => typeof(SystemWideKeysPanel).GetMethod("ResetToDefaults", Any)!.Invoke(panel, null));
+
+    private static string Row(SystemWideKeysPanel panel, SystemWideRole role) =>
+        System.Windows.Automation.AutomationProperties.GetName(
+            ((Dictionary<SystemWideRole, System.Windows.Controls.Button>)typeof(SystemWideKeysPanel).GetField("_changeButtons", Any)!.GetValue(panel)!)[role]);
+
+    private static string Label(string key, SystemWideRole role, Keys chord) =>
+        Lexicon.Get(key, ("role", SystemWideKeys.RoleName(role)), ("chord", KeyManifest.FormatKey(chord)));
+
+    [Theory]
+    [InlineData(SystemWideRole.Leader)]
+    [InlineData(SystemWideRole.PushToTalk)]
+    [InlineData(SystemWideRole.TransmitLock)]
+    public void Our_default_chosen_on_purpose_is_his_at_once_and_at_the_next_start(SystemWideRole role)
+    {
+        Keys usual = SystemWideKeySet.Defaults.For(role);
+        _taken.Add(usual);
+        Start(SystemWideKeySet.Defaults);
+        Assert.Equal(Keys.None, SystemWideKeys.Current.For(role));        // positive control: it was left
+        InSettings(new SystemWideKeysConfig(), (panel, folder) =>
+        {
+            Assert.Equal(Label("settings.systemwide_keys.role_label_left", role, usual), Row(panel, role));
+            Pick(panel, role, usual);
+            Assert.Equal(Label("settings.systemwide_keys.role_label", role, usual), Row(panel, role));
+            Assert.Equal(Lexicon.Get("settings.systemwide_keys.saved"), panel.CommitOutcome()!.Value.Sentence);
+            Assert.Equal(usual, SystemWideKeys.Current.For(role));
+            Assert.Null(SystemWideKeys.TakeLeftNotice());
+
+            _asked.Clear();
+            Start(SystemWideKeysConfig.Load(folder).ToKeySet());
+            Assert.Equal(usual, SystemWideKeys.Current.For(role));
+            Assert.DoesNotContain(usual, _asked);
+            Assert.Null(SystemWideKeys.TakeLeftNotice());
+        });
+    }
+
+    /// <summary>Away and Apply, then back to the default he chose, then away and back by Reset to defaults, which is no choice.</summary>
+    [Fact]
+    public void Away_and_back_within_a_run_is_kept_and_a_reset_is_not_a_choice()
+    {
+        _taken.Add(Jj);
+        Start(SystemWideKeySet.Defaults);
+        InSettings(new SystemWideKeysConfig(), (panel, folder) =>
+        {
+            const Keys away = Keys.K | Keys.Control | Keys.Alt;
+            Pick(panel, SystemWideRole.Leader, away);
+            panel.CommitOutcome();
+            Assert.Equal(away, SystemWideKeys.Current.Leader);
+            Pick(panel, SystemWideRole.Leader, Jj);
+            panel.CommitOutcome();
+            Assert.Equal(Jj, SystemWideKeys.Current.Leader);
+
+            Pick(panel, SystemWideRole.Leader, away);
+            panel.CommitOutcome();
+            Reset(panel);
+            Assert.NotNull(panel.CommitOutcome());                        // a change, though it is what Settings opened with
+            Assert.Equal(Keys.None, SystemWideKeys.Current.Leader);
+            var saved = SystemWideKeysConfig.Load(folder);
+            Assert.Equal((Jj, false), ((Keys)saved.Leader, saved.LeaderChosen));
+        });
+    }
+
+    /// <summary>The key is left, and something else is saved: neither the sentence nor the row says that it works.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_saved_sentence_names_a_key_that_is_still_left(bool canBeSaved)
+    {
+        _taken.UnionWith(new[] { Jj, Ptt });
+        Start(SystemWideKeySet.Defaults);
+        InSettings(new SystemWideKeysConfig(), (panel, folder) =>
+        {
+            if (!canBeSaved) File.WriteAllText(folder, "a file where the folder should be");
+            try
+            {
+                Pick(panel, SystemWideRole.TransmitLock, Keys.K | Keys.Control | Keys.Alt);
+                var outcome = panel.CommitOutcome()!.Value;
+                Assert.Equal(canBeSaved, outcome.Saved);
+                Assert.Equal(Lexicon.Get(canBeSaved ? "settings.systemwide_keys.saved_some_left" : "settings.systemwide_keys.save_failed_some_left",
+                    ("roles", SystemWideKeys.RoleName(SystemWideRole.Leader) + ", " + SystemWideKeys.RoleName(SystemWideRole.PushToTalk))), outcome.Sentence);
+                Assert.Equal(Label("settings.systemwide_keys.role_label_left", SystemWideRole.Leader, Jj), Row(panel, SystemWideRole.Leader));
+
+                // One that is switched off is not told of as if it were wanted.
+                ((CheckBox)typeof(SystemWideKeysPanel).GetField("_leaderEnabled", Any)!.GetValue(panel)!).IsChecked = false;
+                Assert.DoesNotContain(SystemWideKeys.RoleName(SystemWideRole.Leader), panel.CommitOutcome()!.Value.Sentence, StringComparison.Ordinal);
+            }
+            finally { if (File.Exists(folder)) File.Delete(folder); }
+        });
+    }
+
+    /// <summary>A file from before this was kept says nothing of a choice, and reads as "never chose".</summary>
+    [Fact]
+    public void A_settings_file_without_the_mark_reads_as_never_chose() => InSettings(new SystemWideKeysConfig(), (_, folder) =>
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(SystemWideKeysConfig.GetFilePath(folder), $"""
+            <?xml version="1.0"?>
+            <SystemWideKeysConfig><LeaderEnabled>true</LeaderEnabled><TransmitKeysEnabled>true</TransmitKeysEnabled>
+            <Leader>{(int)Jj}</Leader><PushToTalk>{(int)Ptt}</PushToTalk><TransmitLock>{(int)Lock}</TransmitLock></SystemWideKeysConfig>
+            """);
+        _taken.UnionWith(new[] { Jj, Ptt, Lock });
+        Start(SystemWideKeysConfig.Load(folder).ToKeySet());
+        Assert.Equal((Keys.None, Keys.None, Keys.None),
+            (SystemWideKeys.Current.Leader, SystemWideKeys.Current.PushToTalk, SystemWideKeys.Current.TransmitLock));
+    });
+
+    /// <summary>A stored chord that had to be put back to our default was not chosen, whatever the file says.</summary>
+    [Fact]
+    public void A_repaired_chord_is_nobodys_choice()
+    {
+        var config = new SystemWideKeysConfig { Leader = (int)Keys.J, LeaderChosen = true, PushToTalk = 0, PushToTalkChosen = true, TransmitLockChosen = true };
+        config.Sanitize();
+        Assert.Equal((Jj, false, false, true), ((Keys)config.Leader, config.LeaderChosen, config.PushToTalkChosen, config.TransmitLockChosen));
+    }
+
+    /// <summary>The capture itself is a key event, which needs a window: held from source to be the choice the tests above make.</summary>
+    [Fact]
+    public void The_key_he_presses_is_marked_as_chosen()
+    {
+        string panel = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Dialogs", "SystemWideKeysPanel.cs"));
+        Assert.Contains("_draft = _draft.Choose(role, chord);", panel, StringComparison.Ordinal);
+        Assert.DoesNotContain("_draft.With(", panel, StringComparison.Ordinal);
+    }
+
     // ── the notice outlives the radio (repair 1) ──
 
     private static readonly ConnectBriefing Briefing = ConnectBriefing.Current;

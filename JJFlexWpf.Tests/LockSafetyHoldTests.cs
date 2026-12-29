@@ -75,12 +75,14 @@ public sealed class LockSafetyHoldTests : IDisposable
         Put("_pttHoldFilter", new PttHoldFilter());
         Put("_lockPairDetector", new LockKeyPairDetector());
         Dialogs.AudioWorkshopDialog.PttControllerSource = () => _controller;
+        VoiceMessageSender.WhoseOverride = _ => TransmissionOwner.Nobody;   // no radio here to read (#1590)
     }
 
     public void Dispose()
     {
         Dialogs.AudioWorkshopDialog.PttControllerSource = null;
         if (_controller.IsTransmitting) _controller.EscapeUnlock();
+        VoiceMessageSender.WhoseOverride = null;
         _controller.Dispose();
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
         _rig.Dispose();

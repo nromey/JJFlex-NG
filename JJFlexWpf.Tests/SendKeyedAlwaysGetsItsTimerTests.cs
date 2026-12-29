@@ -40,6 +40,7 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
         Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
         Lexicon.Load(Lexicon.Partitions);
         TuneDoors.UpOverride = _ => false;
+        VoiceMessageSender.WhoseOverride = _ => TransmissionOwner.Nobody;   // no radio here to read (#1590)
         ZeroPowerDoors.AtZeroOverride = (_, _) => false;
         ZeroPowerDoors.NoCallsignOverride = _ => false;
         AudioWorkshopDialog.PttControllerSource = null;
@@ -52,6 +53,7 @@ public sealed class SendKeyedAlwaysGetsItsTimerTests : IDisposable
         Assert.Null(Static("_send").GetValue(null));
         Static("_timer").SetValue(null, null);
         TuneDoors.UpOverride = null;
+        VoiceMessageSender.WhoseOverride = null;
         ZeroPowerDoors.AtZeroOverride = null;
         ZeroPowerDoors.NoCallsignOverride = null;
         ZeroPowerDoors.Forget();

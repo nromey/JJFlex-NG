@@ -95,14 +95,18 @@ namespace Radios
         internal sealed class Record
         {
             public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null,
-                string? transmittingSource = null, long lastReceive = 0, long receiveBeforeTransmitting = 0, long count = 0)
+                string? transmittingSource = null, long lastReceive = 0, long receiveBeforeTransmitting = 0, long count = 0,
+                long endedTransmitting = 0)
             {
                 Last = last; LastNotReceive = lastNotReceive;
                 LastTransmitting = lastTransmitting; TransmittingHandle = transmittingHandle;
                 TransmittingSource = transmittingSource;
                 LastReceive = lastReceive; ReceiveBeforeTransmitting = receiveBeforeTransmitting;
                 Count = count;
+                EndedTransmitting = endedTransmitting;
             }
+            /// <summary>The last TRANSMITTING report a recognised receive report has followed (#1590); 0 when none. The end of a carrier, kept when a later one begins.</summary>
+            public long EndedTransmitting { get; }
             /// <summary>How many interlock reports this connection had numbered when this record was published (repair round twelve).</summary>
             public long Count { get; }
             /// <summary>The sequence of the connection's last recognised receive report (repair round eleven); 0 when none.</summary>
@@ -520,9 +524,10 @@ namespace Radios
                 // TRANSMITTING that follows a receive after its mark.
                 long lastReceive = report.IsReceive ? sequence : previous?.LastReceive ?? 0;
                 long receiveBeforeTransmitting = transmitting ? previous?.LastReceive ?? 0 : previous?.ReceiveBeforeTransmitting ?? 0;
+                long endedTransmitting = report.IsReceive ? lastTransmitting : previous?.EndedTransmitting ?? 0;
                 Volatile.Write(ref book.Current,
                     new Record(report, lastNotReceive, lastTransmitting, transmittingHandle, transmittingSource,
-                        lastReceive, receiveBeforeTransmitting, count));
+                        lastReceive, receiveBeforeTransmitting, count, endedTransmitting));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }

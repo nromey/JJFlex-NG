@@ -49,6 +49,7 @@ public sealed class TuneDoorsTests : IDisposable
     public void Dispose()
     {
         TuneDoors.UpOverride = null;
+        VoiceMessageSender.WhoseOverride = null;
         VoxSendBox.Ticked = _boxWas;
         ComputerRecorder.Install(null);
         ComputerRecorder.ChosenRecording = null;
@@ -326,6 +327,7 @@ public sealed class TuneDoorsTests : IDisposable
     public void A_check_at_file_start_keeps_the_computer_recording_and_its_paused_place(bool carryingOn)
     {
         using var r = new ReportingRadio();
+        r.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Receive);   // as every radio reports at its connect (#1590)
         r.MoxCache(true);
         TuneDoors.UpOverride = _ => false;
         // Let the earlier question pass. Only the file start sees the real claim.
@@ -408,6 +410,7 @@ public sealed class TuneDoorsTests : IDisposable
 
             int asked = 0;
             TuneDoors.UpOverride = _ => ++asked >= 2;   // clear at the door, up at the last step
+            VoiceMessageSender.WhoseOverride = _ => TransmissionOwner.Nobody;   // a radio with nothing behind it reports nothing (#1590)
             string said = Spoken(() =>
             {
                 Assert.True(VoiceMessageSender.SendPausedSpeakerPlayback(_rig, SendRoute.JoinTransmission));
