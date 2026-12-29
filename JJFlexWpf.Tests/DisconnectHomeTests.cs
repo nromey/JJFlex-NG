@@ -586,12 +586,22 @@ public sealed class DisconnectHomeTests
         h.Main.UnwireRadioEvents();
         h.Call("CancelRescueCountdown");
         Call(h, "RestoreConnectedHomeLayout");
-        h.Main.WireRadioEvents();
-        Falls(transport);
-        Assert.False(h.Countdown!.IsEnabled);
-        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
-        TheWaitEnds(h);
-        Assert.False(h.Main.InRescueMode);
+        try
+        {
+            h.Main.WireRadioEvents();
+            Falls(transport);
+            Assert.False(h.Countdown!.IsEnabled);
+            Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+            TheWaitEnds(h);
+            Assert.False(h.Main.InRescueMode);
+        }
+        finally
+        {
+            // The start of a connect opened the process's one briefing: leave none open for the next class.
+            ConnectBriefing.Current.RadioGone();
+            ConnectBriefing.Current.FlowEndedWithoutRadio();
+            Assert.False(ConnectBriefing.Current.InFlight);
+        }
     });
 
     /// <summary>The key falls with the connection exactly as before: once, and said.</summary>
