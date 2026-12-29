@@ -64,7 +64,7 @@ namespace Radios.Tests
             string src = Source("JJFlexWpf/AudioOutputConfig.cs");
             int list = src.IndexOf("var rootConfig = Load(rootConfigDir, ", StringComparison.Ordinal);
             int countdown = src.IndexOf("rootConfig.Countdown = chosen.Countdown.Clone();", list, StringComparison.Ordinal);
-            int save = src.IndexOf("rootConfig.Save(rootConfigDir);", list, StringComparison.Ordinal);
+            int save = src.IndexOf("rootConfig.Save(rootConfigDir)", list, StringComparison.Ordinal);
             Assert.True(list >= 0 && countdown > list && save > countdown,
                 "the countdown must be copied into the root audio file before the disconnected save");
         }

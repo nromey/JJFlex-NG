@@ -225,7 +225,8 @@ namespace Radios
         internal bool RemoveSlice(Slice slc) => RemoveSlice(slc, null);
 
         /// <param name="move">The move of transmit off this slice that goes before it on the queue, if there is one.</param>
-        private bool RemoveSlice(Slice slc, TransmitMoveForRelease move)
+        /// <param name="ended">Told on the queue's thread what came of it, once, if true was returned (<see cref="ReleaseActiveSlice"/>).</param>
+        private bool RemoveSlice(Slice slc, TransmitMoveForRelease move, Action<SliceReleaseAnswer> ended = null)
         {
             if (slc == null) return false;
             // Can't remove the active or transmit slice.
@@ -242,7 +243,6 @@ namespace Radios
             Panadapter pan = slc.Panadapter;
 
             Tracing.TraceLine($"RemoveSlice:letter={slc.Letter} count={MyNumSlices}", TraceLevel.Info);
-            mySliceRemoved = false;
             // #117: the release will succeed and will not survive disconnect.
             // Noted here, spoken once the set settles — so "release all extras"
             // still costs one receipt, not one per slice.
@@ -251,23 +251,27 @@ namespace Radios
             bool queued = q.Enqueue((FunctionDel)(() =>
             {
                 // A key may have come between the press and here (#1431).
-                if (RemovalRefusedAtItsRun(slc, move)) { _pendingRemovals--; return; }
+                if (RemovalRefusedAtItsRun(slc, move, ended)) { _pendingRemovals--; return; }
                 // Noticed as it is sent (#1444, repair round six): a check whose
                 // route is on this slice is broken here, whatever was true when
                 // the removal was asked.
                 // Refused there (repair round eight): neither the slice nor its
                 // panadapter is closed, for closing the panadapter removes the
                 // slice too.
-                if (!CloseSliceNoticed(slc, "removing a slice")) { _pendingRemovals--; return; }
-                pan.Close();
+                if (!CloseSliceNoticed(slc, "removing a slice")) { _pendingRemovals--; ended?.Invoke(SliceReleaseAnswer.Refused); return; }
+                pan?.Close();   // a slice whose panadapter has not been told to us yet still gets its answer
                 _pendingRemovals--;
-                if (!await(() => mySliceRemoved, 3000))
+                // This slice, not any slice: with two releases on the queue the
+                // first one's removal said yes for the second (#1597).
+                if (!await(() => { lock (mySlices) return !mySlices.Contains(slc); }, 3000))
                 {
-                    Tracing.TraceLine("RemoveSlice:slice removal not confirmed within timeout", TraceLevel.Error);
+                    Tracing.TraceLine("RemoveSlice:the slice was still in our list three seconds after its removal was sent", TraceLevel.Error);
+                    ended?.Invoke(SliceReleaseAnswer.Refused);
                 }
                 else
                 {
-                    Tracing.TraceLine($"RemoveSlice:confirmed, new count={MyNumSlices}", TraceLevel.Info);
+                    Tracing.TraceLine($"RemoveSlice:sent, and the slice has left our list, new count={MyNumSlices}", TraceLevel.Info);
+                    ended?.Invoke(SliceReleaseAnswer.Released);
                 }
             }));
             if (!queued) _pendingRemovals--;

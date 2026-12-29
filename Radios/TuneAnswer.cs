@@ -64,6 +64,21 @@ namespace Radios
         public SixtyMeterReason SixtyMeter { get; init; }
     }
 
+    /// <summary>Whose transmission is on the air (<see cref="FlexBase.WhoseTransmission"/>).</summary>
+    public enum TransmissionOwner
+    {
+        /// <summary>The radio is not transmitting, nor on its way into or out of it.</summary>
+        Nobody,
+        /// <summary>This client's: the radio names it, or has named nobody yet and a key of ours is up.</summary>
+        Ours,
+        /// <summary>The radio names another client.</summary>
+        AnotherStation,
+        /// <summary>The radio transmits, names nobody, and no key of ours is up.</summary>
+        Unnamed,
+        /// <summary>No radio, no interlock report from it yet, or the reading failed.</summary>
+        Unreadable,
+    }
+
     /// <summary>
     /// What to say about a tune carrier, from what the radio did rather than
     /// from what we asked for (#447). The carrier command goes out regardless:

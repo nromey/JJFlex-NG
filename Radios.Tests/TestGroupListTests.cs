@@ -52,5 +52,22 @@ namespace Radios.Tests
         public void A_class_in_a_group_the_file_does_not_have_is_named() =>
             Assert.Equal(["A.NewTests is in \"tuning\", which is not a group in this file."],
                 TestGroupList.Problems("Radios.Tests", List + "A.NewTests : tuning\n", ["A.SpeechTests", "A.KeyTests", "A.NewTests"]));
+
+        /// <summary>
+        /// What the run holds its results to is told apart by name: a row that did not run is named, also when
+        /// another ran in its place. The checks are the command's own self-test; no tests are run. Needs Python on PATH.
+        /// </summary>
+        [Fact]
+        public void The_run_command_names_a_row_that_did_not_run()
+        {
+            string script = System.IO.Path.Combine(FlexBasePartials.RepoRoot(), "tools", "run-tests", "test_names.py");
+            var start = new System.Diagnostics.ProcessStartInfo(ChangelogSealScriptTests.Interpreter())
+            { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("-I");
+            start.ArgumentList.Add(script);
+            var (exit, output, errors, timedOut) = ChangelogSealScriptTests.RunBounded(start, 60_000);
+            Assert.False(timedOut, "the self-test did not finish in a minute");
+            Assert.True(exit == 0 && output.Trim() == "all passed", output + errors);
+        }
     }
 }

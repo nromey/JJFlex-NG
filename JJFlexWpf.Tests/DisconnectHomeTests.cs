@@ -9,6 +9,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using JJFlexWpf.Tests.Infrastructure;
 using Radios;
 using Xunit;
 using Layout = JJFlexWpf.Tests.MetersReconnectTests.Layout;
@@ -23,9 +24,10 @@ namespace JJFlexWpf.Tests;
 /// minutes, and Ant Tune, Tune carrier and Transmit are not offered meanwhile.
 /// </summary>
 /// <remarks>
-/// A connection that falls on its own does not close the radio, and never
-/// reaches this shell; nothing here is about it. <see cref="Layout.Drop"/> is
-/// the shell and the lost radio together, as a close leaves them.
+/// A connection that falls on its own does not close the radio: the last part
+/// of this file, from the radio's own report of the fall (#1596).
+/// <see cref="Layout.Drop"/> is not that: it is the shell and the lost radio
+/// together, as a close leaves them.
 /// Driven through the Radio menu's own Disconnect on <see cref="Layout"/>:
 /// nothing here is hosted, so no window, no hook and no real keyboard focus.
 /// Where Home ASKED for the focus is read from the focus scope of the panel it
@@ -420,5 +422,433 @@ public sealed class DisconnectHomeTests
         h.Main.ApplyUIMode(UIMode.Radio);
         Assert.Equal(Visibility.Visible, h.RadioControls.Visibility);
         AssertRadioButtons(h, Visibility.Collapsed, Visibility.Collapsed);
+    });
+
+    // ── The connection falls on its own (#1596) ──
+
+    /// <summary>
+    /// A radio that has been on Home, over a fake transport whose connection
+    /// reports reach the rig as FlexLib delivers them. Nothing below closes the
+    /// radio, so it stays assigned, as after a real drop.
+    /// </summary>
+    private static void RunOnTheAir(Action<Layout, ReportingRadio.FakeTransport> body) => Run(h =>
+    {
+        using var station = new TuningDoorTargetTests.Station(split: false);
+        typeof(Layout).GetField("_fakeRig", Any)!.SetValue(h, station.Rig);
+        h.Main.RigControl = station.Rig;
+        GiveCaps(h, true);
+        var reports = typeof(FlexBase).GetMethod("onCommandConnectionChanged", Any)!;
+        station.R.Transport.ConnectionChanged += report =>
+            reports.Invoke(station.Rig, new object[] { station.R.Radio, report });
+        station.R.Transport.Reconnect();   // the rig binds to a connection that can fall
+        Assert.True(station.Rig.IsConnected);
+        Put(h, "_sessionTitle", new SessionTitle());
+        WireAsConnected(h);
+        PowersOn(h);
+        Put(h, "_disconnectShellUp", false);
+        h.Main.ApplyUIMode(UIMode.Radio);
+        h.Panadapter.Visibility = Visibility.Visible;
+        body(h, station.R.Transport);
+    });
+
+    /// <summary>The radio's own power-on notice, as far as this unbuilt window carries it.</summary>
+    private static void PowersOn(Layout h)
+    {
+        var notice = (Delegate)typeof(FlexBase).GetField("PowerStatus", Any)!.GetValue(h.Rig)!;
+        try { notice.DynamicInvoke(h.Rig, true); }
+        catch (TargetInvocationException) { /* the window's constructor did not run; the marks are made before its controls are used */ }
+        Assert.True(PowerOn(h));
+    }
+
+    private static void Falls(ReportingRadio.FakeTransport transport)
+    {
+        transport.Fall();
+        Layout.Drain();
+    }
+
+    /// <summary>The three minutes are up: the timer's own handler.</summary>
+    private static void TheWaitEnds(Layout h) => Call(h, "RescueGraceTimer_Tick", null!, EventArgs.Empty);
+
+    [Fact]
+    public void A_radio_that_drops_leaves_the_no_radio_Home_waits_and_then_offers_a_connection() => RunOnTheAir((h, transport) =>
+    {
+        h.Toggle(open: true);
+        Falls(transport);
+
+        Assert.Same(h.Rig, h.Main.RigControl);   // nobody closed it
+        Assert.False(h.Rig.IsConnected);
+        AssertRadioButtons(h, Visibility.Collapsed, Visibility.Collapsed);
+        Assert.Equal(Visibility.Collapsed, h.Fields.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Meters.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Panadapter.Visibility);
+        Assert.Equal(Visibility.Visible, h.RadioControls.Visibility);
+        Assert.True(FocusAskedOnTheFrequencyDisplay(h));
+        Assert.False(h.Main.InRescueMode);
+        Assert.True(h.Countdown!.IsEnabled);
+        Assert.Equal(TimeSpan.FromMinutes(3), h.Countdown.Interval);
+
+        TheWaitEnds(h);
+        Assert.True(h.Main.InRescueMode);
+        Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.RadioControls.Visibility);
+        Assert.True(FocusAskedOnConnect(h));
+    });
+
+    /// <summary>It does not have to be waited out: Radio, Radio Rescue opens the page over a radio that dropped.</summary>
+    [Fact]
+    public void The_page_can_be_asked_for_during_the_wait() => RunOnTheAir((h, transport) =>
+    {
+        h.Main.EnterRescueMode("");
+        Assert.False(h.Main.InRescueMode);   // a radio that is there still refuses it
+        Falls(transport);
+        h.Main.EnterRescueMode("");
+        Assert.True(h.Main.InRescueMode);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_same_radio_back_by_itself_gives_Home_back(bool pageUp) => RunOnTheAir((h, transport) =>
+    {
+        h.Toggle(open: true);
+        Falls(transport);
+        if (pageUp) TheWaitEnds(h);
+        transport.Reconnect();
+        Layout.Drain();
+
+        Assert.True(h.Rig.IsConnected);
+        Assert.False(h.Main.InRescueMode);
+        Assert.False(h.Countdown!.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, h.RescuePage.Visibility);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+        h.AssertMeters(open: true);
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+
+        TheWaitEnds(h);   // a tick already on its way finds the radio there
+        Assert.False(h.Main.InRescueMode);
+
+        Falls(transport);   // and the next drop is a drop again
+        AssertRadioButtons(h, Visibility.Collapsed, Visibility.Collapsed);
+        Assert.True(h.Countdown.IsEnabled);
+    });
+
+    [Fact]
+    public void A_drop_in_Logging_mode_leaves_the_log_and_the_focus_alone() => RunOnTheAir((h, transport) =>
+    {
+        h.Main.ApplyUIMode(UIMode.Logging);
+        Falls(transport);
+        TheWaitEnds(h);
+        Assert.Equal(Visibility.Visible, h.Logging.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.RadioControls.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.RescuePage.Visibility);
+        Assert.False(FocusAskedOnTheFrequencyDisplay(h));
+        Assert.False(FocusAskedOnConnect(h));
+        h.Main.ApplyUIMode(UIMode.Radio);
+        Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
+    });
+
+    /// <summary>Out of Logging mode while the three minutes still run: the no-radio Home, not the dead radio's fields.</summary>
+    [Fact]
+    public void Leaving_Logging_mode_during_the_wait_shows_the_no_radio_Home() => RunOnTheAir((h, transport) =>
+    {
+        h.Toggle(open: true);
+        h.Main.ApplyUIMode(UIMode.Logging);
+        Falls(transport);
+        object display = DisplayFields(h);
+        h.Main.ApplyUIMode(UIMode.Radio);
+
+        Assert.True(h.Countdown!.IsEnabled);
+        Assert.Equal(Visibility.Visible, h.RadioControls.Visibility);
+        AssertNoRadioHome(h);
+        Assert.Same(display, DisplayFields(h));   // and the display is not built again from a radio that has gone
+
+        transport.Reconnect();
+        Layout.Drain();
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+        h.AssertMeters(open: true);
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+        Assert.NotSame(display, DisplayFields(h));
+    });
+
+    /// <summary>A Disconnect that failed leaves the radio there: leaving Logging mode still brings its fields.</summary>
+    [Fact]
+    public void Leaving_Logging_mode_with_the_radio_still_there_shows_its_fields() => RunWithARadio(h =>
+    {
+        GiveCaps(h, true);
+        RadioIs(h, connected: true);
+        TearDownAndThrow(h);
+        h.Main.ApplyUIMode(UIMode.Logging);
+        h.Main.ApplyUIMode(UIMode.Radio);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+    });
+
+    private static void AssertNoRadioHome(Layout h)
+    {
+        Assert.Equal(Visibility.Collapsed, h.Fields.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Meters.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Panadapter.Visibility);
+        AssertRadioButtons(h, Visibility.Collapsed, Visibility.Collapsed);
+    }
+
+    /// <summary>The frequency display's fields: a new set each time it is built for a radio.</summary>
+    private static object DisplayFields(Layout h) => typeof(JJFlexWpf.Controls.FrequencyDisplay).GetField("_fields", Any)!.GetValue(h.FreqOut)!;
+
+    // ── The radio goes between its power-on and the end of the connect (#1596) ──
+
+    /// <summary>
+    /// The end of a connect, on the word of a start that had succeeded. The
+    /// window's constructor did not run, so it stops at the first control that
+    /// is not there; the layout has been decided by then.
+    /// </summary>
+    private static void TheConnectEnds(Layout h)
+    {
+        try { h.Main.OnRadioStarted(); }
+        catch (NullReferenceException) { }
+        Layout.Drain();
+    }
+
+    /// <param name="heard">Whether the window has been told of the drop before the connect ends, or hears of it after.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_drop_before_the_connect_ends_is_not_undone_by_its_end(bool heard) => RunOnTheAir((h, transport) =>
+    {
+        if (heard) Falls(transport); else transport.Fall();
+        TheConnectEnds(h);
+        Assert.False(h.Rig.IsConnected);
+        Assert.True(h.Countdown?.IsEnabled ?? false);
+        AssertNoRadioHome(h);
+        h.Call("HomeWaitsForPowerOn");   // the end of the same step
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), ((System.Windows.Controls.TextBlock)Get(h, "StatusText")!).Text);
+
+        PowersOn(h);                     // its power-on notice was still on its way
+        AssertNoRadioHome(h);
+
+        TheWaitEnds(h);
+        Assert.True(h.Main.InRescueMode);
+
+        transport.Reconnect();
+        Layout.Drain();
+        Assert.False(h.Main.InRescueMode);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+    });
+
+    /// <summary>The page was up when he chose the radio: the end of a connect that lost it again leaves the page.</summary>
+    [Fact]
+    public void A_connect_from_the_page_that_loses_its_radio_leaves_the_page() => RunOnTheAir((h, transport) =>
+    {
+        Put(h, "_rescueMode", true);
+        h.Main.ApplyUIMode(UIMode.Radio);
+        transport.Fall();
+        TheConnectEnds(h);
+        Assert.True(h.Main.InRescueMode);
+        Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.RadioControls.Visibility);
+    });
+
+    /// <summary>Control: the radio is there at the end of the connect, and Home is given back as ever.</summary>
+    [Fact]
+    public void A_connect_that_ends_with_its_radio_there_ends_the_wait() => RunOnTheAir((h, transport) =>
+    {
+        h.Call("RestoreNoRadioShell");
+        Assert.True(h.Countdown!.IsEnabled);
+        TheConnectEnds(h);
+        Assert.False(h.Countdown.IsEnabled);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+    });
+
+    // ── A power-on notice after the drop, and the connect's summing up (#1596) ──
+
+    /// <summary>
+    /// The radio's own power-on notice, to its end: this Home has what the whole
+    /// of that road touches, and nothing thrown on the way is let pass.
+    /// </summary>
+    private static void PowersOnToTheEnd(Layout h)
+    {
+        foreach (string field in new[] { "StatusPower", "StatusMemory" })
+            Put(h, field, new System.Windows.Controls.TextBlock());
+        Put(h, "_brailleEngine", new BrailleStatusEngine());
+        var notice = (Delegate)typeof(FlexBase).GetField("PowerStatus", Any)!.GetValue(h.Rig)!;
+        notice.DynamicInvoke(h.Rig, true);
+    }
+
+    private static string Status(Layout h) => ((System.Windows.Controls.TextBlock)Get(h, "StatusText")!).Text;
+
+    /// <summary>The briefing is the process's own: each test opens the flight of its connect, and leaves none open.</summary>
+    private static void DuringAConnect(Action body)
+    {
+        Assert.False(ConnectBriefing.Current.InFlight);
+        ConnectBriefing.Current.RadioChosen();
+        try { body(); }
+        finally
+        {
+            ConnectBriefing.Current.RadioGone();
+            ConnectBriefing.Current.FlowEndedWithoutRadio();
+            Assert.False(ConnectBriefing.Current.InFlight);
+        }
+    }
+
+    /// <summary>Said between now and the moment the connect's delayed summing up has had its turn.</summary>
+    private static List<string> SaidWhileItIsSummedUp(Action first) => FrequencyRowRig.Said(() =>
+    {
+        first();
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(2.5); Thread.Sleep(20))
+            Layout.Drain();
+    });
+
+    /// <summary>The summing up as it would open for this radio, up to its slice count.</summary>
+    private static string TheLead(Layout h) => Lexicon.Get("connect.briefing.lead_no_slices",
+        ("model", h.Rig.RadioModel), ("connType", Lexicon.Get("connect.home.link_local"))).TrimEnd('.', ' ');
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_power_on_notice_after_the_drop_says_nothing_of_a_connected_radio(bool heard) => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        if (heard) Falls(transport); else transport.Fall();
+        var said = SaidWhileItIsSummedUp(() =>
+        {
+            PowersOnToTheEnd(h);
+            Assert.False(ConnectBriefing.Current.InFlight);   // not even begun
+        });
+        Assert.Equal("On", ((System.Windows.Controls.TextBlock)Get(h, "StatusPower")!).Text);   // it ran its road
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), Status(h));
+        Assert.DoesNotContain(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);   // over, so Home speaks for itself again
+        Assert.True(h.Countdown!.IsEnabled);
+        AssertNoRadioHome(h);
+    }));
+
+    /// <summary>The radio powered on and went in the second and a half before the connect is summed up.</summary>
+    [Fact]
+    public void A_connect_is_not_summed_up_when_its_radio_has_gone_meanwhile() => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        var said = SaidWhileItIsSummedUp(() =>
+        {
+            PowersOnToTheEnd(h);
+            Assert.Equal(Lexicon.Get("connect.home.status_power_on"), Status(h));
+            Assert.True(ConnectBriefing.Current.InFlight);
+            Falls(transport);
+        });
+        Assert.DoesNotContain(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), Status(h));
+    }));
+
+    /// <summary>Summed up, but parked behind a startup notice the operator was reading when the radio went.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_summing_up_parked_behind_a_notice_is_dropped_when_the_radio_goes(bool goes) => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        Put(h, "_pendingSettle", ((string, string?)?)("the lead", null));
+        if (goes) Falls(transport);
+        var said = FrequencyRowRig.Said(() => h.Call("ReplayParkedBringUp"));
+        Assert.Equal(!goes, said.Any(s => s.Contains("the lead", StringComparison.Ordinal)));
+        Assert.False(ConnectBriefing.Current.InFlight);
+    }));
+
+    /// <summary>Control: the radio is there, so the line says it and the connect is summed up.</summary>
+    [Fact]
+    public void A_power_on_with_its_radio_there_says_so_and_is_summed_up() => RunOnTheAir((h, _) => DuringAConnect(() =>
+    {
+        var said = SaidWhileItIsSummedUp(() => PowersOnToTheEnd(h));
+        Assert.Equal(Lexicon.Get("connect.home.status_power_on"), Status(h));
+        Assert.Contains(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);
+    }));
+
+    /// <summary>A drop can come under a dialog or another program, and must not take the operator out of it.</summary>
+    [Fact]
+    public void A_drop_while_Home_has_no_focus_takes_none() => RunOnTheAir((h, transport) =>
+    {
+        HomeHasFocus(h, false);
+        Falls(transport);
+        TheWaitEnds(h);
+        Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
+        Assert.False(FocusAskedOnTheFrequencyDisplay(h));
+        Assert.False(FocusAskedOnConnect(h));
+    });
+
+    /// <summary>A profile import calls the radio off while it stays connected: that is no drop.</summary>
+    [Fact]
+    public void A_profile_imports_power_off_leaves_Home_as_it_is() => RunOnTheAir((h, transport) =>
+    {
+        // The import's own road, up to the point where it sends its file.
+        typeof(FlexBase).GetField("_importPowerOffPending", Any)!.SetValue(h.Rig, 1);
+        var notice = (Delegate)typeof(FlexBase).GetField("PowerStatus", Any)!.GetValue(h.Rig)!;
+        try { notice.DynamicInvoke(h.Rig, false); }
+        catch (TargetInvocationException) { /* controls this window never built */ }
+        Assert.False(PowerOn(h));
+        Layout.Drain();
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+        Assert.False(h.Countdown?.IsEnabled ?? false);
+
+        // It really drops while it is off: a drop like any other.
+        Falls(transport);
+        Assert.True(h.Countdown!.IsEnabled);
+    });
+
+    /// <summary>A connect that fails before the radio was ever on is the connect's own to report.</summary>
+    [Fact]
+    public void A_radio_that_falls_before_it_was_on_changes_nothing() => RunOnTheAir((h, transport) =>
+    {
+        // The start of a connect: the window is told of the radio before it starts.
+        h.Main.UnwireRadioEvents();
+        h.Call("CancelRescueCountdown");
+        Call(h, "RestoreConnectedHomeLayout");
+        try
+        {
+            h.Main.WireRadioEvents();
+            Falls(transport);
+            Assert.False(h.Countdown!.IsEnabled);
+            Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+            TheWaitEnds(h);
+            Assert.False(h.Main.InRescueMode);
+        }
+        finally
+        {
+            // The start of a connect opened the process's one briefing: leave none open for the next class.
+            ConnectBriefing.Current.RadioGone();
+            ConnectBriefing.Current.FlowEndedWithoutRadio();
+            Assert.False(ConnectBriefing.Current.InFlight);
+        }
+    });
+
+    /// <summary>The key falls with the connection exactly as before: once, and said.</summary>
+    [Fact]
+    public void A_drop_while_transmitting_releases_the_key_and_says_so() => RunOnTheAir((h, transport) =>
+    {
+        var ptt = new PttSafetyController(() => h.Rig, () => PowerOn(h),
+            new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
+        Put(h, "_pttController", ptt);
+        try
+        {
+            h.Call("ToggleTransmit");
+            Assert.True(ptt.IsTransmitting);
+            int listening = TimesSubscribed(h, "TransmitChangeHandler");
+            Assert.True(listening > 0);
+            Falls(transport);
+            Assert.Equal(PttSafetyController.PttState.Idle, ptt.State);
+            Assert.Equal(1, ScreenReaderOutput.RecentMessages.Count(m => m == Lexicon.Get("connect.drop.transmit_released")));
+            Assert.True(h.Countdown!.IsEnabled);
+            Assert.Equal(listening, TimesSubscribed(h, "TransmitChangeHandler"));   // the radio's own end of a transmission still reaches the window
+        }
+        finally
+        {
+            if (ptt.IsTransmitting) ptt.EscapeUnlock();
+            ptt.Dispose();
+        }
+    });
+
+    /// <summary>He disconnects a radio that has dropped: the page is up at once, as for any Disconnect.</summary>
+    [Fact]
+    public void His_own_disconnect_during_the_wait_puts_the_page_up_at_once() => RunOnTheAir((h, transport) =>
+    {
+        Falls(transport);
+        PressDisconnect(h);
+        Assert.True(h.Main.InRescueMode);
+        Assert.False(h.Countdown!.IsEnabled);
     });
 }

@@ -4,9 +4,9 @@ namespace Radios.Speech
     /// The backend of last resort: does nothing, safely.
     ///
     /// Returned by <see cref="ScreenReaderFactory"/> when Prism cannot come up
-    /// at all — which, since Prism falls back to SAPI internally when no screen
-    /// reader is running, means prism.dll is missing or broken. That is a
-    /// DEPLOYMENT failure, not an environment one.
+    /// at all: prism.dll is missing or broken, or it loaded and found nothing to
+    /// speak with. Prism falls back to a Windows voice when no screen reader is
+    /// running, and that voice needs working sound. <see cref="Why"/> says which.
     ///
     /// This exists so the factory never returns null and no call site needs a
     /// guard. It is deliberately not a silent no-op: reaching it means a blind
@@ -18,6 +18,12 @@ namespace Radios.Speech
     /// </summary>
     internal sealed class NullScreenReader : IScreenReader
     {
+        /// <param name="why">Why there is nothing to speak with.</param>
+        public NullScreenReader(NoSpeechCause why = NoSpeechCause.LibraryNotLoaded) => Why = why;
+
+        /// <summary>Why there is nothing to speak with.</summary>
+        public NoSpeechCause Why { get; }
+
         public string BackendName => "none";
         public string? DetectedReader => null;
         public bool HasSpeech => false;

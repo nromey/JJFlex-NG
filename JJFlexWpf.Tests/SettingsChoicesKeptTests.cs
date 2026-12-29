@@ -292,6 +292,9 @@ public sealed class SettingsChoicesKeptTests
         int catchAt = main.IndexOf("user-scope CW config load failed", StringComparison.Ordinal);
         Assert.True(load > 0 && launch > load && catchAt > launch,
             "MainWindow's constructor does not apply the saved live values from the root file at launch");
+        int checkLive = main.IndexOf("Radios.FlexBase.CallsignCheckOn = userConfig.RequireCallsignToTransmit;", StringComparison.Ordinal);
+        int noted = main.IndexOf("userConfig.NoteShownValuesApplied();", StringComparison.Ordinal);
+        Assert.True(checkLive > load && noted > checkLive && catchAt > noted, "what Settings shows from the live values is not noted at launch, once they are set");
 
         string settings = StripLineComments(File.ReadAllText(Path.Combine(repo, "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")));
         int capture = settings.IndexOf("_audioConfig.CaptureValuesEditedLive();", StringComparison.Ordinal);
@@ -304,6 +307,9 @@ public sealed class SettingsChoicesKeptTests
         int applyAt = config.IndexOf("public void Apply()", StringComparison.Ordinal);
         int next = config.IndexOf("internal void ApplyValuesEditedLive()", StringComparison.Ordinal);
         int call = config.IndexOf("ApplyValuesEditedLive();", applyAt, StringComparison.Ordinal);
+        int checkSet = config.IndexOf("Radios.FlexBase.CallsignCheckOn = RequireCallsignToTransmit;", applyAt, StringComparison.Ordinal);
+        int shown = config.IndexOf("NoteShownValuesApplied();", applyAt, StringComparison.Ordinal);
+        Assert.True(checkSet > applyAt && shown > checkSet && shown < next, "Apply does not note what Settings shows from the live values, once they are set");
         Assert.True(applyAt > 0 && call > applyAt && call < next, "Apply() no longer applies the live values");
     }
 

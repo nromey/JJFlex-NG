@@ -450,10 +450,8 @@ public sealed class RecordedQsosDialog : JJFlexDialog
     {
         try
         {
-            var config = AudioOutputConfig.Load(RadioConfig.AppDataRoot);
-            if (config.RecordedQsosStepSeconds == seconds) return;
-            config.RecordedQsosStepSeconds = seconds;
-            config.Save(RadioConfig.AppDataRoot);
+            if (!AudioOutputConfig.UpdateSaved(RadioConfig.AppDataRoot, c => c.RecordedQsosStepSeconds = seconds))
+                AudioOutputConfig.SayChoiceNotSaved();
         }
         catch (Exception ex)
         {

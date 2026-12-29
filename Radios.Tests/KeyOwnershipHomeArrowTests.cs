@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Radios.KeyOwnership;
 using Xunit;
 using static Radios.Tests.KeyOwn;
@@ -144,22 +145,26 @@ namespace Radios.Tests
             Assert.Empty(fake.SliceGainChanges);
         }
 
-        public static IEnumerable<object[]> ModifiedDowns()
+        /// <summary>By name, so that every row is listed before a run: a chord cannot be.</summary>
+        private static Dictionary<string, KeyChord> ModifiedArrows() => new()
         {
-            yield return new object[] { new KeyChord(GestureKey.Down, Control: true) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Shift: ShiftSide.Left) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Shift: ShiftSide.Right) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Shift: ShiftSide.Both) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Control: true, Alt: true) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Control: true, Shift: ShiftSide.Left) };
-            yield return new object[] { new KeyChord(GestureKey.Down, Windows: true) };
-            yield return new object[] { new KeyChord(GestureKey.Up, Alt: true, Shift: ShiftSide.Left) };
-        }
+            { "Ctrl+Down", new KeyChord(GestureKey.Down, Control: true) },
+            { "left Shift+Down", new KeyChord(GestureKey.Down, Shift: ShiftSide.Left) },
+            { "right Shift+Down", new KeyChord(GestureKey.Down, Shift: ShiftSide.Right) },
+            { "both Shifts+Down", new KeyChord(GestureKey.Down, Shift: ShiftSide.Both) },
+            { "Ctrl+Alt+Down", new KeyChord(GestureKey.Down, Control: true, Alt: true) },
+            { "Ctrl+left Shift+Down", new KeyChord(GestureKey.Down, Control: true, Shift: ShiftSide.Left) },
+            { "Windows+Down", new KeyChord(GestureKey.Down, Windows: true) },
+            { "Alt+left Shift+Up", new KeyChord(GestureKey.Up, Alt: true, Shift: ShiftSide.Left) },
+        };
+
+        public static IEnumerable<object[]> ModifiedDowns() => ModifiedArrows().Keys.Select(which => new object[] { which });
 
         [Theory]
         [MemberData(nameof(ModifiedDowns))]
-        public void A_modified_arrow_the_ruled_map_does_not_declare_is_unbound_never_a_tune(KeyChord chord)
+        public void A_modified_arrow_the_ruled_map_does_not_declare_is_unbound_never_a_tune(string which)
         {
+            KeyChord chord = ModifiedArrows()[which];
             var fake = new FakeActions();
             var decision = fake.Press(OnHome("home.slice-operations", chord));
 
