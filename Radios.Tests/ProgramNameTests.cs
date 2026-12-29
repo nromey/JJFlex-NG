@@ -48,7 +48,6 @@ namespace Radios.Tests
             ["BridgeForm.vb"] = new[] { Full, Full },                       // the main window's title, and its host
             ["Radios/MainWindowTitle.cs"] = new[] { Full },                 // the title with no radio
             ["JJFlexWpf/MainWindow.xaml.cs"] = new[] { Full },              // the title with a slice on it
-            ["JJFlexWpf/MainWindow.xaml"] = new[] { Full },                 // the main window's own name
             ["JJFlexWpf/Dialogs/AboutDialog.xaml"] = new[] { Full },
             ["JJFlexWpf/Dialogs/AboutDialog.xaml.cs"] = new[] { Full, Full, Full },
             ["JJFlexWpf/Resources/AboutGeneral.html"] = new[] { Full, Full },
@@ -100,6 +99,13 @@ namespace Radios.Tests
         [InlineData("Trace(\"set by JJFLEX_CONFIG_DIR in JJFlexWpf.KeyManifest\")", null)]
         public void The_scan_tells_a_name_from_an_identity(string line, string? caught) =>
             Assert.Equal(caught == null ? Array.Empty<string>() : new[] { caught }, OtherSpellings(line, code: true));
+
+        /// <summary>The main window's inner name, which a screen reader can meet after the title, is short (#1606). The title keeps the full name: the list above holds it.</summary>
+        [Fact]
+        public void The_main_windows_inner_name_is_Main_window() =>
+            Assert.Equal(new[] { "Main window" }, Regex.Matches(
+                    File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "MainWindow.xaml")).Split('>')[0],
+                    "AutomationProperties\\.Name=\"([^\"]*)\"").Select(m => m.Groups[1].Value));
 
         private static string Relative(string file) => Path.GetRelativePath(IntegrationPassTree.Root, file).Replace('\\', '/');
 
