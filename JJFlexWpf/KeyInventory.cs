@@ -81,6 +81,9 @@ public static class KeyInventory
         /// </summary>
         public string SpokenKey => KeySpoken.Length > 0 ? KeySpoken : KeyDisplay;
 
+        /// <summary>The key this row ships with, where the operator can change it. Empty where the key is fixed.</summary>
+        public string DefaultKeyDisplay { get; init; } = "";
+
         public string Description { get; init; } = "";
         public string[] Keywords { get; init; } = Array.Empty<string>();
         public string Scope { get; init; } = "Radio";
@@ -1702,27 +1705,51 @@ public static class KeyInventory
     // ────────────────────────────────────────────────────────────────
     //  System-wide keys (#307, Sprint 48 Track B): the JJ key, push to
     //  talk and the transmit lock reached from ANOTHER program and kept
-    //  from it. These rows describe the DEFAULTS; the chords in force come
-    //  from SystemWideKeysConfig and are changed under Tools, System-wide
-    //  keys, which is why every description says so. Scope is the word
+    //  from it. What each does is here; which key does it, if any, is asked
+    //  of SystemWideKeys each time, because the operator can change it, clear
+    //  it or switch it off, and another program may have it (#1618). It is
+    //  changed under Tools, System-wide keys, which is why every description
+    //  says so. Scope is the word
     //  "System-wide", never "Global": KeyScope.Global means every mode
     //  inside this window, and the two must not be confused.
     // ────────────────────────────────────────────────────────────────
-    private static readonly FixedKeyEntry[] SystemWideKeyRows =
+    private static IEnumerable<FixedKeyEntry> SystemWideKeyRows()
     {
-        new("SystemWide", "From any program, even while another program has the keyboard", "Ctrl+Shift+J",
-            "The JJ key from any program: opens the JJ key layer and reads the next key, and the program you are in sees neither. This is the default; change it under Tools, System-wide keys",
+        yield return SystemWideKeyRow(Radios.SystemWideRole.Leader,
+            "The JJ key from any program: opens the JJ key layer and reads the next key, and the program you are in sees neither.",
             new[] { "jj", "key", "leader", "layer", "global", "system", "wide", "anywhere", "other", "program",
-                    "logger", "contest", "n3fjp", "background", "hotkey" }, "System-wide", "General"),
-        new("SystemWide", "From any program, even while another program has the keyboard", "Ctrl+Alt+Space",
-            "Push to talk from any program: transmit while held, and the program you are in never sees the key. This is the default; change it under Tools, System-wide keys",
+                    "logger", "contest", "n3fjp", "background", "hotkey" }, "General");
+        yield return SystemWideKeyRow(Radios.SystemWideRole.PushToTalk,
+            "Push to talk from any program: transmit while held, and the program you are in never sees the key.",
             new[] { "ptt", "push", "talk", "transmit", "global", "system", "wide", "anywhere", "other", "program",
-                    "logger", "contest", "n3fjp", "hotkey" }, "System-wide", "Transmit"),
-        new("SystemWide", "From any program, even while another program has the keyboard", "Alt+Shift+Space",
-            "Transmit lock from any program: on or off, and the program you are in never sees the key. This is the default; change it under Tools, System-wide keys",
+                    "logger", "contest", "n3fjp", "hotkey" }, "Transmit");
+        yield return SystemWideKeyRow(Radios.SystemWideRole.TransmitLock,
+            "Transmit lock from any program: on or off, and the program you are in never sees the key.",
             new[] { "ptt", "transmit", "lock", "toggle", "global", "system", "wide", "anywhere", "other", "program",
-                    "logger", "contest", "n3fjp", "hotkey" }, "System-wide", "Transmit"),
-    };
+                    "logger", "contest", "n3fjp", "hotkey" }, "Transmit");
+    }
+
+    /// <summary>One of the three, with the key that does it now: "not bound" when none does, and then why.</summary>
+    private static FixedKeyEntry SystemWideKeyRow(Radios.SystemWideRole role, string does, string[] keywords, string group)
+    {
+        var (chord, state) = SystemWideKeys.StateOf(role);
+        string rest = state switch
+        {
+            SystemWideKeyState.LeftToAnotherProgram =>
+                Radios.Lexicon.Get("settings.systemwide_keys.left_at_start",
+                    ("chord", KeyManifest.FormatKey(chord)), ("role", SystemWideKeys.RoleName(role)))
+                + " " + Radios.Lexicon.Get("settings.systemwide_keys.left_at_start_where"),
+            SystemWideKeyState.SwitchedOff =>
+                Radios.Lexicon.Get("settings.systemwide_keys.row_switched_off", ("chord", KeyManifest.FormatKey(chord)))
+                + " Change it under Tools, System-wide keys",
+            _ when chord == Radios.SystemWideKeySet.Defaults.For(role) => "This is the default; change it under Tools, System-wide keys",
+            _ => "Change it under Tools, System-wide keys",
+        };
+        return new("SystemWide", "From any program, even while another program has the keyboard",
+            KeyManifest.FormatKey(state == SystemWideKeyState.InUse ? chord : WinFormsKeys.None),
+            does + " " + rest, keywords, "System-wide", group)
+            { DefaultKeyDisplay = KeyManifest.FormatKey(Radios.SystemWideKeySet.Defaults.For(role)) };
+    }
 
     // ────────────────────────────────────────────────────────────────
     //  Command Finder door rows — dialogs and menu paths users must be
@@ -1943,7 +1970,7 @@ public static class KeyInventory
         foreach (var e in CheckYourAudioKeys) yield return e;
         foreach (var e in CategoryNavigationKeys) yield return e;
         foreach (var e in OtherKeys) yield return e;
-        foreach (var e in SystemWideKeyRows) yield return e;
+        foreach (var e in SystemWideKeyRows()) yield return e;
     }
 
     /// <summary>

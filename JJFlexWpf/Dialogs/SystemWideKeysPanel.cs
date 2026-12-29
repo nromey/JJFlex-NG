@@ -100,6 +100,9 @@ namespace JJFlexWpf.Dialogs
         private SystemWideKeySet _loaded;
         private SystemWideKeySet _draft;
 
+        /// <summary>What this panel last put in force: not <see cref="_loaded"/> after a save that failed (#1618).</summary>
+        private SystemWideKeySet _applied;
+
         private readonly CheckBox _leaderEnabled = new();
         private readonly CheckBox _transmitEnabled = new();
         private readonly Dictionary<SystemWideRole, Button> _changeButtons = new();
@@ -116,7 +119,7 @@ namespace JJFlexWpf.Dialogs
             _config = config ?? new SystemWideKeysConfig();
             _configDirectory = configDirectory ?? string.Empty;
             _draft = _config.ToKeySet();
-            _loaded = _draft;
+            _loaded = _applied = _draft;
 
             var root = new StackPanel();
 
@@ -155,10 +158,12 @@ namespace JJFlexWpf.Dialogs
         public bool Capturing => _capturing != null;
 
         /// <summary>
-        /// True when the draft differs from what was loaded, so a host can say
-        /// whether anything here changed when it commits.
+        /// True when the draft differs from the file or from what is in force, so
+        /// a host can say whether anything here changed when it commits. The two
+        /// part after a save that failed: put back to what Settings opened with,
+        /// the draft is the file again, and not what is in force.
         /// </summary>
-        public bool IsDirty => Draft() != _loaded;
+        public bool IsDirty => Draft() is var draft && (draft != _loaded || draft != _applied);
 
         // ── layout ───────────────────────────────────────────────────────
 
@@ -464,7 +469,7 @@ namespace JJFlexWpf.Dialogs
         {
             _capturing = null;
             var draft = Draft();
-            if (draft == _loaded) return null;
+            if (!IsDirty) return null;
 
             _config.FromKeySet(draft);
             bool saved = _config.Save(_configDirectory);
@@ -474,7 +479,7 @@ namespace JJFlexWpf.Dialogs
             // actually written.
             var applied = _config.ToKeySet();
             SystemWideKeys.ApplyChosen(applied);
-            _draft = applied;
+            _draft = _applied = applied;
             if (saved) _loaded = applied;   // Apply, then back to the keys Settings opened with, is a change too
             foreach (var role in SystemWideKeySet.AllRoles) RefreshRoleLabel(role);
 

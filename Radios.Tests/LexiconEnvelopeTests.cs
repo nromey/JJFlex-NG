@@ -1167,6 +1167,7 @@ namespace Radios.Tests
                 "settings.systemwide_keys.role_label_left",         // Junk box batch 39, #1598: placeholders for Codex to word
                 "settings.systemwide_keys.saved_some_left",
                 "settings.systemwide_keys.save_failed_some_left",
+                "settings.systemwide_keys.row_switched_off",         // Junk box batch 40, #1618: placeholder for Codex to word
                 "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
                 "settings.slice.could_not_create",                   // Junk box batch 40, #1617: a placeholder too
 
