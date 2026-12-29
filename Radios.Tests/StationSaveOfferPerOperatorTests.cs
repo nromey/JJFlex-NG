@@ -199,8 +199,9 @@ namespace Radios.Tests
         public void Settings_shows_and_saves_the_operators_own_setting()
         {
             string dlg = Src("JJFlexWpf/Dialogs/SettingsDialog.xaml.cs");
-            Assert.Contains("OfferStationSaveOnDisconnectCheck.IsChecked = Radios.FlexBase.OfferStationSaveOnDisconnect;", dlg);
-            Assert.Matches(new Regex(@"Radios\.FlexBase\.OfferStationSaveOnDisconnect =\s+OfferStationSaveOnDisconnectCheck\.IsChecked == true;"), dlg);
+            Assert.Contains("OfferStationSaveOnDisconnectCheck.IsChecked = _stationSaveOfferShown = Radios.FlexBase.OfferStationSaveOnDisconnect;", dlg);
+            Assert.Matches(new Regex(@"_stationSaveOfferShown = PutStationSaveOffer\(_audioConfig, _stationSaveOfferShown,\s+OfferStationSaveOnDisconnectCheck\.IsChecked == true\);"), dlg);
+            Assert.Contains("if (ticked != shown) Radios.FlexBase.OfferStationSaveOnDisconnect = ticked;", dlg);
         }
     }
 }

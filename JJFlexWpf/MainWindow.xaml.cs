@@ -455,6 +455,7 @@ public partial class MainWindow : UserControl
                 Radios.HertzSpeech.SpeakUnits = userConfig.FilterWidthUnits;
                 // #1306: the callsign check, before any radio can be opened.
                 Radios.FlexBase.CallsignCheckOn = userConfig.RequireCallsignToTransmit;
+                userConfig.NoteShownValuesApplied();
                 // #1339 repair 1: the statics Settings and its Audio Devices
                 // picker show and edit live (the trims, the duck, the PC output
                 // volume, the transmit sample rate). Left at their defaults
@@ -838,12 +839,19 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void SpeakConnectStatus()
     {
+        FlexBase? arrived = RigControl;
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
             await System.Threading.Tasks.Task.Delay(1500);
             Dispatcher.Invoke(() =>
             {
-                if (RigControl == null) return;
+                if (RigControl == null || !ReferenceEquals(RigControl, arrived)) return;
+                if (!arrived.IsConnected)
+                {
+                    arrived.ConnectSentenceFellBackToConnectionOnly();
+                    BriefingEndsWithoutRadio();
+                    return;
+                }
 
                 string model = RigControl.RadioModel;
                 string connType = Radios.Lexicon.Get(RigControl.RemoteRig
@@ -905,6 +913,16 @@ public partial class MainWindow : UserControl
                 Radios.ConnectBriefing.Current.Settle(lead, censusFull);
             });
         });
+    }
+
+    /// <summary>
+    /// The radio that arrived has gone before the connect was summed up
+    /// (#1596): that is not said, and Home speaks for itself again.
+    /// </summary>
+    private static void BriefingEndsWithoutRadio()
+    {
+        Radios.ConnectBriefing.Current.RadioGone();
+        Radios.ConnectBriefing.Current.FlowEndedWithoutRadio();
     }
 
     /// <summary>
@@ -1281,8 +1299,18 @@ public partial class MainWindow : UserControl
     public void PersistPcOutputVolume()
     {
         if (CurrentAudioConfig == null || OpenParms == null) return;
-        CurrentAudioConfig.PcOutputVolumeDb = Radios.FlexBase.PcOutputVolumeDbSetting;
-        CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+        int volume = Radios.FlexBase.PcOutputVolumeDbSetting;
+        _volumeNotSaved.Note(AudioOutputConfig.UpdateSaved(OpenParms.ConfigDirectory, c => c.PcOutputVolumeDb = volume, CurrentAudioConfig));
+    }
+
+    private readonly ChoiceNotSavedNotice _volumeNotSaved = new();
+    private readonly ChoiceNotSavedNotice _audioChoiceNotSaved = new();
+
+    /// <summary>Save what was changed in the settings in use, now. A save that does not land is said once the changes stop.</summary>
+    private void SaveAudioChoices()
+    {
+        if (CurrentAudioConfig != null && OpenParms != null)
+            _audioChoiceNotSaved.Note(CurrentAudioConfig.Save(OpenParms.ConfigDirectory));
     }
 
     /// <summary>
@@ -1317,10 +1345,10 @@ public partial class MainWindow : UserControl
     public void PersistDspSettings()
     {
         if (CurrentAudioConfig == null || OpenParms == null) return;
-        var pipeline = FieldsPanel?.AudioPipeline;
-        if (pipeline == null) return;
-        ReceiveDenoiseConfig.Map(CurrentAudioConfig, pipeline, save: true);
-        CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+        // With no pipeline (after a disconnect) the config still holds the choice
+        // just made, the processor's for one, and nothing else would save it.
+        if (FieldsPanel?.AudioPipeline is { } pipeline) ReceiveDenoiseConfig.TakeForSaving(CurrentAudioConfig, pipeline);
+        SaveAudioChoices();
     }
 
     /// <summary>
@@ -1504,8 +1532,15 @@ public partial class MainWindow : UserControl
         // Save AudioOutputConfig to disk
         if (CurrentAudioConfig != null && OpenParms != null)
         {
-            CurrentAudioConfig.CaptureFromEngine();
-            CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+            if (committed == null || ReferenceEquals(committed, CurrentAudioConfig))
+            {
+                CurrentAudioConfig.CaptureFromEngine();
+                CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+            }
+            // A power-on replaced these while Settings was open. Settings holds, and has just put
+            // in use, the older ones: only what was changed there is taken, and the save that
+            // follows this (PersistUserScope) writes only that.
+            else CurrentAudioConfig.TakeChangesOf(committed);
         }
 
         // Re-apply braille config to the engine so Settings changes take effect
@@ -1572,7 +1607,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void ApplyPanadapterVisibility()
     {
-        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter)
+        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -2119,10 +2154,11 @@ public partial class MainWindow : UserControl
     /// Home has no radio: start the countdown to the rescue page.
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
-    /// point where Home becomes a no-radio Home once its radio is closed.
+    /// point where Home becomes a no-radio Home.
     /// A failed connect waits here, and so does any close that is not the
-    /// operator's own Disconnect. A connection that falls on its own does not
-    /// come here today. His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
+    /// operator's own Disconnect. A connection that falls on its own waits here
+    /// too, with its radio not closed yet (<see cref="RadioFellFromHome"/>,
+    /// #1596). His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
     /// <see cref="DisconnectForOperator"/>.</para>
     /// </summary>
     private void BeginRescueCountdown()
@@ -2140,6 +2176,54 @@ public partial class MainWindow : UserControl
         Tracing.TraceLine(
             $"Rescue Home: no radio on Home — rescue page in {RescueGracePeriod.TotalMinutes} minutes unless one arrives",
             TraceLevel.Info);
+    }
+
+    /// <summary>This radio has been on since it was chosen: its connection falling is a loss, not a connect that failed.</summary>
+    private bool _radioWasOnHome;
+
+    /// <summary>The radio whose connection fell under Home. It stays assigned until something closes it.</summary>
+    private FlexBase? _fallenRig;
+
+    /// <summary>
+    /// Home's radio is still assigned but its connection fell, and it has not
+    /// come back (#1596). To the no-radio page that is no radio. A radio still
+    /// being connected is not this: it never was on Home.
+    /// </summary>
+    private bool HomeRadioFell =>
+        _fallenRig != null && ReferenceEquals(_fallenRig, RigControl) && !_fallenRig.IsConnected;
+
+    /// <summary>
+    /// The no-radio Home is up and no radio is connected: a change of UI mode
+    /// during the wait must not bring the radio's fields back (#1596). A radio
+    /// still there, after a Disconnect that failed, is not this.
+    /// </summary>
+    private bool NoRadioHomeHeld => _disconnectShellUp && RigControl?.IsConnected != true;
+
+    /// <summary>
+    /// The connection fell with nobody closing the radio (#1596): Home becomes
+    /// the no-radio Home every close makes, and the wait for the page starts.
+    /// Layout only. The radio is not closed, and nothing that releases a key or
+    /// says so is touched here: the radio's own notice of the fall, queued
+    /// ahead of this one, has done that (<see cref="TransmitDroppedWithConnectionHandler"/>).
+    /// </summary>
+    private void RadioFellFromHome(FlexBase rig)
+    {
+        if (!_radioWasOnHome || ReferenceEquals(_fallenRig, rig)) return;
+        _fallenRig = rig;
+        // Off already: the line says why (a restart he confirmed), and that is truer.
+        if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_ready_no_radio");
+        RestoreNoRadioShell();
+    }
+
+    /// <summary>The same radio is connected again: Home is as it was before the fall, by the road a reconnect takes.</summary>
+    private void FallenRadioBack(FlexBase rig)
+    {
+        if (!ReferenceEquals(_fallenRig, rig)) return;
+        _fallenRig = null;
+        HideDisconnectedRecorderStop();
+        ExitRescueMode();
+        ConfigureVariableControls();
+        if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
     }
 
     /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
@@ -2219,7 +2303,7 @@ public partial class MainWindow : UserControl
         _rescueGraceTimer?.Stop();
         // Re-check rather than trust the timer: a radio may have arrived
         // between the last tick scheduling and now.
-        if (RigControl != null) return;
+        if (RigControl != null && !HomeRadioFell) return;
         EnterRescueMode("The radio has been gone for three minutes.");
     }
 
@@ -2244,8 +2328,9 @@ public partial class MainWindow : UserControl
     /// </summary>
     public void EnterRescueMode(string lead)
     {
-        if (_rescueMode || RigControl != null) return;
+        if (_rescueMode || (RigControl != null && !HomeRadioFell)) return;
         _rescueMode = true;
+        _rescueGraceTimer?.Stop();   // the page is here; nothing is left to wait for
         _rescueReason = "mid-session: " + (lead.Length == 0 ? "the operator disconnected" : lead);
         Tracing.TraceLine("Rescue Home: entering " + _rescueReason, TraceLevel.Info);
 
@@ -3258,12 +3343,13 @@ public partial class MainWindow : UserControl
         // LoadFieldsPanelVisibleCallback branch that used to stand here was
         // dead — the callback was never assigned — so this line is what has
         // always decided the panel's visibility.
-        FieldsPanel.Visibility = FieldsPanelUserVisible ? Visibility.Visible : Visibility.Collapsed;
+        // Not while Home has no radio: its fields would be the radio's that went.
+        FieldsPanel.Visibility = FieldsPanelUserVisible && !NoRadioHomeHeld ? Visibility.Visible : Visibility.Collapsed;
 
         SetTextAreasVisible(true);
         LoggingPanel.Visibility = Visibility.Collapsed;
 
-        if (RigControl != null && _radioPowerOn)
+        if (RigControl != null && _radioPowerOn && !HomeRadioFell)
             SetupFreqout();
     }
 
@@ -4606,6 +4692,7 @@ public partial class MainWindow : UserControl
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
         if (!rig.IsConnected) StopStrandedTuneNotice("the connection fell");   // #1452 repair round 3: teardown, not the answer
         if (!rig.IsConnected) ConnectionFell();
+        if (rig.IsConnected) FallenRadioBack(rig); else RadioFellFromHome(rig);   // #1596
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
     }
 
@@ -4729,6 +4816,8 @@ public partial class MainWindow : UserControl
     public void WireRadioEvents()
     {
         HideDisconnectedRecorderStop();
+        _radioWasOnHome = false;
+        _fallenRig = null;
         if (RigControl == null) return;
 
         // Sprint 42 Track D (#395): a connect is genuinely starting — this is
@@ -4789,7 +4878,18 @@ public partial class MainWindow : UserControl
         // A radio is genuinely here now, which retires the rescue page. Done at
         // Started rather than at power-on because everything below assumes the
         // full Home layout exists, and the two are only milliseconds apart.
-        ExitRescueMode();
+        //
+        // Unless it has gone again since: the start's answer is from before the
+        // Connecting window closed, and the radio may have powered on and
+        // dropped in between (#1596). Then Home has no radio, and the wait that
+        // drop started goes on, or starts here if its notice is still queued.
+        if (RigControl is { IsConnected: false } gone)
+        {
+            Tracing.TraceLine("MainWindow.OnRadioStarted: the radio has gone since it started; Home stays without one", TraceLevel.Warning);
+            _radioWasOnHome = true;
+            RadioFellFromHome(gone);
+        }
+        else ExitRescueMode();
 
         SetupBoxes();
         if (RigControl != null) Dialogs.AudioWorkshopDialog.NotifyRigReady(RigControl);
@@ -4814,15 +4914,24 @@ public partial class MainWindow : UserControl
         // ten hooks and nothing ever assigned one.
         WireLoggingRadioPane();
 
-        // Disable controls initially — PowerNowOn enables them when radio powers on
-        EnableDisableWindowControls(false);
-
         // Start polling
         PollTimerEnabled = true;
 
-        StatusText.Text = Radios.Lexicon.Get("connect.home.status_waiting_power_on");
+        HomeWaitsForPowerOn();
 
         RunStartupAdvisories();
+    }
+
+    /// <summary>
+    /// Disable the controls and say what is waited for: PowerNowOn enables them.
+    /// A radio that has gone is not waited for, and one back by itself powers
+    /// nothing on again, so its controls are left as they are (#1596).
+    /// </summary>
+    private void HomeWaitsForPowerOn()
+    {
+        if (HomeRadioFell) return;
+        EnableDisableWindowControls(false);
+        StatusText.Text = Radios.Lexicon.Get("connect.home.status_waiting_power_on");
     }
 
     /// <summary>
@@ -5339,11 +5448,16 @@ public partial class MainWindow : UserControl
     /// FieldsPanel / MetersPanel / PanadapterPanel Collapsed (so they
     /// drop out of layout AND tab order), focus returned to FreqOut so
     /// the next Tab press lands somewhere meaningful.
-    /// Called from UnwireRadioEvents on disconnect.
+    /// Called from UnwireRadioEvents on disconnect, and from
+    /// <see cref="RadioFellFromHome"/> when the connection falls on its own.
     /// </summary>
     private void RestoreNoRadioShell()
     {
         ShowDisconnectedRecorderStop();
+        // Nobody asked for a drop, so it may come under a dialog or another
+        // program: Home takes the focus only if it had it. Read before
+        // anything is hidden.
+        bool mayTakeFocus = !HomeRadioFell || IsKeyboardFocusWithin;
         try
         {
             // #500, and this is the SECOND collapse route — the one the
@@ -5393,7 +5507,7 @@ public partial class MainWindow : UserControl
             //
             // Through FocusHome, which lands on the no-radio page when that is
             // what is up.
-            if (!logging) FocusHome();
+            if (!logging && mayTakeFocus) FocusHome();
 
             // Sprint 31 Track R — it adopted it. This shell is the interim
             // state now, not the destination: three minutes from here, with no
@@ -6032,6 +6146,12 @@ public partial class MainWindow : UserControl
             _enableDisableControls.Add(TransmitButton);
             _enableDisableControls.Add(TuneToggleButton);
             _enableDisableControls.Add(AntennaTuneButton);
+        }
+        // A power-on notice can come after the drop: the no-radio Home keeps
+        // them away until the radio is back (#1596).
+        if (HomeRadioFell) return;
+        if (RigControl.MyCaps.HasCap(RigCaps.Caps.ManualTransmit))
+        {
             TransmitButton.Visibility = Visibility.Visible;
             TuneToggleButton.Visibility = Visibility.Visible;
         }
@@ -6797,6 +6917,7 @@ public partial class MainWindow : UserControl
         bool wasOff = !_radioPowerOn;
         _radioPowerOn = true;
         _powerOffCauses.Boundary();   // #564: the radio is back on; no earlier cause applies
+        _radioWasOnHome = true;
         Tracing.TraceLine($"MainWindow PowerNowOn wasOff={wasOff}", TraceLevel.Info);
         if (wasOff && RigControl != null)
         {
@@ -6869,7 +6990,10 @@ public partial class MainWindow : UserControl
         // block — see the comments at their new site for why the tone could
         // never reliably survive from this position.
 
-        StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
+        // A power-on notice can come after the drop (#1596). What it sets up is
+        // for the radio when it is back; until then Home has no radio.
+        if (RigControl is { IsConnected: false } gone) RadioFellFromHome(gone);
+        else StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
 
         // Initialize PTT safety controller (Sprint 15)
         if (RigControl != null && OpenParms != null)
@@ -6954,11 +7078,7 @@ public partial class MainWindow : UserControl
             // when you switch rigs). Save is immediate on change so a crash
             // doesn't lose the operator's dialed-in tone.
             Dialogs.AudioWorkshopDialog.AudioConfigSource = () => CurrentAudioConfig;
-            Dialogs.AudioWorkshopDialog.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
+            Dialogs.AudioWorkshopDialog.AudioConfigSave = SaveAudioChoices;
 
             // The meters panel saves a meter the moment the operator changes it
             // (#945): that change into the saved file, and into this live config
@@ -6970,11 +7090,7 @@ public partial class MainWindow : UserControl
             // remembers each completed capture in the config (same store,
             // same immediate-save discipline as the workshop hooks above)...
             NoiseCaptureNarrator.AudioConfigSource = () => CurrentAudioConfig;
-            NoiseCaptureNarrator.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
+            NoiseCaptureNarrator.AudioConfigSave = SaveAudioChoices;
             // ...and the pipeline (created in FieldsPanel.Initialize, before
             // this config existed) now gets its persisted PC NR settings and
             // the last noise profile back. This is what makes "PC Spectral
@@ -7192,8 +7308,12 @@ public partial class MainWindow : UserControl
         // sentence falls back to connection-only (slices not yet populated at
         // its 1.5 s mark), SpeakConnectStatus releases the census — it is
         // then the only slice announcement there will be.
-        RigControl?.SuppressFirstSpokenCensusForConnect();
-        SpeakConnectStatus();
+        if (RigControl is { IsConnected: false }) BriefingEndsWithoutRadio();
+        else
+        {
+            RigControl?.SuppressFirstSpokenCensusForConnect();
+            SpeakConnectStatus();
+        }
 
         // Sprint 42 Track D (#395): the connect churn is done being ISSUED —
         // request the quiet scope's end. The finish is posted at Background
@@ -7471,7 +7591,7 @@ public partial class MainWindow : UserControl
                 // re-enabling is instant — but we skip auto-showing the panel and
                 // suppress the braille push so we don't spam a braille display the user
                 // isn't looking at.
-                bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);
+                bool showPan = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter);
                 if (showPan && PanadapterPanel.Visibility != Visibility.Visible)
                     PanadapterPanel.Visibility = Visibility.Visible;
 

@@ -3085,24 +3085,27 @@ public class FreqOutHandlers
             return;
         }
 
-        int countBefore = Rig.MyNumSlices;
-        bool wasSplit = Rig.IsSplit;
-        var answer = Rig.ReleaseActiveSlice(out string removedLetter);
-        if (answer == SliceReleaseAnswer.Asked)
+        var rig = Rig;
+        bool wasSplit = rig.IsSplit;
+        var answer = rig.ReleaseActiveSlice(out string asked, (came, letter) => Say(came, letter, atThePress: false));
+        if (answer != SliceReleaseAnswer.Asked) Say(answer, asked, atThePress: true);
+
+        // Said when the slice has gone, or has not (#1597). What is told after
+        // the press is queued: by then something newer may be being said. Of a
+        // slice that went by itself, the count says it.
+        void Say(SliceReleaseAnswer came, string letter, bool atThePress)
         {
-            Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
-                    ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
-                VerbosityLevel.Terse, true);
-        }
-        else if (answer == SliceReleaseAnswer.WhileTransmitting)
-        {
-            FlexBase.SayReleaseRefusedWhileTransmitting();
-        }
-        else
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, true);
+            if (came == SliceReleaseAnswer.GoneBefore) return;
+            if (came == SliceReleaseAnswer.Released)
+                Radios.ScreenReaderOutput.Speak(
+                    SliceSentence.Released(rig, Lexicon.Get("settings.slice.released",
+                        ("letter", letter), ("count", rig.MyNumSlices)), wasSplit),
+                    VerbosityLevel.Terse, atThePress);
+            else if (came == SliceReleaseAnswer.WhileTransmitting)
+                FlexBase.SayReleaseRefusedWhileTransmitting();
+            else
+                Radios.ScreenReaderOutput.Speak(
+                    Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, atThePress);
         }
     }
 
@@ -4222,14 +4225,9 @@ public class FreqOutHandlers
             string configDir2 = GetConfigDirectory?.Invoke() ?? "";
             if (!string.IsNullOrEmpty(configDir2))
             {
-                // One load, one save. This used to clear the Radios\ copy as
-                // well; audioConfig.xml has one canonical home now and
-                // Load/Save normalize the directory themselves (see
-                // AudioOutputConfig.CanonicalDir).
-                var config2 = AudioOutputConfig.Load(configDir2);
-                config2.TuningHash = "";
-                config2.TypingSound = TypingSoundMode.Beep;
-                config2.Save(configDir2);
+                // These two alone, into the one canonical file.
+                if (!AudioOutputConfig.UpdateSaved(configDir2, c => { c.TuningHash = ""; c.TypingSound = TypingSoundMode.Beep; }))
+                    AudioOutputConfig.SayChoiceNotSaved();
             }
             TypingSound = TypingSoundMode.Beep;
             EarconPlayer.ReverseBoomTone();
@@ -4243,16 +4241,15 @@ public class FreqOutHandlers
         string configDir = GetConfigDirectory?.Invoke() ?? "";
         if (!string.IsNullOrEmpty(configDir))
         {
-            // One load, one save — the "also save to Radios subdirectory"
-            // patch that used to follow this is gone; audioConfig.xml has one
-            // canonical home now and Load/Save normalize the directory
-            // themselves (see AudioOutputConfig.CanonicalDir).
-            var config = AudioOutputConfig.Load(configDir);
-            var unlocked = new HashSet<string>(
-                (config.TuningHash ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
-            unlocked.Add(referenceName);
-            config.TuningHash = string.Join(",", unlocked);
-            config.Save(configDir);
+            // Added to what the file holds, alone, into the one canonical file.
+            bool saved = AudioOutputConfig.UpdateSaved(configDir, c =>
+            {
+                var unlocked = new HashSet<string>(
+                    (c.TuningHash ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
+                unlocked.Add(referenceName);
+                c.TuningHash = string.Join(",", unlocked);
+            });
+            if (!saved) AudioOutputConfig.SayChoiceNotSaved();
         }
 
         // Load extended sounds based on which reference was unlocked

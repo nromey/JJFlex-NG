@@ -69,9 +69,15 @@ one group takes much longer than the rest, split it in two.
 
 ## What it holds a run to
 
-- Every test method has results for exactly as many tests as the assembly lists
-  for it. The rows of a theory that are found only while it runs are one listed
-  test.
+- The tests with a result are the tests the assembly lists, name by name, each row
+  of a theory by its values. So a row that did not run is named, also when
+  another row ran in its place. Two rows whose shown values are the same, such as
+  long ones cut short alike, are told apart only by how many there are.
+- A theory whose rows hold objects or code is listed as one test without values,
+  so its results never match and it is refused. Let each row be a plain
+  value, such as a name, and have the test look its data up by that. When the
+  code that makes a theory's rows fails, the theory is listed as one test and
+  that test fails.
 - The results file itself says that the run was finished, and its total is the
   number of results in it.
 - No result is there twice.

@@ -509,7 +509,7 @@ public sealed class VerbositySaveBeforeLoadTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")).Replace("\r\n", "\n");
-        int set = src.IndexOf("_audioConfig.SpeechVerbosity = VerbosityToCommit(_verbosityChosenHere,", StringComparison.Ordinal);
+        int set = src.IndexOf("PutVerbosity(_audioConfig, _verbosityChosenHere,", StringComparison.Ordinal);
         int told = src.IndexOf("if (_verbosityChosenHere) KeyCommands.VerbosityChosenElsewhere(\"Settings\");", StringComparison.Ordinal);
         int apply = src.IndexOf("_audioConfig.Apply();", set, StringComparison.Ordinal);
         Assert.True(set > 0 && told > set && apply > told, "the Settings commit no longer tells the key before Apply");

@@ -27,11 +27,13 @@ JJFlexWpf.Tests.AlertBufferSettingTests : speech-and-sounds
 JJFlexWpf.Tests.AlertDeviceGuardTests : speech-and-sounds
 JJFlexWpf.Tests.AlignedSwitchTests : noise-engines
 JJFlexWpf.Tests.AnotherStationHeldKeyTests : transmit-safety
+JJFlexWpf.Tests.AnotherStationRefusesRecordedMessagesTests : transmit-safety
 JJFlexWpf.Tests.AnotherStationTransmittingTests : transmit-safety
 JJFlexWpf.Tests.AnotherStationsTuneDoorsTests : transmit-safety
 JJFlexWpf.Tests.AnswerEndStrandedTuneNoticeTests : transmit-safety
 JJFlexWpf.Tests.AssociationsAccountWordsTests : connecting
 JJFlexWpf.Tests.AudioConfigBeforeLoadTests : speech-and-sounds
+JJFlexWpf.Tests.AudioSettingsSavedAloneTests : facts-and-settings
 JJFlexWpf.Tests.AuditionAnalysisWindowTests : check-your-audio
 JJFlexWpf.Tests.AuditionNewTakeOwnershipTests : check-your-audio
 JJFlexWpf.Tests.AuditionNextTakeDuringPlaybackTests : check-your-audio

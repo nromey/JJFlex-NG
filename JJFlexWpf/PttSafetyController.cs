@@ -1631,17 +1631,26 @@ namespace JJFlexWpf
         internal bool RefuseWhileAnotherStationTransmits(string door)
         {
             if (!AnotherStationTransmitting(SafeRig())) return false;
-            Tracing.TraceLine("PTT: " + door + " refused: the radio reports another station transmitting on it, "
+            // DRAFT PROSE, awaiting Noel.
+            SayRefusedOncePerPress(door, "the radio reports another station transmitting on it, "
                 + "so a key from here would be refused by the radio and claim a transmission that is not ours",
-                TraceLevel.Warning);
-            if (!AnotherStationRefusalIsNew(door)) return true;   // refused again, nothing said
+                Lexicon.Get("audio.ptt.another_station_transmitting"));
+            return true;
+        }
+
+        /// <summary>
+        /// The tone and the sentence of a refusal <paramref name="door"/> has
+        /// made, once per press. Decides nothing. A recorded message refuses on
+        /// less than a named station (#1590), and says so through here too.
+        /// </summary>
+        internal void SayRefusedOncePerPress(string door, string because, string sentence)
+        {
+            Tracing.TraceLine("PTT: " + door + " refused: " + because, TraceLevel.Warning);
+            if (!AnotherStationRefusalIsNew(door)) return;   // refused again, nothing said
             AnotherStationRefusalSaid?.Invoke(door);
             EarconPlayer.Warning2Beep();
-            // DRAFT PROSE, awaiting Noel.
-            ScreenReaderOutput.Speak(Lexicon.Get("audio.ptt.another_station_transmitting"),
-                Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+            ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
                 subject: Radios.Speech.SpeechSubject.TransmitKeyRefused);
-            return true;
         }
 
         private bool AnotherStationRefusalIsNew(string door)

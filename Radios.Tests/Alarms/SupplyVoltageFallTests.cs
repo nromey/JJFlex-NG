@@ -42,13 +42,17 @@ namespace Radios.Tests.Alarms
         private static readonly MeterDescriptor A8600 = SupplyVoltageReplayFixture.Meter;
         private static readonly MeterDescriptor B8600 = new MeterDescriptor(3, "+13.8B", "+13.8V at CPU", "RAD", 3, MeterUnits.Volts, 10.5, 15);
 
-        public static IEnumerable<object[]> Descriptors()
+        /// <summary>Each supply point by its place-phrase. The tests take the phrase alone,
+        /// so that every row is listed before a run: a descriptor cannot be.</summary>
+        private static Dictionary<string, MeterDescriptor> Supplies() => new()
         {
-            yield return new object[] { A6300, "before the fuse" };
-            yield return new object[] { B6300, "after the fuse" };
-            yield return new object[] { A8600, "at the PA" };
-            yield return new object[] { B8600, "at the CPU" };
-        }
+            { "before the fuse", A6300 },
+            { "after the fuse", B6300 },
+            { "at the PA", A8600 },
+            { "at the CPU", B8600 },
+        };
+
+        public static IEnumerable<object[]> Places() => Supplies().Keys.Select(place => new object[] { place });
 
         /// <summary>
         /// SYNTHETIC: the real series, with every under-load row pulled down by
@@ -88,9 +92,10 @@ namespace Radios.Tests.Alarms
         }
 
         [Theory]
-        [MemberData(nameof(Descriptors))]
-        public void SYNTHETIC_a_supply_that_falls_to_the_low_line_under_load_trips_the_low_preset_on_the_first_row_there(MeterDescriptor meter, string place)
+        [MemberData(nameof(Places))]
+        public void SYNTHETIC_a_supply_that_falls_to_the_low_line_under_load_trips_the_low_preset_on_the_first_row_there(string place)
         {
+            MeterDescriptor meter = Supplies()[place];
             // 13.98 in receive; under load the real sag of 0.125 V plus a pulled
             // two volts puts the first transmit row at 11.73, below the 12.0 line.
             var low = new AlarmMonitor(AlarmPresets.Build(AlarmPresets.VoltageLow, meter, Serial, "lo") with { Enabled = true });
@@ -115,9 +120,10 @@ namespace Radios.Tests.Alarms
         }
 
         [Theory]
-        [MemberData(nameof(Descriptors))]
-        public void SYNTHETIC_a_fall_of_half_a_volt_from_the_receive_baseline_trips_the_drop_preset(MeterDescriptor meter, string place)
+        [MemberData(nameof(Places))]
+        public void SYNTHETIC_a_fall_of_half_a_volt_from_the_receive_baseline_trips_the_drop_preset(string place)
         {
+            MeterDescriptor meter = Supplies()[place];
             // The real sag is 0.125 V; pulled by another 0.5 V it is 0.625,
             // over the preset's half-volt line, on the first row under load.
             var drop = new AlarmMonitor(AlarmPresets.Build(AlarmPresets.VoltageDrop, meter, Serial, "drop") with { Enabled = true });
@@ -134,10 +140,10 @@ namespace Radios.Tests.Alarms
         }
 
         [Theory]
-        [MemberData(nameof(Descriptors))]
-        public void A_fall_that_stays_above_the_line_does_not_trip_and_a_recovery_clears_after_two_rows_past_the_margin(MeterDescriptor meter, string place)
+        [MemberData(nameof(Places))]
+        public void A_fall_that_stays_above_the_line_does_not_trip_and_a_recovery_clears_after_two_rows_past_the_margin(string place)
         {
-            _ = place;
+            MeterDescriptor meter = Supplies()[place];
             // Negative control on the real data first: the healthy 0.125 V sag
             // trips nothing on any descriptor.
             var low = new AlarmMonitor(AlarmPresets.Build(AlarmPresets.VoltageLow, meter, Serial, "lo") with { Enabled = true });
@@ -161,7 +167,7 @@ namespace Radios.Tests.Alarms
         {
             // The fixture's own claim, pinned: these are the descriptor sets the
             // phrasing table holds, and no two share a place-phrase.
-            var places = Descriptors().Select(d => AlarmPhrasing.MeasurementPoint((MeterDescriptor)d[0])).ToList();
+            var places = Supplies().Values.Select(AlarmPhrasing.MeasurementPoint).ToList();
             Assert.Equal(new[] { "before the fuse", "after the fuse", "at the PA", "at the CPU" }, places);
             Assert.Equal(4, places.Distinct().Count());
         }

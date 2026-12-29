@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Radios.KeyOwnership;
 using Xunit;
 using static Radios.Tests.KeyOwn;
@@ -55,27 +56,31 @@ namespace Radios.Tests
 
         // ── Text is text ────────────────────────────────────────────────
 
-        public static IEnumerable<object[]> EditingGestures()
+        /// <summary>By name, so that every row is listed before a run: a chord cannot be.</summary>
+        private static Dictionary<string, KeyChord> EditingChords() => new()
         {
-            yield return new object[] { new KeyChord(GestureKey.M) };                              // a callsign M
-            yield return new object[] { new KeyChord(GestureKey.A, Shift: ShiftSide.Left) };       // uppercase A
-            yield return new object[] { new KeyChord(GestureKey.Down) };                           // caret, not tuning
-            yield return new object[] { new KeyChord(GestureKey.Up) };
-            yield return new object[] { new KeyChord(GestureKey.Left, Shift: ShiftSide.Right) };   // selection
-            yield return new object[] { new KeyChord(GestureKey.Home) };
-            yield return new object[] { new KeyChord(GestureKey.Back) };
-            yield return new object[] { new KeyChord(GestureKey.C, Control: true) };               // clipboard
-            yield return new object[] { new KeyChord(GestureKey.V, Control: true) };
-            yield return new object[] { new KeyChord(GestureKey.X, Control: true) };
-            yield return new object[] { new KeyChord(GestureKey.Z, Control: true) };
-            yield return new object[] { new KeyChord(GestureKey.A, Control: true) };
-            yield return new object[] { new KeyChord(GestureKey.Right, Control: true, Shift: ShiftSide.Left) };
-        }
+            { "M, as in a callsign", new KeyChord(GestureKey.M) },
+            { "Shift+A, a capital", new KeyChord(GestureKey.A, Shift: ShiftSide.Left) },
+            { "Down, the caret, not tuning", new KeyChord(GestureKey.Down) },
+            { "Up", new KeyChord(GestureKey.Up) },
+            { "Shift+Left, a selection", new KeyChord(GestureKey.Left, Shift: ShiftSide.Right) },
+            { "Home", new KeyChord(GestureKey.Home) },
+            { "Backspace", new KeyChord(GestureKey.Back) },
+            { "Ctrl+C", new KeyChord(GestureKey.C, Control: true) },
+            { "Ctrl+V", new KeyChord(GestureKey.V, Control: true) },
+            { "Ctrl+X", new KeyChord(GestureKey.X, Control: true) },
+            { "Ctrl+Z", new KeyChord(GestureKey.Z, Control: true) },
+            { "Ctrl+A", new KeyChord(GestureKey.A, Control: true) },
+            { "Ctrl+Shift+Right", new KeyChord(GestureKey.Right, Control: true, Shift: ShiftSide.Left) },
+        };
+
+        public static IEnumerable<object[]> EditingGestures() => EditingChords().Keys.Select(which => new object[] { which });
 
         [Theory]
         [MemberData(nameof(EditingGestures))]
-        public void In_an_editor_typing_caret_selection_and_clipboard_produce_no_radio_action(KeyChord chord)
+        public void In_an_editor_typing_caret_selection_and_clipboard_produce_no_radio_action(string which)
         {
+            KeyChord chord = EditingChords()[which];
             var fake = new FakeActions();
             var decision = fake.Press(InDialog(SurfaceRole.TextEditor, chord), WithDialog);
 
@@ -163,19 +168,23 @@ namespace Radios.Tests
 
         // ── Reserved commands against local shortcuts ───────────────────
 
-        public static IEnumerable<object[]> PlacesToPressTheStatusChord()
+        /// <summary>By name, so that every row is listed before a run: a snapshot cannot be.</summary>
+        private static Dictionary<string, InputSnapshot> StatusChordPlaces() => new()
         {
-            yield return new object[] { OnHome("home.slice-operations", AltShiftS) };
-            yield return new object[] { InDialog(SurfaceRole.StandardControl, AltShiftS, modal: true) };    // a dialog button
-            yield return new object[] { InDialog(SurfaceRole.TextEditor, AltShiftS, modal: true) };
-            yield return new object[] { InDialog(SurfaceRole.StandardControl, AltShiftS, modal: false) };   // active modeless
-            yield return new object[] { InDialog(SurfaceRole.TextEditor, AltShiftS, modal: false) };
-        }
+            { "a Home field", OnHome("home.slice-operations", AltShiftS) },
+            { "a button in a modal dialog", InDialog(SurfaceRole.StandardControl, AltShiftS, modal: true) },
+            { "an editor in a modal dialog", InDialog(SurfaceRole.TextEditor, AltShiftS, modal: true) },
+            { "a button in a modeless dialog", InDialog(SurfaceRole.StandardControl, AltShiftS, modal: false) },
+            { "an editor in a modeless dialog", InDialog(SurfaceRole.TextEditor, AltShiftS, modal: false) },
+        };
+
+        public static IEnumerable<object[]> PlacesToPressTheStatusChord() => StatusChordPlaces().Keys.Select(which => new object[] { which });
 
         [Theory]
         [MemberData(nameof(PlacesToPressTheStatusChord))]
-        public void Alt_Shift_S_is_transmit_status_everywhere_and_never_the_dialogs_Save(InputSnapshot where)
+        public void Alt_Shift_S_is_transmit_status_everywhere_and_never_the_dialogs_Save(string which)
         {
+            InputSnapshot where = StatusChordPlaces()[which];
             var fake = new FakeActions();
             var action = Assert.IsType<ExecuteAction>(fake.Press(where, WithDialog));
 

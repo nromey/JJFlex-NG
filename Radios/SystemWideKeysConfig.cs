@@ -79,6 +79,19 @@ namespace Radios
         public int TransmitLock { get; set; } = (int)SystemWideKeySet.DefaultTransmitLock;
 
         /// <summary>
+        /// The operator chose the JJ key's chord themselves, our default
+        /// included (#1598). False in a file written before this was kept, which
+        /// reads as "never chose".
+        /// </summary>
+        public bool LeaderChosen { get; set; }
+
+        /// <summary><see cref="LeaderChosen"/>, for push to talk.</summary>
+        public bool PushToTalkChosen { get; set; }
+
+        /// <summary><see cref="LeaderChosen"/>, for the transmit lock.</summary>
+        public bool TransmitLockChosen { get; set; }
+
+        /// <summary>
         /// What <see cref="Sanitize"/> had to put right, one sentence each, for
         /// the trace. Empty on a healthy file. Not serialized.
         /// </summary>
@@ -89,7 +102,10 @@ namespace Radios
         public SystemWideKeySet ToKeySet()
         {
             FoldLegacyMasterSwitch();
-            return new SystemWideKeySet(LeaderEnabled, TransmitKeysEnabled, (Keys)Leader, (Keys)PushToTalk, (Keys)TransmitLock);
+            return new SystemWideKeySet(LeaderEnabled, TransmitKeysEnabled, (Keys)Leader, (Keys)PushToTalk, (Keys)TransmitLock)
+                .MarkChosen(SystemWideRole.Leader, LeaderChosen)
+                .MarkChosen(SystemWideRole.PushToTalk, PushToTalkChosen)
+                .MarkChosen(SystemWideRole.TransmitLock, TransmitLockChosen);
         }
 
         /// <summary>Take the chords from a set the dialog composed.</summary>
@@ -101,6 +117,9 @@ namespace Radios
             Leader = (int)set.Leader;
             PushToTalk = (int)set.PushToTalk;
             TransmitLock = (int)set.TransmitLock;
+            LeaderChosen = set.IsChosen(SystemWideRole.Leader);
+            PushToTalkChosen = set.IsChosen(SystemWideRole.PushToTalk);
+            TransmitLockChosen = set.IsChosen(SystemWideRole.TransmitLock);
         }
 
         /// <summary>
@@ -113,6 +132,7 @@ namespace Radios
             Leader = (int)SystemWideKeySet.DefaultLeader;
             PushToTalk = (int)SystemWideKeySet.DefaultPushToTalk;
             TransmitLock = (int)SystemWideKeySet.DefaultTransmitLock;
+            LeaderChosen = PushToTalkChosen = TransmitLockChosen = false;
         }
 
         /// <summary>
@@ -126,6 +146,7 @@ namespace Radios
         public void Sanitize()
         {
             Repairs.Clear();
+            _putBack.Clear();
             FoldLegacyMasterSwitch();
             Leader = Repair(SystemWideRole.Leader, Leader, (int)SystemWideKeySet.DefaultLeader);
             PushToTalk = Repair(SystemWideRole.PushToTalk, PushToTalk, (int)SystemWideKeySet.DefaultPushToTalk);
@@ -141,7 +162,15 @@ namespace Radios
                 Repairs.Add("transmit lock shared its chord with another role and was cleared");
                 TransmitLock = 0;
             }
+
+            // A chord a repair put here, or none at all, is nobody's choice.
+            LeaderChosen &= Leader != 0 && !_putBack.Contains(SystemWideRole.Leader);
+            PushToTalkChosen &= PushToTalk != 0 && !_putBack.Contains(SystemWideRole.PushToTalk);
+            TransmitLockChosen &= TransmitLock != 0 && !_putBack.Contains(SystemWideRole.TransmitLock);
         }
+
+        /// <summary>The roles <see cref="Sanitize"/> put back to their default this time.</summary>
+        private readonly HashSet<SystemWideRole> _putBack = new HashSet<SystemWideRole>();
 
         /// <summary>
         /// A file written before the two switches existed carried one
@@ -163,6 +192,7 @@ namespace Radios
             if (verdict == SystemWideChordVerdict.Ok) return stored;
             Repairs.Add(role + " was stored as " + (Keys)stored + " (" + verdict +
                         ") and was put back to its default");
+            _putBack.Add(role);
             return fallback;
         }
 

@@ -56,6 +56,7 @@ public sealed class ReferenceEndSilenceTests : IDisposable
     public void Dispose()
     {
         CheckYourAudioDialog.ReferenceSilenceWaitForTests = null;
+        VoiceMessageSender.WhoseOverride = null;
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
         _rig.TxFileStop();
         _rig.Dispose();
@@ -402,6 +403,7 @@ public sealed class ReferenceEndSilenceTests : IDisposable
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
         var zeroBefore = ZeroPowerDoors.AtZeroOverride;
         ZeroPowerDoors.AtZeroOverride = (_, _) => false;
+        VoiceMessageSender.WhoseOverride = _ => TransmissionOwner.Nobody;   // no radio here to read (#1590)
         try
         {
             ReferencePassAtItsEnd();

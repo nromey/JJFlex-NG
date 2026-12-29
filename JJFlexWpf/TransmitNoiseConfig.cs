@@ -38,6 +38,8 @@ namespace JJFlexWpf
     /// </remarks>
     public static class TransmitNoiseConfig
     {
+        private static readonly ChoiceNotSavedNotice NotSaved = new();
+
         /// <summary>The live choices, as a setup with no name (the shape a transmit setup already has).</summary>
         public static TxNoiseSetup CaptureLive() => TxAudioConditioning.CaptureSetup("");
 
@@ -61,7 +63,13 @@ namespace JJFlexWpf
         /// </summary>
         public static void Restore(AudioOutputConfig config)
         {
-            var saved = config?.TransmitNoise;
+            _setWithoutTheFile = config?.StandsInForSavedFile == true;
+            PutBack(config?.TransmitNoise);
+            _asSaved = CaptureLive();
+        }
+
+        private static void PutBack(TxNoiseSetup? saved)
+        {
             if (saved == null) return;
             try
             {
@@ -78,6 +86,19 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// The chain was set at launch from settings that stood in for a file that could not be read. It holds
+        /// none of the operator's saved choices, so it may not be saved over them later in the session (#1583).
+        /// </summary>
+        private static bool _setWithoutTheFile;
+
+        /// <summary>
+        /// The chain as it was last put back or saved. While the file cannot be read, a choice is told from this:
+        /// the settings that stand in can hold an older copy's, and a choice equal to those is still one that is
+        /// not saved (#1599).
+        /// </summary>
+        private static TxNoiseSetup? _asSaved;
+
+        /// <summary>
         /// Save the live choices: into the session's loaded config when there is
         /// one (so its next save carries them), and to the root file either way.
         /// With no config loaded yet (no radio connected this session) the root
@@ -86,14 +107,35 @@ namespace JJFlexWpf
         /// </summary>
         /// <param name="loaded">The session's loaded config, or null before the first connect.</param>
         /// <param name="root">The settings root (<see cref="RadioConfig.AppDataRoot"/>).</param>
-        /// <returns>True when something was written.</returns>
+        /// <returns>True when something was written. A change that could not be is said
+        /// (<see cref="AudioOutputConfig.SayChoiceNotSaved"/>).</returns>
         public static bool Persist(AudioOutputConfig? loaded, string root)
         {
             if (string.IsNullOrEmpty(root)) return false;
             var config = loaded ?? AudioOutputConfig.Load(root);
-            if (!Capture(config)) return false;
-            config.Save(root);
-            return true;
+            if (_setWithoutTheFile && !config.StandsInForSavedFile && config.TransmitNoise is { } operators)
+            {
+                if (operators.SameContentAs(CaptureLive())) return false;
+                Trace.WriteLine("TransmitNoiseConfig: not saved; the transmit chain was set while the settings file could not be read");
+                NotSaved.Note(false);
+                return false;
+            }
+            bool changed = Capture(config);
+            if (config.StandsInForSavedFile && _asSaved is { } last)
+            {
+                changed = !last.SameContentAs(CaptureLive());
+                if (!changed) NotSaved.Note(true);   // back to what is saved, so nothing is unsaved any more
+            }
+            if (!changed) return false;
+            bool saved = config.Save(root);
+            NotSaved.Note(saved);
+            // The file held no transmit choices, and now holds these: from here they are the operator's.
+            if (saved)
+            {
+                _setWithoutTheFile = false;
+                _asSaved = CaptureLive();
+            }
+            return saved;
         }
     }
 }

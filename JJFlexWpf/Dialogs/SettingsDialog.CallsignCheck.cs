@@ -59,8 +59,14 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void SaveCallsignCheck()
         {
-            _audioConfig.RequireCallsignToTransmit = NewerCallsignCheck(
-                _callsignCheckLoaded, RequireCallsignCheckbox.IsChecked == true, FlexBase.CallsignCheckOn);
+            PutCallsignCheck(_audioConfig, _callsignCheckLoaded, RequireCallsignCheckbox.IsChecked == true, FlexBase.CallsignCheckOn);
+        }
+
+        /// <summary>The check a commit puts in <paramref name="config"/>. Untouched, it is no change to save (#1583).</summary>
+        internal static void PutCallsignCheck(AudioOutputConfig config, bool loaded, bool ticked, bool liveNow)
+        {
+            config.RequireCallsignToTransmit = NewerCallsignCheck(loaded, ticked, liveNow);
+            config.NoteCommitted(nameof(config.RequireCallsignToTransmit), chosen: ticked != loaded);
         }
 
         /// <summary>

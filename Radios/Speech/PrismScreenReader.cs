@@ -73,6 +73,11 @@ namespace Radios.Speech
         /// </summary>
         public event Action<SpeechTier, string?>? ChannelChanged;
 
+        /// <summary>
+        /// Why <see cref="Initialize"/> returned false (<see cref="BringUp"/>); None once it is up.
+        /// </summary>
+        internal NoSpeechCause WhyNot { get; private set; } = NoSpeechCause.LibraryFailed;
+
         public string BackendName => "Prism";
         public string? DetectedReader { get; private set; }
         public bool HasSpeech => _backend != IntPtr.Zero && (_supportsOutput || _supportsSpeak);
@@ -145,7 +150,18 @@ namespace Radios.Speech
         /// </summary>
         public bool Initialize()
         {
-            try
+            WhyNot = BringUp(Start, Find, () => AdoptBackend(_backend));
+            if (WhyNot != NoSpeechCause.None) { Cleanup(); return false; }
+
+            Tracing.TraceLine(
+                $"Prism backend up: '{DetectedReader ?? "unknown"}' tier={Tier} "
+                + $"(output={_supportsOutput}, speak={_supportsSpeak}, "
+                + $"braille={_supportsBraille}, stop={_supportsStop}, "
+                + $"isSpeaking={_supportsIsSpeaking}).",
+                TraceLevel.Info);
+            return true;
+
+            bool Start()
             {
                 var cfg = PrismNative.prism_config_init();
 
@@ -167,46 +183,49 @@ namespace Radios.Speech
                 cfg.AvailabilityAutoPowerManage = true;
 
                 _ctx = PrismNative.prism_init(ref cfg);
-                if (_ctx == IntPtr.Zero)
-                {
-                    Tracing.TraceLine("Prism: prism_init returned a null context.", TraceLevel.Warning);
-                    Cleanup();
-                    return false;
-                }
+                if (_ctx != IntPtr.Zero) return true;
+                Tracing.TraceLine("Prism: prism_init returned a null context.", TraceLevel.Warning);
+                return false;
+            }
 
+            bool Find()
+            {
                 _backend = SelectBackend(out var tier);
                 if (_backend == IntPtr.Zero)
                 {
                     Tracing.TraceLine("Prism: no screen reader or TTS backend available.", TraceLevel.Warning);
-                    Cleanup();
                     return false;
                 }
                 Tier = tier;
-
-                if (!AdoptBackend(_backend))
-                {
-                    Cleanup();
-                    return false;
-                }
-
-                Tracing.TraceLine(
-                    $"Prism backend up: '{DetectedReader ?? "unknown"}' tier={Tier} "
-                    + $"(output={_supportsOutput}, speak={_supportsSpeak}, "
-                    + $"braille={_supportsBraille}, stop={_supportsStop}, "
-                    + $"isSpeaking={_supportsIsSpeaking}).",
-                    TraceLevel.Info);
                 return true;
             }
-            catch (DllNotFoundException ex)
+        }
+
+        /// <summary>
+        /// The three steps from nothing to a voice, and why there is none when one of them does not succeed.
+        /// Apart from the native calls, so the answer can be tested without a library, a reader or sound.
+        /// Never throws.
+        /// </summary>
+        /// <param name="start">Load the library and start it.</param>
+        /// <param name="find">Ask it for something to speak with: a reader that runs, or a voice that starts.</param>
+        /// <param name="use">Whether what was found can speak.</param>
+        internal static NoSpeechCause BringUp(Func<bool> start, Func<bool> find, Func<bool> use)
+        {
+            try
             {
-                Tracing.TraceLine($"Prism: prism.dll not found ({ex.Message}).", TraceLevel.Warning);
-                return false;
+                if (!start()) return NoSpeechCause.LibraryFailed;
+                if (!find()) return NoSpeechCause.NothingToSpeakWith;
+                return use() ? NoSpeechCause.None : NoSpeechCause.LibraryFailed;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+            {
+                Tracing.TraceLine($"Prism: prism.dll could not be loaded ({ex.Message}).", TraceLevel.Warning);
+                return NoSpeechCause.LibraryNotLoaded;
             }
             catch (Exception ex)
             {
                 Tracing.TraceLine($"Prism: Initialize threw: {ex.Message}", TraceLevel.Error);
-                Cleanup();
-                return false;
+                return NoSpeechCause.LibraryFailed;
             }
         }
 

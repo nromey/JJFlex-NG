@@ -140,6 +140,23 @@ public sealed class TuningDoorTargetTests : IDisposable
             catch (Exception) { /* the fixture has no filter adapter; the caches are written first */ }
         }
 
+        /// <summary>
+        /// From now on a removal reaches our own list, as in production: FlexLib
+        /// takes the slice out of its roster as the command goes out and says so.
+        /// Without this no slice ever goes.
+        /// </summary>
+        public void RemovalsLand(Func<Slice, bool>? only = null)
+        {
+            var roster = (List<Slice>)typeof(Radio).GetField("_slices", Any)!.GetValue(R.Radio)!;
+            lock (roster) roster.AddRange(Slices.Where(slice => !roster.Contains(slice)));
+            var binding = new ObservationBinding(new object(), new ConnectionAttempt("test-serial"));
+            R.Radio.SliceRemoved += slice =>
+            {
+                if (only?.Invoke(slice) != false)
+                    typeof(FlexBase).GetMethod("sliceRemoved", Any)!.Invoke(Rig, new object[] { slice, binding });
+            };
+        }
+
         /// <summary>Another client locks a slice.</summary>
         public void Lock(int index) => Set(Slices[index], "_lock", true);
 

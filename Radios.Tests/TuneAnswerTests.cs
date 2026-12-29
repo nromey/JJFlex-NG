@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using Radios.StationConnect;
@@ -122,7 +124,8 @@ namespace Radios.Tests
             Assert.DoesNotContain("has not reported", said, StringComparison.Ordinal);
         }
 
-        public static TheoryData<string, TuneReading> OnTheAirButNotProvablyThisTune() => new()
+        /// <summary>By name, so that every row is listed before a run: a reading cannot be.</summary>
+        private static Dictionary<string, TuneReading> OtherTransmissions() => new()
         {
             { "a hardware key", OnTheAir(PTTSource.RCA) },
             { "the microphone", OnTheAir(PTTSource.Mic) },
@@ -130,13 +133,14 @@ namespace Radios.Tests
             { "a software key already up at the press", OnTheAir(PTTSource.SW) },
         };
 
+        public static IEnumerable<object[]> OnTheAirButNotProvablyThisTune() => OtherTransmissions().Keys.Select(who => new object[] { who });
+
         [Theory]
         [MemberData(nameof(OnTheAirButNotProvablyThisTune))]
-        public void The_sentence_never_denies_a_transmission_the_radio_reported(string who, TuneReading now)
+        public void The_sentence_never_denies_a_transmission_the_radio_reported(string who)
         {
-            string said = TuneAnswer.NotKeyedSentence(now, tune: true);
+            string said = TuneAnswer.NotKeyedSentence(OtherTransmissions()[who], tune: true);
 
-            Assert.False(string.IsNullOrEmpty(who));
             Assert.Contains("transmitting", said, StringComparison.Ordinal);
             Assert.DoesNotContain("has not reported", said, StringComparison.Ordinal);
             Assert.DoesNotContain("refused", said, StringComparison.OrdinalIgnoreCase);

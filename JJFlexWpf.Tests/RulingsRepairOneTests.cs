@@ -88,7 +88,7 @@ public sealed class RulingsRepairOneTests
             int at = src.IndexOf(door, System.StringComparison.Ordinal);
             Assert.True(at > 0, door + " not found");
             string body = src.Substring(at, 2200);
-            Assert.Matches(@"ig\.ReleaseActiveSlice\(out string \w+\)", body);
+            Assert.Matches(@"ig\.ReleaseActiveSlice\(out string \w+, ", body);
             // What moves where, and what is put back, is the rig's (SliceReleaseDoorsTests).
             Assert.DoesNotMatch(new Regex(@"ig\.(RXVFO|TXVFO)\s*="), body);
         }

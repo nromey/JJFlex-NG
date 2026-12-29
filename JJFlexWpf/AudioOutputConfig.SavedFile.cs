@@ -199,6 +199,7 @@ namespace JJFlexWpf
             TakeAllFrom(root);
             TakeNoiseFavourites(this, root);
             _standIn = null;
+            NoteAsSaved(root._loadedFor);
             Trace.WriteLine("AudioOutputConfig: the settings file can be read again, and its settings were taken");
             return false;
         }
@@ -206,9 +207,7 @@ namespace JJFlexWpf
         /// <summary>Every saved setting of <paramref name="saved"/>, except the shared favourites.</summary>
         private void TakeAllFrom(AudioOutputConfig saved)
         {
-            foreach (var setting in typeof(AudioOutputConfig).GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                         .Where(p => p.GetMethod?.IsPublic == true && p.SetMethod?.IsPublic == true && p.Name != nameof(NoiseFavourites)))
-                setting.SetValue(this, setting.GetValue(saved));
+            foreach (var setting in SavedSettings) setting.SetValue(this, setting.GetValue(saved));
         }
 
         /// <summary>
@@ -268,6 +267,7 @@ namespace JJFlexWpf
             if (root._standIn != null) return;
             if (!string.IsNullOrEmpty(root.TuningHash)) TuningHash = root.TuningHash;
             if (root.TypingSound != TypingSoundMode.Beep) TypingSound = root.TypingSound;
+            NoteHeldBy(root);
         }
 
         /// <summary>
@@ -276,10 +276,18 @@ namespace JJFlexWpf
         /// may take the engines' values for the operator's
         /// (<see cref="EngineHoldsSavedConfig"/>).
         /// </summary>
-        internal void NoteEngineApplied() => EngineHoldsSavedConfig = _standIn == null;
+        internal void NoteEngineApplied()
+        {
+            EngineHoldsSavedConfig = _standIn == null;
+            NoteLiveAsSaved(MetersPanelSettings, Controls.MetersPanel.PanelChoicesNow());
+        }
 
         /// <summary>The live values were just set from these settings (<see cref="ApplyValuesEditedLive"/>).</summary>
-        private void NoteLiveValuesApplied() => _liveValuesWithoutFileOf = _standIn != null ? _loadedFor : null;
+        private void NoteLiveValuesApplied()
+        {
+            _liveValuesWithoutFileOf = _standIn != null ? _loadedFor : null;
+            NoteLiveAsSaved(EditedLive, live => live.CaptureValuesEditedLive());
+        }
 
         /// <summary>
         /// Settings shows a few values from the live ones and saves them back

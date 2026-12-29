@@ -731,25 +731,30 @@ public partial class ScreenFieldsPanel : UserControl
         _releaseSliceButton.Click += (s, e) =>
         {
             if (_rig == null) return;
-            int numSlices = _rig.MyNumSlices;
-            if (numSlices <= 1)
+            var rig = _rig;
+            if (rig.MyNumSlices <= 1)
             {
                 ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.cannot_release_only_slice"), VerbosityLevel.Terse);
                 return;
             }
             // The slice you are on, as the menu's row and the comma key do
-            // (#1431); it let go the last one, whichever you were on. The slice
-            // goes from our list only when the radio answers, so the count is
-            // the one before, less this one.
-            bool wasSplit = _rig.IsSplit;
-            var answer = _rig.ReleaseActiveSlice(out string letter);
-            if (answer == SliceReleaseAnswer.Asked)
-                ScreenReaderOutput.Speak(SliceSentence.Released(_rig, Lexicon.Get("settings.slice.released",
-                    ("letter", letter), ("count", numSlices - 1)), wasSplit), VerbosityLevel.Terse);
-            else if (answer == SliceReleaseAnswer.WhileTransmitting)
-                FlexBase.SayReleaseRefusedWhileTransmitting();
-            else
-                ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
+            // (#1431); it let go the last one, whichever you were on. Said when
+            // the slice has gone, or has not (#1597): never at the press.
+            bool wasSplit = rig.IsSplit;
+            var answer = rig.ReleaseActiveSlice(out string asked, Say);
+            if (answer != SliceReleaseAnswer.Asked) Say(answer, asked);
+
+            void Say(SliceReleaseAnswer came, string letter)
+            {
+                if (came == SliceReleaseAnswer.GoneBefore) return;   // it went by itself, and the count says that
+                if (came == SliceReleaseAnswer.Released)
+                    ScreenReaderOutput.Speak(SliceSentence.Released(rig, Lexicon.Get("settings.slice.released",
+                        ("letter", letter), ("count", rig.MyNumSlices)), wasSplit), VerbosityLevel.Terse);
+                else if (came == SliceReleaseAnswer.WhileTransmitting)
+                    FlexBase.SayReleaseRefusedWhileTransmitting();
+                else
+                    ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.could_not_release_slice"), VerbosityLevel.Terse);
+            }
         };
         AudioContent.Children.Add(_releaseSliceButton);
 
