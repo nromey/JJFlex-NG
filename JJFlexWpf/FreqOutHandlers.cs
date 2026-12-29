@@ -3085,24 +3085,25 @@ public class FreqOutHandlers
             return;
         }
 
-        int countBefore = Rig.MyNumSlices;
-        bool wasSplit = Rig.IsSplit;
-        var answer = Rig.ReleaseActiveSlice(out string removedLetter);
-        if (answer == SliceReleaseAnswer.Asked)
+        var rig = Rig;
+        bool wasSplit = rig.IsSplit;
+        var answer = rig.ReleaseActiveSlice(out string asked, (came, letter) => Say(came, letter, atThePress: false));
+        if (answer != SliceReleaseAnswer.Asked) Say(answer, asked, atThePress: true);
+
+        // Said when the slice has gone, or has not (#1597). What is told after
+        // the press is queued: by then something newer may be being said.
+        void Say(SliceReleaseAnswer came, string letter, bool atThePress)
         {
-            Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Released(Rig, Lexicon.Get("settings.slice.released",
-                    ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
-                VerbosityLevel.Terse, true);
-        }
-        else if (answer == SliceReleaseAnswer.WhileTransmitting)
-        {
-            FlexBase.SayReleaseRefusedWhileTransmitting();
-        }
-        else
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, true);
+            if (came == SliceReleaseAnswer.Released)
+                Radios.ScreenReaderOutput.Speak(
+                    SliceSentence.Released(rig, Lexicon.Get("settings.slice.released",
+                        ("letter", letter), ("count", rig.MyNumSlices)), wasSplit),
+                    VerbosityLevel.Terse, atThePress);
+            else if (came == SliceReleaseAnswer.WhileTransmitting)
+                FlexBase.SayReleaseRefusedWhileTransmitting();
+            else
+                Radios.ScreenReaderOutput.Speak(
+                    Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, atThePress);
         }
     }
 

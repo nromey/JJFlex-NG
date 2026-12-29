@@ -164,8 +164,16 @@ public sealed class SplitStateSentenceTests : IDisposable
 
     // ── releasing a slice (repair round 1) ──
 
-    private static List<string> Release(TuningDoorTargetTests.Station s, string method) =>
-        FrequencyRowRig.Said(() => typeof(FreqOutHandlers).GetMethod(method, Any)!.Invoke(s.Tuning, null));
+    /// <summary>Press, and then the radio is told: the sentence comes when the slice has gone (#1597).</summary>
+    private static List<string> Release(TuningDoorTargetTests.Station s, string method)
+    {
+        s.RemovalsLand();
+        return FrequencyRowRig.Said(() =>
+        {
+            typeof(FreqOutHandlers).GetMethod(method, Any)!.Invoke(s.Tuning, null);
+            s.RunQueue();
+        });
+    }
 
     /// <summary>You listen on A and transmit on B: letting A go moves you to B, and split is off.</summary>
     [Fact]

@@ -13,8 +13,10 @@ public enum SliceReleaseAnswer
     Asked,
     /// <summary>Refused: it would take the transmit slice away in, or just before, an over. Nothing was changed.</summary>
     WhileTransmitting,
-    /// <summary>Refused for another reason. You are where you were, and so is transmit.</summary>
+    /// <summary>Refused for another reason. At the press, you are where you were, and so is transmit. Told afterwards, the slice is still there and you are on the one you moved to.</summary>
     Refused,
+    /// <summary>The slice has gone. Only ever told afterwards, never at the press (#1597).</summary>
+    Released,
 }
 
 /// <summary>
@@ -65,7 +67,15 @@ public partial class FlexBase
     /// themselves throughout: their positions can change at any moment.
     /// </summary>
     /// <param name="letter">The letter of the slice it was about.</param>
-    public SliceReleaseAnswer ReleaseActiveSlice(out string letter)
+    /// <param name="ended">
+    /// Only after <see cref="SliceReleaseAnswer.Asked"/>: told once what came of
+    /// it, with the slice's letter (#1597). <see cref="SliceReleaseAnswer.Released"/>
+    /// when the slice has left our list; otherwise it was refused as the queue
+    /// ran it, or was still there three seconds later. It runs on the command
+    /// queue's thread, so nothing waits for it. Never told when the radio went
+    /// away first.
+    /// </param>
+    public SliceReleaseAnswer ReleaseActiveSlice(out string letter, Action<SliceReleaseAnswer, string>? ended = null)
     {
         letter = "";
         Slice? leaving, to;
@@ -90,7 +100,13 @@ public partial class FlexBase
             if (move == null) return SliceReleaseAnswer.Refused;   // an Audio Check holds the transmitter, and has said so
         }
         RXVFO = SliceToVFO(to);
-        if (RemoveSlice(leaving, move)) return SliceReleaseAnswer.Asked;
+        string asked = letter;
+        Radio radio = theRadio;
+        Action<SliceReleaseAnswer>? tell = ended == null ? null : came =>
+        {
+            if (_IsConnected && !Disconnecting && ReferenceEquals(radio, theRadio)) ended(came, asked);
+        };
+        if (RemoveSlice(leaving, move, tell)) return SliceReleaseAnswer.Asked;
 
         // Refused after all: you are back where you were, and so is transmit.
         if (!StillOurs(leaving)) return SliceReleaseAnswer.Refused;   // nothing to go back to
@@ -144,26 +160,30 @@ public partial class FlexBase
     }
 
     /// <summary>
-    /// The queued removal: the same question once more. "Released" has been
-    /// said by now, so this one is said too. Nothing is said about a slice
-    /// that has gone already.
+    /// The queued removal: the same question once more. The door that asked is
+    /// told why, and says it (#1597). Releasing the extras has no such door, and
+    /// has said "released" by now, so there it is said here. A slice that has
+    /// gone already is released.
     /// </summary>
-    private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move)
+    private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move, Action<SliceReleaseAnswer>? ended)
     {
         if (!StillOurs(slice))
         {
             Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " has gone already, nothing sent", System.Diagnostics.TraceLevel.Info);
+            ended?.Invoke(SliceReleaseAnswer.Released);
             return true;
         }
         if (move is { Refused: true, Keyed: false })
         {
             Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, transmit could not be moved off it", System.Diagnostics.TraceLevel.Info);
-            ScreenReaderOutput.Speak(Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, subject: Speech.SpeechSubject.Split);
+            if (ended != null) ended(SliceReleaseAnswer.Refused);
+            else ScreenReaderOutput.Speak(Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, subject: Speech.SpeechSubject.Split);
             return true;
         }
         if (move?.Refused != true && !(move != null && TransmittingOrAboutTo) && !ReleaseWouldHitTransmit(slice)) return false;
         Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
-        SayReleaseRefusedWhileTransmitting();
+        if (ended != null) ended(SliceReleaseAnswer.WhileTransmitting);
+        else SayReleaseRefusedWhileTransmitting();
         return true;
     }
 

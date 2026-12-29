@@ -41,7 +41,8 @@ public sealed class SliceReleaseDoorsTests : IDisposable
     private static T Get<T>(object o, string field) => (T)o.GetType().GetField(field, Any)!.GetValue(o)!;
 
     /// <summary>Slice A on 14.100, B on 21.200 and, when asked for, C on 7.150; the panel's button in hand.</summary>
-    private static void On(int slices, int rx, int tx, Action<TuningDoorTargetTests.Station, Button> body) => FrequencyRowRig.OnSta(() =>
+    /// <param name="goes">Which slices leave our list once the radio is told to remove them; all of them when null.</param>
+    private static void On(int slices, int rx, int tx, Action<TuningDoorTargetTests.Station, Button> body, Func<Slice, bool>? goes = null) => FrequencyRowRig.OnSta(() =>
     {
         using var s = new TuningDoorTargetTests.Station(split: slices > 1);
         typeof(FlexBase).GetProperty(nameof(FlexBase.CanTransmit))!.GetSetMethod(true)!.Invoke(s.Rig, new object[] { true });
@@ -52,6 +53,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         for (int i = 0; i < s.Slices.Count; i++)   // and the radio agrees which one transmits
             typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(s.Slices[i], i == tx);
         s.RunQueue();
+        s.RemovalsLand(goes);
         lock (s.R.Transport.Written) s.R.Transport.Written.Clear();
         var panel = new ScreenFieldsPanel();
         typeof(ScreenFieldsPanel).GetField("_rig", Any)!.SetValue(panel, s.Rig);
@@ -70,26 +72,116 @@ public sealed class SliceReleaseDoorsTests : IDisposable
                 .Select(m => int.Parse(m.Groups[1].Value)).ToArray();
     }
 
+    /// <summary>What is said once the radio is asked, which is when the queue runs: never at the press (#1597).</summary>
+    private static List<string> ThenSaid(TuningDoorTargetTests.Station s) => FrequencyRowRig.Said(s.RunQueue);
+
     [Theory]
-    [InlineData(0, 1, "Slice A released, 2 active")]   // on A: A goes, not C
-    [InlineData(1, 0, "Slice B released, 2 active")]
-    [InlineData(2, 0, "Slice C released, 2 active")]   // the last slice, while it is the active one
-    public void Homes_button_releases_the_slice_you_are_on(int rx, int landsOn, string expected) => On(3, rx, tx: rx, (s, button) =>
+    [InlineData(0, "B", "Slice A released, 2 active")]   // on A: A goes, not C
+    [InlineData(1, "A", "Slice B released, 2 active")]
+    [InlineData(2, "A", "Slice C released, 2 active")]   // the last slice, while it is the active one
+    public void Homes_button_releases_the_slice_you_are_on(int rx, string landsOn, string expected) => On(3, rx, tx: rx, (s, button) =>
     {
-        Assert.Equal(new[] { expected }, Press(button));
+        Assert.Empty(Press(button));
+        Assert.Equal(new[] { expected }, ThenSaid(s));
         Assert.Equal(new[] { rx }, Removed(s));
-        Assert.Equal(landsOn, s.Rig.RXVFO);
-        Assert.Equal(landsOn, s.Rig.TXVFO);
+        Assert.Equal(landsOn, s.Rig.VFOToLetter(s.Rig.RXVFO));
+        Assert.Equal(landsOn, s.Rig.VFOToLetter(s.Rig.TXVFO));
     });
+
+    // ── "released" is said when the slice has gone, and only then (#1597) ──
+
+    /// <summary>The comma key and Home's button; the menu's row needs a window and is held from source below.</summary>
+    private static (Func<List<string>> Press, string Failed)[] Doors(TuningDoorTargetTests.Station s, Button button) => new[]
+    {
+        ((Func<List<string>>)(() => Press(button)), Lexicon.Get("audio.fields.could_not_release_slice")),
+        (() => Comma(s, "ReleaseActiveSliceAndAnnounce"), Lexicon.Get("settings.slice.cannot_release")),
+    };
+
+    /// <summary>The count is the one when the slice has gone: another went by itself meanwhile.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void The_count_is_what_is_left_when_the_slice_has_gone(int door) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Assert.Empty(Doors(s, button)[door].Press());
+        typeof(Radio).GetMethod("RemoveSlice", Any)!.Invoke(s.R.Radio, new object[] { s.Slices[2] });
+        Assert.Equal(new[] { "Slice A released, 1 active. Split off" }, ThenSaid(s));
+    });
+
+    /// <summary>The radio is told, and three seconds later the slice is still there.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_slice_that_does_not_go_is_said_as_a_failure(int door) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Assert.Empty(Doors(s, button)[door].Press());
+        Assert.Equal(new[] { Doors(s, button)[door].Failed }, ThenSaid(s));
+        Assert.Equal(new[] { 0 }, Removed(s));
+    }, goes: _ => false);
+
+    /// <summary>Two on the queue, and only the first goes: that one's going is no answer for the second.</summary>
+    [Fact]
+    public void Each_release_is_answered_for_its_own_slice() => On(3, rx: 0, tx: 2, (s, button) =>
+    {
+        Press(button);     // A
+        Press(button);     // and the one it landed on
+        Assert.Equal(new[] { "Slice A released, 2 active", Lexicon.Get("audio.fields.could_not_release_slice") },
+            ThenSaid(s).Select(said => said.Split('.')[0]));
+    }, goes: slice => slice.Letter == "A");
+
+    /// <summary>An Audio Check takes the transmitter, on this very slice, between the press and the radio.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_removal_a_check_refuses_as_the_queue_runs_it_is_said_as_a_failure(int door) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        var claim = (CheckPowerClaim)Activator.CreateInstance(typeof(CheckPowerClaim), Any, null,
+            new object?[] { s.Rig, s.R.Radio, s.R.Radio.CurrentCommandConnection, "a release while a check holds" }, null)!;
+        typeof(CheckPowerClaim).GetField("_routeSlice", Any)!.SetValue(claim, s.Slices[0]);
+        typeof(CheckPowerClaim).GetField("_routeAnt", Any)!.SetValue(claim, "ANT1");
+        typeof(CheckPowerClaim).GetMethod("PublishRulesLocked", Any)!.Invoke(claim, null);
+        try
+        {
+            Assert.Equal(new[] { Doors(s, button)[door].Failed }, ThenSaid(s));
+            Assert.Empty(Removed(s));
+            Assert.Equal(3, s.Rig.MyNumSlices);
+        }
+        finally { s.Rig.ReleaseCheckPowerClaim(claim); }
+    });
+
+    [Fact]
+    public void Nothing_is_said_of_a_slice_whose_radio_went_first() => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Press(button);
+        typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(s.Rig, false);
+        Assert.Empty(ThenSaid(s));
+    });
+
+    /// <summary>The menu's row: the one place it says "released" is told the slice has gone, and a failure does not go the way a later key can drop.</summary>
+    [Fact]
+    public void The_menus_row_says_it_from_the_answer_too()
+    {
+        string menu = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "NativeMenuBar.cs")).Replace("\r\n", "\n");
+        int at = menu.IndexOf("AddWired(selSub, \"Release Active Slice\"", StringComparison.Ordinal);
+        string row = menu.Substring(at, menu.IndexOf("Transmit Slice submenu", at, StringComparison.Ordinal) - at);
+        Assert.Contains("rig.ReleaseActiveSlice(out string asked, Say);", row);
+        Assert.Contains("if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked);", row);
+        int gone = row.IndexOf("if (came == Radios.SliceReleaseAnswer.Released)", StringComparison.Ordinal);
+        int said = row.IndexOf("SaySliceAfterMenuClose(SliceSentence.Released(", StringComparison.Ordinal);
+        int failed = row.IndexOf("SpeakAfterMenuClose(came == Radios.SliceReleaseAnswer.WhileTransmitting", StringComparison.Ordinal);
+        Assert.True(gone > 0 && said > gone && failed > said);
+    }
 
     /// <summary>You listen on A and transmit on B: A goes, transmit stays on B, and split is off because you are on B now.</summary>
     [Fact]
     public void In_split_the_slice_you_listen_on_goes_and_transmit_stays() => On(3, rx: 0, tx: 1, (s, button) =>
     {
-        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, Press(button));
+        Press(button);
+        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, ThenSaid(s));
         Assert.Equal(new[] { 0 }, Removed(s));
-        Assert.Equal(1, s.Rig.RXVFO);
-        Assert.Equal(1, s.Rig.TXVFO);
+        Assert.Equal("B", s.Rig.VFOToLetter(s.Rig.RXVFO));
+        Assert.Equal("B", s.Rig.VFOToLetter(s.Rig.TXVFO));
     });
 
     // ── never the transmit slice from under a transmission (repair 1) ──
@@ -165,15 +257,16 @@ public sealed class SliceReleaseDoorsTests : IDisposable
     public void The_slice_you_only_listen_on_may_go_in_an_over() => On(3, rx: 0, tx: 1, (s, button) =>
     {
         Keyed(s, "the radio transmits");
-        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, Press(button));
+        Press(button);
+        Assert.Equal(new[] { "Slice A released, 2 active. Split off" }, ThenSaid(s));
         Assert.Equal(new[] { 0 }, Removed(s));
-        Assert.Equal(1, s.Rig.TXVFO);
+        Assert.Equal("B", s.Rig.VFOToLetter(s.Rig.TXVFO));
     });
 
     /// <summary>
     /// The key comes after the press: before the radio was told anything, or
     /// between the move of transmit and the removal. Either way the slice
-    /// stays, and since "released" has been said, so is this.
+    /// stays, and this is the only answer (#1597).
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -230,7 +323,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
             typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, 0);
             Keyed(s, "the radio transmits");
         }
-        Assert.Empty(FrequencyRowRig.Said(() => Written(s)));   // it is gone, as he was told
+        Assert.StartsWith("Slice A released, ", Assert.Single(ThenSaid(s)));   // it is gone
         Assert.Empty(Removed(s));
     });
 
@@ -242,7 +335,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
     {
         Press(button);
         Gone(s, 1, replaced);
-        Assert.Equal(new[] { Lexicon.Get("settings.slice.cannot_release") }, FrequencyRowRig.Said(() => Written(s)));
+        Assert.Equal(new[] { Lexicon.Get("audio.fields.could_not_release_slice") }, ThenSaid(s));
         Assert.Empty(Written(s));
         Assert.Equal(0, s.Rig.TXVFO);
         Assert.True(s.Slices[0].IsTransmitSlice);

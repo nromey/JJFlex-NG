@@ -2670,21 +2670,32 @@ public partial class NativeMenuBar : IDisposable
                         return;
                     }
                     var rig = Rig;
-                    int countBefore = rig.MyNumSlices;
                     // #1123 (Sprint 49 Track H2, slice-mode round): the active
                     // slice changes here, so the noise answer is held from the
                     // click and joined to "Slice B released", as the Selection
                     // rows do; it was said before that sentence and again after.
                     var noiseAnswer = _window.Noise.HoldModeAnswer();
                     bool wasSplit = rig.IsSplit;
-                    var answer = rig.ReleaseActiveSlice(out string removedLetter);
-                    SaySliceAfterMenuClose(answer switch
+                    var answer = rig.ReleaseActiveSlice(out string asked, Say);
+                    if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked);
+
+                    // Said when the slice has gone, or has not (#1597).
+                    void Say(Radios.SliceReleaseAnswer came, string letter)
                     {
-                        Radios.SliceReleaseAnswer.Asked => SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
-                            ("letter", removedLetter), ("count", countBefore - 1)), wasSplit),
-                        Radios.SliceReleaseAnswer.WhileTransmitting => Radios.FlexBase.ReleaseWhileTransmittingRefusal,
-                        _ => Radios.Lexicon.Get("settings.slice.cannot_release_this"),
-                    }, rig, noiseAnswer);
+                        if (came == Radios.SliceReleaseAnswer.Released)
+                        {
+                            SaySliceAfterMenuClose(SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
+                                ("letter", letter), ("count", rig.MyNumSlices)), wasSplit), rig, noiseAnswer);
+                            return;
+                        }
+                        // Not through the slice row's own sentence: a key pressed
+                        // since would drop it, and a release that failed is said.
+                        _window.Dispatcher.BeginInvoke(noiseAnswer.Dispose);
+                        SpeakAfterMenuClose(came == Radios.SliceReleaseAnswer.WhileTransmitting
+                                ? Radios.FlexBase.ReleaseWhileTransmittingRefusal
+                                : Radios.Lexicon.Get("settings.slice.cannot_release_this"),
+                            Radios.VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.Split);
+                    }
                 });
             }
 
