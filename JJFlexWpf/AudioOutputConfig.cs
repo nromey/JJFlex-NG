@@ -278,6 +278,13 @@ namespace JJFlexWpf
         /// </summary>
         public List<NoiseFavourite> NoiseFavourites { get; set; } = new();
 
+        /// <summary>
+        /// The operator's own defaults for single noise settings (#1608), what Backspace in the noise layer goes
+        /// back to. The same on every radio: written into the settings root's file one change at a time, and a
+        /// connect takes the root's (<see cref="TakeOperatorChoicesFrom"/>).
+        /// </summary>
+        public List<NoiseOwnDefault> NoiseOwnDefaults { get; set; } = new();
+
         /// <summary>Per-mode memory, replacing the retired "Voice Modes Only" switch (ruled 2026-11-02 and 2026-11-07, question 4).</summary>
         public NoiseModeMemoryConfig NoiseModeMemory { get; set; } = new();
 
@@ -603,6 +610,7 @@ namespace JJFlexWpf
             // Sprint 49 words, S2 (Noel 2026-12-13): the noise favourites are shared, the same for every radio,
             // so the root decides them at every connect, as it decides the rest of this list.
             TakeNoiseFavourites(this, root);
+            NoiseOwnDefaults = root.NoiseOwnDefaults.ToList();   // #1608: the same on every radio
             NoteHeldBy(root);   // read from the same file: nothing here is a change of ours to save
         }
 

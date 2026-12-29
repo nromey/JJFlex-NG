@@ -189,6 +189,7 @@ JJFlexWpf.Tests.ModeKeyMapTests : keys-and-tuning
 JJFlexWpf.Tests.ModeLayerTests : keys-and-tuning
 JJFlexWpf.Tests.NoCallsignReminderTests : connecting
 JJFlexWpf.Tests.NoiseLevelTruthTests : noise-controls
+JJFlexWpf.Tests.NoiseOwnDefaultTests : noise-controls
 JJFlexWpf.Tests.NoRadioHomeKeysTests : keys-and-tuning
 JJFlexWpf.Tests.NoWebView2RuntimeTests : desk-harness
 JJFlexWpf.Tests.NoiseCatalogTests : noise-controls

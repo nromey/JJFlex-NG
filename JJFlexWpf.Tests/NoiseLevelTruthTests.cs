@@ -229,7 +229,7 @@ public sealed class NoiseLevelTruthTests
         Assert.True(keys.Handle(Keys.Up));
         Assert.NotEqual(before, f.Spoken.Last);
         Assert.True(keys.Handle(Keys.Back));
-        Assert.Equal(before, f.Spoken.Last);
+        Assert.Equal(before + ". " + Lexicon.Get("audio.noise_surface.default_built_in"), f.Spoken.Last);   // and which default it was (#1608)
         Assert.Equal(level, f.Noise.NumberOf(lever));
     }
 

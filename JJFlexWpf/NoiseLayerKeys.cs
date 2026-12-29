@@ -26,7 +26,7 @@ namespace JJFlexWpf
     /// "t is fine, if, when we use it (in operation) it sucks we can add a
     /// layer"; built in Sprint 49 Track H2). After T the same Ctrl letters act
     /// on the transmit chain, and so do the arrows, Tab, Space, the brackets,
-    /// 0, Backspace, the favourite and defaults keys and the preset brackets, until T
+    /// 0, the three Backspace keys, the favourite and defaults keys and the preset brackets, until T
     /// again or the layer closes. In the transmit direction a radio letter and
     /// Captured noise's Ctrl+S do nothing and say so (part seven).
     /// </para>
@@ -60,6 +60,12 @@ namespace JJFlexWpf
 
         /// <summary>Return the one level the arrows are on to its default (#1553, Noel 2026-12-27 11:05).</summary>
         public const Keys DefaultLevelKey = Keys.Back;
+
+        /// <summary>Return it to the built-in default, whatever the operator saved (#1608, confirmed by Noel 2026-12-28).</summary>
+        public const Keys BuiltInDefaultKey = Keys.Back | Keys.Shift;
+
+        /// <summary>Make the level the arrows are on the operator's own default, the one Backspace goes to; again on that level, stop (#1608).</summary>
+        public const Keys SaveDefaultKey = Keys.Back | Keys.Control;
 
         /// <summary>Step to the next preset (Noel, 21:08).</summary>
         public const Keys NextPresetKey = Keys.OemCloseBrackets | Keys.Shift | Keys.Alt;
@@ -243,7 +249,8 @@ namespace JJFlexWpf
                 case Keys.D0: if (transmit) _noise.TransmitComputerOffAndBack(Source); else _noise.ComputerOffAndBack(Source); return true;
                 case FavouriteKey: WithCurrent(id2 => _noise.ToggleFavourite(id2, Source, _noise.LayerDirection)); return true;
                 case DefaultsKey: WithCurrent(id2 => { if (transmit) _noise.TransmitReturnToDefaults(id2, Source); else _noise.ReturnToDefaults(id2, Source); }); return true;
-                case DefaultLevelKey: _noise.ReturnCurrentToDefault(Source); return true;
+                case DefaultLevelKey: case BuiltInDefaultKey: _noise.ReturnCurrentToDefault(Source, builtIn: k == BuiltInDefaultKey); return true;
+                case SaveDefaultKey: _noise.SaveCurrentAsDefault(); return true;
                 case NextPresetKey: if (transmit) _noise.StepTransmitPreset(+1, Source); else _noise.StepPreset(+1, Source); return true;
                 case PreviousPresetKey: if (transmit) _noise.StepTransmitPreset(-1, Source); else _noise.StepPreset(-1, Source); return true;
                 // Learn the room (#1252), through the one road the Home button
@@ -345,7 +352,8 @@ namespace JJFlexWpf
                     case Keys.Down: _noise.AdjustRadioEqualizerBand(side, _radioBand, -1, Source); return true;
                     case Keys.Space: _noise.SayRadioEqualizerBand(side, _radioBand); return true;
                     case AddBandKey: case AddBandKey | Keys.Shift: case RemoveBandKey: _noise.SayRadioEqualizerFixedBands(side); return true;
-                    case DefaultLevelKey: _noise.SayNoRadioDefault(NoiseController.RadioEqualizerBandName(_radioBand)); return true;
+                    case DefaultLevelKey: case BuiltInDefaultKey: _noise.ReturnRadioEqualizerBandToDefault(side, _radioBand, builtIn: k == BuiltInDefaultKey, Source); return true;
+                    case SaveDefaultKey: _noise.SaveRadioEqualizerBandAsDefault(side, _radioBand); return true;
                 }
             }
             switch (k)
@@ -365,7 +373,8 @@ namespace JJFlexWpf
                     case Keys.Tab: _noise.SayInLayer(eq.SelectField(+1), side); return true;
                     case Keys.Tab | Keys.Shift: _noise.SayInLayer(eq.SelectField(-1), side); return true;
                     case Keys.Space: _noise.SayInLayer(eq.SayBand(), side); return true;
-                    case DefaultLevelKey: _noise.SayInLayer(eq.ReturnFieldToDefault(), side); return true;
+                    case DefaultLevelKey: case BuiltInDefaultKey: _noise.ReturnEqualizerFieldToDefault(eq, builtIn: k == BuiltInDefaultKey); return true;
+                    case SaveDefaultKey: _noise.SaveEqualizerFieldAsDefault(eq); return true;
                 }
             }
             if (_cursor == StageCursor.DeEsser && transmit)
@@ -376,7 +385,8 @@ namespace JJFlexWpf
                     case Keys.Up: _noise.AdjustDeEsser(levers[_deEsserLever], +1, Source); return true;
                     case Keys.Down: _noise.AdjustDeEsser(levers[_deEsserLever], -1, Source); return true;
                     case Keys.Tab: _deEsserLever = (_deEsserLever + 1) % levers.Length; _noise.SayDeEsserLever(levers[_deEsserLever]); return true;
-                    case DefaultLevelKey: _noise.ReturnDeEsserToDefault(levers[_deEsserLever], Source); return true;
+                    case DefaultLevelKey: case BuiltInDefaultKey: _noise.ReturnDeEsserToDefault(levers[_deEsserLever], Source, builtIn: k == BuiltInDefaultKey); return true;
+                    case SaveDefaultKey: _noise.SaveDeEsserAsDefault(levers[_deEsserLever]); return true;
                     case Keys.Tab | Keys.Shift: _deEsserLever = (_deEsserLever + levers.Length - 1) % levers.Length; _noise.SayDeEsserLever(levers[_deEsserLever]); return true;
                 }
             }
@@ -403,7 +413,8 @@ namespace JJFlexWpf
                 case Keys.Tab: i = (i + 1) % levers.Length; _noise.SayDynamicsLever(levers[i]); break;
                 case Keys.Tab | Keys.Shift: i = (i + levers.Length - 1) % levers.Length; _noise.SayDynamicsLever(levers[i]); break;
                 case Keys.Space: _noise.SayDynamicsLever(levers[i]); break;
-                case DefaultLevelKey: _noise.ReturnDynamicsToDefault(levers[i], Source); break;
+                case DefaultLevelKey: case BuiltInDefaultKey: _noise.ReturnDynamicsToDefault(levers[i], Source, builtIn: k == BuiltInDefaultKey); break;
+                case SaveDefaultKey: _noise.SaveDynamicsAsDefault(levers[i]); break;
                 default: return false;
             }
             if (compressor) _compressorLever = levers[i].Key; else _limiterLever = levers[i].Key;

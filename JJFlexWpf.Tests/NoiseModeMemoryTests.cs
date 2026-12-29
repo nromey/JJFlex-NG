@@ -48,13 +48,18 @@ public sealed class NoiseModeMemoryTests
     // ── Starting points ──
 
     [Fact]
-    public void Turning_the_neural_slot_on_the_first_time_in_voice_starts_DeepFilterNet3()
+    public void Turning_the_neural_slot_on_the_first_time_in_voice_starts_NNR()
     {
         using var f = new NoiseFixture();
         f.Noise.Attach("USB");
         f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
-        Assert.True(f.Noise.IsOn("deepfilternet3"));
-        Assert.StartsWith("First time in a voice mode: DeepFilterNet3 is on with the limit at 9 decibels.", f.Spoken.Last);
+        // Ruled 2026-12-28 (#1604): NNR, as it stands in the slot (standard, 25 decibels), in place of DeepFilterNet3.
+        Assert.True(f.Noise.IsOn("nnr"));
+        Assert.Equal("standard", f.Pipeline.NeuralSlot.GetSetting("nnr", "model").Choice);
+        Assert.Equal(-25, f.Pipeline.NeuralSlot.GetSetting("nnr", "mask_floor_db").Number);
+        Assert.Contains("first time in a voice mode; NNR is on with the depth at 25 decibels.", f.Spoken.Last);
+        // What is heard while the helper starts is said, so the change to NNR is no surprise.
+        Assert.EndsWith(Lexicon.Get("audio.noise_surface.start_voice_until_ready", ("other", "RNNoise"), ("engine", "NNR")), f.Spoken.Last);
         Assert.Equal(SpeechSubject.NoiseModeStart, f.Spoken.Said[^1].Subject);
         Assert.True(f.Config.NoiseModeMemory.Voice.Known);
         // The second time it is the operator's own choice.
@@ -66,14 +71,92 @@ public sealed class NoiseModeMemoryTests
     }
 
     [Fact]
-    public void Where_DeepFilterNet3_cannot_run_voice_starts_RNNoise()
+    public void Where_NNRs_helper_cannot_run_voice_starts_DeepFilterNet3_and_says_why()
     {
         using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+        Assert.Contains("DeepFilterNet3 is on with the limit at 9 decibels, because NNR cannot run here.", f.Spoken.Last);
+        // The operator chose nothing, so nothing is said about a choice.
+        Assert.DoesNotContain(f.Spoken.Said, s => s.Text.Contains(Lexicon.Get("audio.noise_surface.choice_kept")));
+        Assert.Equal("deepfilternet3", f.Config.NoiseModeMemory.Voice.Neural.EngineId);
+    }
+
+    /// <summary>
+    /// The helper's file is there, so the probe says NNR can run, and then it does
+    /// not start (blocked, or it keeps failing). The operator did not choose NNR:
+    /// the next engine takes over and that is said, in place of unprocessed audio.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "deepfilternet3", "DeepFilterNet3")]
+    [InlineData(false, "rnnoise", "RNNoise")]
+    public void A_voice_starting_point_whose_helper_does_not_start_falls_back_and_says_so(bool dfnRuns, string id, string name)
+    {
+        using var f = new NoiseFixture();
+        f.Noise.Attach("CW");
+        f.Noise.Toggle("rnnoise", "test");
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        Assert.True(f.Noise.IsOn("nnr"));
+        if (!dfnRuns) f.Unavailable["deepfilternet3"] = Unavailability.LibraryMissing;
+        f.Spoken.Clear();
+        f.Noise.OnSelectionResult(StartFailed);
+        Assert.True(f.Noise.IsOn(id));
+        Assert.Equal(id, f.Config.NoiseModeMemory.Voice.Neural.EngineId);
+        Assert.Equal(Lexicon.Get("audio.noise_surface.start_voice_fell_back", ("engine", "NNR"), ("other", name)), Assert.Single(f.Spoken.Said).Text);
+        Assert.Contains(0, f.Spoken.SaidAfter);
+        Assert.Contains(f.Spoken.Retired, r => r.Subject == SpeechSubject.NoiseModeStart);   // "NNR is on" is untrue now
+    }
+
+    /// <summary>Once NNR has run, or the operator has chosen it, a stop is said as any chosen engine's is, and the choice stays.</summary>
+    [Theory]
+    [InlineData("it had run")]
+    [InlineData("the operator chose it")]
+    public void NNR_stopping_later_or_when_the_operator_chose_it_keeps_the_choice(string how)
+    {
+        using var f = new NoiseFixture();
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        if (how == "it had run") f.Noise.OnSelectionResult(new DenoiseSelectionResult(DenoiseDirection.Receive, DenoiseFamily.Neural, "nnr", true));
+        else { f.Noise.Toggle("rnnoise", "test"); f.Noise.Toggle("nnr", "test"); }
+        f.Spoken.Clear();
+        f.Noise.OnSelectionResult(StartFailed);
+        Assert.True(f.Noise.IsOn("nnr"));
+        Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(f.Spoken.Said).Text);
+    }
+
+    private static DenoiseSelectionResult StartFailed =>
+        new(DenoiseDirection.Receive, DenoiseFamily.Neural, "nnr", false, "the helper did not start") { SlotStopped = true };
+
+    /// <summary>Leaving CW, NNR has its voice model back before it is put in the slot, and that is not said a second time.</summary>
+    [Fact]
+    public void Coming_from_CW_to_an_unused_voice_mode_starts_NNR_on_the_voice_model_it_had()
+    {
+        using var f = new NoiseFixture();
+        f.Pipeline.NeuralSlot.TrySetSetting("nnr", "model", new(0, "premium"));
+        f.Noise.Attach("CW");
+        f.Noise.Toggle("nnr", "test");
+        Assert.Equal("premium_cw", f.Pipeline.NeuralSlot.GetSetting("nnr", "model").Choice);
+        f.Spoken.Clear();
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        Assert.True(f.Noise.IsOn("nnr"));
+        Assert.Equal("premium", f.Pipeline.NeuralSlot.GetSetting("nnr", "model").Choice);
+        string said = Assert.Single(f.Spoken.Said).Text;
+        Assert.Contains("NNR is on with the depth at", said);
+        Assert.DoesNotContain(Lexicon.Get("audio.noise_surface.voice_model_back", ("model", Lexicon.Get("audio.denoise.nnr.model.premium"))), said);
+    }
+
+    [Fact]
+    public void Where_neither_NNR_nor_DeepFilterNet3_can_run_voice_starts_RNNoise()
+    {
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
         f.Unavailable["deepfilternet3"] = Unavailability.ModelMissing;
         f.Noise.Attach("LSB");
         f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
         Assert.True(f.Noise.IsOn("rnnoise"));
-        Assert.StartsWith("First time in a voice mode: RNNoise is on", f.Spoken.Last);
+        Assert.Contains("RNNoise is on, because NNR and DeepFilterNet3 cannot run here.", f.Spoken.Last);
     }
 
     [Fact]
@@ -103,6 +186,46 @@ public sealed class NoiseModeMemoryTests
         f.Noise.OnModeChanged("CW");
         Assert.Equal("standard_cw", f.Pipeline.NeuralSlot.GetSetting("nnr", "model").Choice);
         Assert.Contains(f.Spoken.Said, s => s.Text.Contains("measured too slow for Premium CW"));
+    }
+
+    /// <summary>
+    /// #1603, heard on the 8600: the app put NNR in for CW, its helper was missing,
+    /// and the sentence ended "Your choice is saved" though the operator had made
+    /// none. It says what CW is left with. The operator's own press still hears it.
+    /// </summary>
+    [Fact]
+    public void Going_to_CW_with_the_helper_missing_says_CW_has_none_and_claims_no_choice()
+    {
+        string none = Lexicon.Get("audio.noise_surface.start_cw_none", ("engine", "NNR")), kept = Lexicon.Get("audio.noise_surface.choice_kept");
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("USB");
+        f.Noise.Toggle("rnnoise", "test");
+        f.Spoken.Clear();
+        f.Radio.Mode = "CW"; f.Noise.OnModeChanged("CW");
+        string said = Assert.Single(f.Spoken.Said).Text;
+        Assert.Contains(Lexicon.Get("audio.noise_surface.unavailable.helpermissing", ("engine", "NNR")), said);
+        Assert.Contains(Lexicon.Get("audio.noise_surface.replaced_clause", ("other", "RNNoise")), said);
+        Assert.EndsWith(none, said);
+        Assert.DoesNotContain(kept, said);
+
+        f.Noise.SetOn("nnr", false, "test");
+        f.Noise.SetOn("nnr", true, "test");
+        Assert.Contains(kept, f.Spoken.Last);
+        Assert.DoesNotContain(none, f.Spoken.Last);
+    }
+
+    /// <summary>Home's On in an unused CW with the spectral engine running: CW does have noise reduction, so nothing says it has none.</summary>
+    [Fact]
+    public void Turning_the_neural_slot_on_in_CW_beside_a_spectral_engine_does_not_say_CW_has_none()
+    {
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("CW");
+        f.Pipeline.SpectralSlot.Enabled = true;
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        Assert.True(f.Pipeline.SpectralSlot.Enabled);
+        Assert.Equal(Lexicon.Get("audio.noise_surface.unavailable.helpermissing", ("engine", "NNR")), f.Spoken.Last);
     }
 
     [Fact]

@@ -644,7 +644,11 @@ namespace JJFlexWpf
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive); }
+            if (modeNoticeToo)
+            {
+                RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive);
+                if (slot != DenoiseFamily.Spectral) _voiceStartOnTrial = false;
+            }
         }
 
         /// <summary>
@@ -696,8 +700,8 @@ namespace JJFlexWpf
 
         /// <summary>
         /// The engines the running action said could not run, with the reason as
-        /// it was said (<see cref="SpeakUnavailable"/>, and DeepFilterNet3 when a
-        /// voice starting point falls back to RNNoise because of it).
+        /// it was said (<see cref="SpeakUnavailable"/>, and NNR or DeepFilterNet3
+        /// when a voice starting point falls back because of it).
         /// </summary>
         private List<(string EngineId, Unavailability Reason)>? _utteranceRefused;
 
@@ -1379,9 +1383,11 @@ namespace JJFlexWpf
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
             if (result.Processing) PublishSharedDelays();
+            if (result.Processing && result.EngineId == "nnr") _voiceStartOnTrial = false;
             if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
             if (result.EngineId == NvidiaRuntime.EngineId && SayWhyNvidiaStopped(_nvRx)) return;
+            if (VoiceStartFellBack(result)) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,

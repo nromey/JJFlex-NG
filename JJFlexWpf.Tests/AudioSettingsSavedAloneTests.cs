@@ -562,6 +562,42 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
         Assert.Equal((31, false), (OnDisk().CwSpeedWpm, OnDisk().ReceiveNeural.Enabled));
     }
 
+    /// <summary>The processor choice of the Transmit menu, Home and the noise layer, made with no radio
+    /// connected: it goes straight into the app-wide file.</summary>
+    [Fact]
+    public void A_processor_choice_made_with_no_radio_is_said_when_it_cannot_be_saved()
+    {
+        string root = RadioConfig.AppDataRoot, file = Path.Combine(root, "audioConfig.xml");
+        bool inForce = AudioOutputConfig.RadioProcessorOffWithCompressorInForce;
+        byte[]? before = File.Exists(file) ? File.ReadAllBytes(file) : null;
+        try
+        {
+            Assert.True(new AudioOutputConfig { RadioProcessorOffWithCompressor = true, CwSpeedWpm = 23 }.Save(root));
+            AudioOutputConfig.Load(root);
+            var spoken = new NoiseFixture.Speaker();
+            var noise = new NoiseController(new DenoiseEngineCatalog(), () => null, () => null, () => null, () => { },
+                spoken, new NoiseFixture.Intents(), new NoiseFixture.Scheduler());
+
+            Assert.Equal(1, TimesSaid(() =>
+            {
+                using var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                noise.SetProcessorHandoffSetting(false, "Transmit menu");
+            }));
+            Assert.Equal(Lexicon.Get("audio.processor_handoff.setting_off", VerbosityLevel.Chatty), spoken.Last);
+            Assert.False(AudioOutputConfig.RadioProcessorOffWithCompressorInForce);   // still in use
+            Assert.True(AudioOutputConfig.Load(root).RadioProcessorOffWithCompressor);
+
+            Assert.Equal(0, TimesSaid(() => noise.SetProcessorHandoffSetting(false, "Transmit menu")));
+            var saved = AudioOutputConfig.Load(root);
+            Assert.Equal((false, 23), (saved.RadioProcessorOffWithCompressor, saved.CwSpeedWpm));
+        }
+        finally
+        {
+            if (before == null) File.Delete(file); else File.WriteAllBytes(file, before);
+            AudioOutputConfig.RadioProcessorOffWithCompressorInForce = inForce;
+        }
+    }
+
     /// <summary>
     /// No save of the audio settings drops its answer. Read from the built program: a call to one of the
     /// three saves whose result is thrown away on the spot.
@@ -576,7 +612,6 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
             ["NativeMenuBar.ShowSettingsDialog"] = "Settings' own save, as above",
             ["MainWindow.PowerNowOn"] = "a Morse switch from an older version's file, copied at a connect; the operator changed nothing",
             ["AudioOutputConfig.SetNetworkIdentityExpanded"] = "whether a section of a tab was left open, which is not a setting anybody made",
-            ["NoiseController.WriteProcessorHandoffSetting"] = "with no radio only; to be given the sentence once the noise work in flight has landed",
         };
         const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
         var saves = typeof(AudioOutputConfig).GetMethods(all)
