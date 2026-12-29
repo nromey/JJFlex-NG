@@ -256,16 +256,86 @@ public sealed class AnotherStationRefusesRecordedMessagesTests : IDisposable
         Assert.True(Refused(controller, out _));
     }
 
+    /// <summary>
+    /// The radio ended our transmission itself, so our OFF was never written:
+    /// the next one is not ours for that. A receive report between our ON and
+    /// the radio's own transmit is the ordinary start, and ends nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Our_key_is_over_once_the_radio_has_transmitted_and_reported_receive(bool controller, bool tune)
+    {
+        OnTheAir(InterlockState.Ready, 0);
+        _r.QueueByHand();
+        if (tune) _r.Rig.FlexTunerOn = true; else _r.Rig.Transmit = true;
+        _r.RunQueued();
+        Assert.Contains(Written, w => w.Contains(tune ? "transmit tune 1" : "xmit 1", StringComparison.Ordinal));
+        OnTheAir(InterlockState.Receive, 0);             // still on its way
+        OnTheAir(InterlockState.PTTRequested, 0);
+        Assert.False(Refused(controller, out _));
+        OnTheAir(InterlockState.Transmitting, OurHandle);
+        Assert.False(Refused(controller, out _));
+
+        OnTheAir(InterlockState.Receive, 0);             // the radio let go; no OFF of ours
+        Assert.DoesNotContain(Written, w => w.Contains(tune ? "transmit tune 0" : "xmit 0", StringComparison.Ordinal));
+        Assert.False(Refused(controller, out _));
+        OnTheAir(InterlockState.Transmitting, 0);
+        Assert.True(Refused(controller, out var said));
+        Assert.Equal(new[] { TheSentence }, said);
+        // The restores still take our key for possibly on, as before.
+        Assert.False(_controller.RefuseWhileAnotherStationTransmits("push to talk"));
+        if (!tune) Assert.NotNull(typeof(FlexBase.OwnKey).GetMethod("WhyNotEndedOn", Any)!.Invoke(_r.Rig.LatestOwnKey, new object?[] { _r.Radio.CurrentCommandConnection }));
+    }
+
+    /// <summary>
+    /// FlexLib calls a radio Ready before it has said anything, and a new
+    /// connection keeps what the last one said. Neither is the radio's word;
+    /// its first report on this connection is.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void A_radio_that_has_reported_nothing_on_this_connection_is_refused(bool controller, bool reconnected)
+    {
+        using var fresh = new ReportingRadio();
+        if (reconnected)
+        {
+            fresh.Interlock(InterlockState.Receive);
+            Assert.Equal(TransmissionOwner.Nobody, fresh.Rig.WhoseTransmission());
+            fresh.Transport.Reconnect();
+        }
+        Assert.NotEqual(InterlockState.None, fresh.Radio.InterlockState);
+        var ptt = new PttSafetyController(() => fresh.Rig, () => true,
+            new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
+        bool Refuses(out List<string> said)
+        {
+            bool refused = false;
+            said = Said(() => refused = (bool)Sender.GetMethod("RefuseOverAnotherStation", Any)!.Invoke(null,
+                new object?[] { fresh.Rig, controller ? ptt : null })!);
+            return refused;
+        }
+        Assert.True(Refuses(out var said));
+        Assert.Equal(new[] { Lexicon.Get("audio.recorder.failed") }, said);
+
+        // As a radio reports itself at every connect, unasked (the 8600's line log, 2026-11-08).
+        fresh.Interlock(InterlockState.Receive, "tx_client_handle=0x00000000 reason= source= tx_allowed=0");
+        Assert.False(Refuses(out said));
+        Assert.Empty(said);
+        ptt.Dispose();
+    }
+
     /// <summary>Refused, and not said to be another station's: nobody read that.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_radio_that_cannot_be_read_is_refused(bool controller)
+    public void With_no_radio_a_message_is_refused_and_says_that(bool controller)
     {
-        OnTheAir(InterlockState.None, 0);
-        Assert.True(Refused(controller, out var said));
-        Assert.Equal(new[] { Lexicon.Get("audio.recorder.failed") }, said);
-
+        List<string> said;
         var radio = typeof(FlexBase).GetField("theRadio", Any)!;
         radio.SetValue(_r.Rig, null);
         try

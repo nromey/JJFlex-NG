@@ -903,15 +903,18 @@ namespace Radios
         /// moves. In that moment a key or tune of ours, asked for on this
         /// connection and not yet reported over, makes the carrier ours; once
         /// the radio names a client, its word decides. A connected radio reports
-        /// its interlock before it is powered on here, so a state never reported
-        /// is one that could not be read.
+        /// its interlock before it is powered on here, unasked and on every
+        /// connection, so a state not reported on this one could not be read.
         /// </remarks>
         public TransmissionOwner WhoseTransmission()
         {
             try
             {
                 Radio radio = theRadio;
-                if (radio == null || radio.InterlockState == InterlockState.None) return TransmissionOwner.Unreadable;
+                // FlexLib's state is Ready before any report, and a new
+                // connection keeps the last one's: neither is this radio's word.
+                if (radio == null || radio.InterlockState == InterlockState.None
+                    || InterlockReports.RecordOn(radio.CurrentCommandConnection) == null) return TransmissionOwner.Unreadable;
                 TuneReading now = ReadTuneStanding();
                 if (!now.Transmitting && !now.Busy) return TransmissionOwner.Nobody;
                 if (now.TxClient != 0) return now.AnotherClient ? TransmissionOwner.AnotherStation : TransmissionOwner.Ours;

@@ -207,16 +207,23 @@ namespace Radios
             /// <summary>
             /// Its carrier may be the one on the air on <paramref name="target"/>
             /// now (#1590): asked for there, on, or let go with no receive
-            /// reported since. Unlike <see cref="WhyNotEndedOn"/> it stays over
-            /// once receive was reported: the next carrier is not this key's.
+            /// reported since. Unlike <see cref="WhyNotEndedOn"/> it is over once
+            /// the radio transmitted after this key's ON and then reported
+            /// receive, our OFF written or not: the next carrier is not this
+            /// key's. A receive report before any transmission is not an end.
             /// </summary>
             internal bool MayBeOnTheAirOn(CommandConnection? target) => target != null && State switch
             {
                 Asked => ReferenceEquals(AskedOn, target),
                 NeverWentState => Previous?.MayBeOnTheAirOn(target) == true,
-                OnWritten => ReferenceEquals(Connection, target),
-                _ => ReferenceEquals(Connection, target) && AwaitingCheckReceive,
+                OnWritten => ReferenceEquals(Connection, target) && !CarrierReportedOver,
+                _ => ReferenceEquals(Connection, target) && !CarrierReportedOver && AwaitingCheckReceive,
             };
+            private bool CarrierReportedOver =>
+                InterlockReports.RecordOn(Connection)?.EndedTransmitting > (OnMark != 0 ? OnMark : _askedMark);
+            // Where the reports stood when it was asked: a tune's ON has no mark
+            // of its own. One that may continue a tune still on counts from that one.
+            private readonly long _askedMark;
             private long _onMark;
 
             /// <summary>
@@ -242,6 +249,8 @@ namespace Radios
                 Origin = origin;
                 _previous = previous;
                 AskedOn = askedOn;
+                _askedMark = previous is { State: OnWritten, CarrierReportedOver: false } && ReferenceEquals(previous.Connection, askedOn)
+                    ? previous._askedMark : InterlockReports.Sequence;
             }
 
             /// <summary>
