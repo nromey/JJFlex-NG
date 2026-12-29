@@ -921,26 +921,35 @@ internal static class VoiceMessageSender
     /// The radio's transmit report follows ANY station's interlock, so without
     /// this the send took their transmission for one the operator holds and
     /// joined it: the recording ran, reached nobody, and was said as sent.
-    /// The radio names the other station a moment after its interlock moves; a
-    /// press inside that gap is not caught here.
+    /// A recording that joins must know whose transmission it joins, so here
+    /// doubt refuses, as it never does for push to talk and the lock (#911): a
+    /// transmission the radio puts no name to and we did not key, and a radio
+    /// that cannot be read (<see cref="FlexBase.WhoseTransmission"/>).
     /// </remarks>
     private static bool RefuseOverAnotherStation(FlexBase rig, PttSafetyController? ptt)
     {
-        if (ptt != null) return ptt.RefuseWhileAnotherStationTransmits("a recorded message");
-        // No controller, so nobody to say it for us: asked all the same, never skipped.
-        try { if (!rig.ReadTuneStanding().AnotherStationTransmitting) return false; }
-        catch (Exception ex)
+        const string door = "a recorded message";
+        if (ptt?.RefuseWhileAnotherStationTransmits(door) == true) return true;
+        TransmissionOwner whose = WhoseOverride?.Invoke(rig) ?? rig.WhoseTransmission();
+        if (whose is TransmissionOwner.Nobody or TransmissionOwner.Ours) return false;
+        // A radio we cannot read is not said to have another station on it.
+        string sentence = Lexicon.Get(whose != TransmissionOwner.Unreadable ? "audio.ptt.another_station_transmitting"
+            : rig.HasRadioToAsk ? "audio.recorder.failed" : "audio.no_radio_connected");
+        string because = "whose transmission is on the air: " + whose;
+        if (ptt != null)
         {
-            Tracing.TraceLine("VoiceMessageSender: another station's transmission: " + ex.Message, TraceLevel.Warning);
-            return false;   // unread is never a refusal, as for push to talk
+            ptt.SayRefusedOncePerPress(door, because, sentence);
+            return true;
         }
-        Tracing.TraceLine("VoiceMessageSender: a recorded message refused: another station is transmitting on this radio",
-            TraceLevel.Warning);
+        // No controller, so nobody to say it for us: asked all the same, never skipped.
+        Tracing.TraceLine("VoiceMessageSender: " + door + " refused: " + because, TraceLevel.Warning);
         EarconPlayer.Warning2Beep();
-        ScreenReaderOutput.Speak(Lexicon.Get("audio.ptt.another_station_transmitting"),
-            SpeechIntent.Interrupt, VerbosityLevel.Critical, subject: SpeechSubject.MessageKey);
+        ScreenReaderOutput.Speak(sentence, SpeechIntent.Interrupt, VerbosityLevel.Critical, subject: SpeechSubject.MessageKey);
         return true;
     }
+
+    /// <summary>For tests of a send on a rig that has no radio: stands in for the radio's report.</summary>
+    internal static Func<FlexBase, TransmissionOwner>? WhoseOverride { get; set; }
 
     /// <summary>The licence lockout and the hold after a reflected-power cut, for a send that may key.</summary>
     private static bool Admitted(FlexBase rig, PttSafetyController? ptt, SendInfo info, SendRoute route)

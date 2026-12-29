@@ -890,6 +890,40 @@ namespace Radios
             return reading;
         }
 
+        /// <summary>
+        /// Whose transmission is on the air, for what may only join our own: a
+        /// recorded message (#1590). Unlike
+        /// <see cref="TuneReading.AnotherStationTransmitting"/>, which push to
+        /// talk and the lock ask and which never refuses on doubt (#911), a
+        /// carrier with no name is its own answer here, and so is a radio that
+        /// cannot be read. Read-only. Never throws.
+        /// </summary>
+        /// <remarks>
+        /// The radio names the transmitting client a moment after its interlock
+        /// moves. In that moment a key or tune of ours, asked for on this
+        /// connection and not yet reported over, makes the carrier ours; once
+        /// the radio names a client, its word decides. A connected radio reports
+        /// its interlock before it is powered on here, so a state never reported
+        /// is one that could not be read.
+        /// </remarks>
+        public TransmissionOwner WhoseTransmission()
+        {
+            try
+            {
+                Radio radio = theRadio;
+                if (radio == null || radio.InterlockState == InterlockState.None) return TransmissionOwner.Unreadable;
+                TuneReading now = ReadTuneStanding();
+                if (!now.Transmitting && !now.Busy) return TransmissionOwner.Nobody;
+                if (now.TxClient != 0) return now.AnotherClient ? TransmissionOwner.AnotherStation : TransmissionOwner.Ours;
+                return OurCarrierMayBeOnTheAir(radio.CurrentCommandConnection) ? TransmissionOwner.Ours : TransmissionOwner.Unnamed;
+            }
+            catch (Exception ex)
+            {
+                JJTrace.Tracing.TraceLine("WhoseTransmission: " + ex.Message, System.Diagnostics.TraceLevel.Warning);
+                return TransmissionOwner.Unreadable;
+            }
+        }
+
         private readonly object _sixtyJudgeGate = new();
         private ((string Country, TransmitSliceReading Reading) Key, SixtyMeterReason Reason)? _sixtyJudgeLast;
         private int _sixtyJudgeRuns;

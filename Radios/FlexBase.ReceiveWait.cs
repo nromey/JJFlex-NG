@@ -204,6 +204,19 @@ namespace Radios
             internal bool AwaitingCheckReceive => State == OffWritten &&
                 InterlockReports.RecordOn(Connection) is { Last.IsReceive: false } record &&
                 record.LastReceive <= Interlocked.Read(ref _offMark);
+            /// <summary>
+            /// Its carrier may be the one on the air on <paramref name="target"/>
+            /// now (#1590): asked for there, on, or let go with no receive
+            /// reported since. Unlike <see cref="WhyNotEndedOn"/> it stays over
+            /// once receive was reported: the next carrier is not this key's.
+            /// </summary>
+            internal bool MayBeOnTheAirOn(CommandConnection? target) => target != null && State switch
+            {
+                Asked => ReferenceEquals(AskedOn, target),
+                NeverWentState => Previous?.MayBeOnTheAirOn(target) == true,
+                OnWritten => ReferenceEquals(Connection, target),
+                _ => ReferenceEquals(Connection, target) && AwaitingCheckReceive,
+            };
             private long _onMark;
 
             /// <summary>
@@ -503,6 +516,10 @@ namespace Radios
             var c = connection as CommandConnection;
             return LatestOwnKey?.WhyNotEndedOn(c) ?? Volatile.Read(ref _latestOwnTune)?.WhyNotEndedOn(c);
         }
+
+        /// <summary>A key or tune of ours may be the carrier on the air on <paramref name="connection"/> (<see cref="OwnKey.MayBeOnTheAirOn"/>).</summary>
+        private bool OurCarrierMayBeOnTheAir(CommandConnection? connection) =>
+            LatestOwnKey?.MayBeOnTheAirOn(connection) == true || Volatile.Read(ref _latestOwnTune)?.MayBeOnTheAirOn(connection) == true;
 
         /// <summary>Our latest key or tune went out on <paramref name="connection"/> and its off has not been written.</summary>
         private bool OwnOffUnwritten(object? connection)

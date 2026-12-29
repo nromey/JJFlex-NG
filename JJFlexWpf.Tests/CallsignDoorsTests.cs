@@ -60,6 +60,7 @@ public sealed class CallsignDoorsTests : IDisposable
         ZeroPowerDoors.NoCallsignOverride = rig => ReferenceEquals(rig, _rig) && _noCallsign;
         ZeroPowerDoors.Clock = () => _now;
         ZeroPowerDoors.Answered = _answers.Add;
+        VoiceMessageSender.WhoseOverride = _ => TransmissionOwner.Nobody;   // no radio here to read (#1590)
         _controller = new PttSafetyController(() => _rig, () => true,
             new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
     }
@@ -67,6 +68,7 @@ public sealed class CallsignDoorsTests : IDisposable
     public void Dispose()
     {
         FlexBase.CallsignCheckOn = _checkWas;
+        VoiceMessageSender.WhoseOverride = null;
         ZeroPowerDoors.AtZeroOverride = null;
         ZeroPowerDoors.NoCallsignOverride = null;
         ZeroPowerDoors.SimpleVoxOverride = null;

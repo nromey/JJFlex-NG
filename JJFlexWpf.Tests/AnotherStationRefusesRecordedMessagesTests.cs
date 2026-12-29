@@ -162,6 +162,120 @@ public sealed class AnotherStationRefusesRecordedMessagesTests : IDisposable
             VoiceMessageSender.Send(_r.Rig, new CWMessageItem { Label = "CQ", Audio = "none" })));
     }
 
+    // ── Whose transmission it is, when the radio does not say (repair 1) ──
+
+    private const uint OurHandle = 0x1234;
+
+    private void OnTheAir(InterlockState state, uint namedClient)
+    {
+        typeof(FlexBase).GetField("clientHandle", Any)!.SetValue(_r.Rig, OurHandle);
+        typeof(Radio).GetField("_txClientHandle", Any)!.SetValue(_r.Radio, namedClient);
+        _r.Interlock(state);
+        _r.MoxCache(state is InterlockState.Transmitting);
+    }
+
+    private bool Refused(bool controller, out List<string> said)
+    {
+        bool refused = false;
+        _now += 5_000;
+        said = Said(() => refused = (bool)Sender.GetMethod("RefuseOverAnotherStation", Any)!.Invoke(null,
+            new object?[] { _r.Rig, controller ? _controller : null })!);
+        return refused;
+    }
+
+    /// <summary>The radio transmits, or is about to, and names nobody; nothing here keyed it.</summary>
+    [Theory]
+    [InlineData(InterlockState.Transmitting, true)]
+    [InlineData(InterlockState.Transmitting, false)]
+    [InlineData(InterlockState.PTTRequested, true)]
+    [InlineData(InterlockState.UnkeyRequested, false)]
+    public void A_transmission_with_no_name_is_refused_and_push_to_talk_is_not(InterlockState state, bool controller)
+    {
+        OnTheAir(state, 0);
+        Assert.True(Refused(controller, out var said));
+        Assert.Equal(new[] { TheSentence }, said);
+        Assert.Empty(Written);
+        // #911: what push to talk and the lock ask is what it was. Doubt refuses neither.
+        Assert.False(_controller.RefuseWhileAnotherStationTransmits("push to talk"));
+        Assert.False(_controller.RefuseWhileAnotherStationTransmits("the lock key"));
+    }
+
+    [Fact]
+    public void A_message_key_pressed_into_a_transmission_with_no_name_starts_nothing()
+    {
+        OnTheAir(InterlockState.Transmitting, 0);
+        RefusedAndNothingStarted(Said(() => VoiceMessageSender.Send(_r.Rig, new CWMessageItem { Label = "CQ", Audio = "none" })));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Our_own_named_transmission_and_a_silent_radio_let_a_message_through(bool controller)
+    {
+        OnTheAir(InterlockState.Transmitting, OurHandle);
+        Assert.Equal(OurHandle, _r.Rig.ReadTuneStanding().OwnClient);
+        Assert.False(Refused(controller, out var said));
+        Assert.Empty(said);
+        OnTheAir(InterlockState.Ready, 0);
+        Assert.False(Refused(controller, out _));
+        OnTheAir(InterlockState.Receive, TheirHandle);   // a name left over from an over that has ended
+        Assert.False(Refused(controller, out _));
+    }
+
+    /// <summary>
+    /// Our key was just pressed and the radio has not named us yet: ours, from
+    /// the press until the radio says receive after our release. A name, once
+    /// there is one, decides.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Our_own_key_the_radio_has_not_named_yet_is_ours(bool controller)
+    {
+        OnTheAir(InterlockState.Ready, 0);
+        _r.QueueByHand();
+        _r.Rig.Transmit = true;
+        _r.RunQueued();
+        Assert.Contains(Written, w => w.Contains("xmit 1", StringComparison.Ordinal));
+        OnTheAir(InterlockState.PTTRequested, 0);
+        Assert.False(Refused(controller, out _));
+        OnTheAir(InterlockState.Transmitting, 0);
+        Assert.False(Refused(controller, out _));
+
+        OnTheAir(InterlockState.Transmitting, TheirHandle);
+        Assert.True(Refused(controller, out _));        // it was theirs after all
+
+        OnTheAir(InterlockState.Transmitting, OurHandle);
+        _r.Rig.Transmit = false;
+        _r.RunQueued();
+        Assert.Contains(Written, w => w.Contains("xmit 0", StringComparison.Ordinal));
+        OnTheAir(InterlockState.UnkeyRequested, 0);
+        Assert.False(Refused(controller, out _));
+        OnTheAir(InterlockState.Receive, 0);
+        OnTheAir(InterlockState.Transmitting, 0);       // the next one is not ours
+        Assert.True(Refused(controller, out _));
+    }
+
+    /// <summary>Refused, and not said to be another station's: nobody read that.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_radio_that_cannot_be_read_is_refused(bool controller)
+    {
+        OnTheAir(InterlockState.None, 0);
+        Assert.True(Refused(controller, out var said));
+        Assert.Equal(new[] { Lexicon.Get("audio.recorder.failed") }, said);
+
+        var radio = typeof(FlexBase).GetField("theRadio", Any)!;
+        radio.SetValue(_r.Rig, null);
+        try
+        {
+            Assert.True(Refused(controller, out said));
+            Assert.Equal(new[] { Lexicon.Get("audio.no_radio_connected") }, said);
+        }
+        finally { radio.SetValue(_r.Rig, _r.Radio); }
+    }
+
     // ── The other station came up after the door ────────────────────────
 
     [Fact]
