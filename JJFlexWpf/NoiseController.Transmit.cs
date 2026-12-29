@@ -1038,11 +1038,15 @@ namespace JJFlexWpf
         /// same-subject rule always turns it off, a clean A against B). Two
         /// favourites of one engine change its model in place.
         /// </summary>
-        public void TransmitStep(int direction, string source)
+        public void TransmitStep(int direction, string source) => TransmitStep(direction, source, null);
+
+        /// <param name="waited">As receive's: the favourites a press that waited stepped from and to.</param>
+        private void TransmitStep(int direction, string source, (NoiseFavourite? From, NoiseFavourite To)? waited)
         {
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             using var oneUtterance = OneUtterance();
             var list = TransmitStepList();
+            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _txStepIndex = -1; return; }
             if (list.Count == 0 || _txChain() is not { } chain) return;
             DropWaitingPress(DenoiseDirection.Transmit);
             if (Favourites.Count == 0 && !_toldNoFavourites)
@@ -1054,12 +1058,12 @@ namespace JJFlexWpf
                 _txStepIndex = CurrentInLayerDirection is not string at ? -1 : list.ToList().FindIndex(f => f.EngineId == at);
             NoiseFavourite? from = _txStepIndex >= 0 && _txStepIndex < list.Count ? list[_txStepIndex] : null;
             int next = _txStepIndex < 0 ? (direction > 0 ? 0 : list.Count - 1) : ((_txStepIndex + Math.Sign(direction)) % list.Count + list.Count) % list.Count;
-            int was = _txStepIndex;
+            if (waited is { } press) (from, next) = (press.From, PlaceOf(press.To, list));
             _txStepIndex = next;
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
-            if (!TransmitIsOn(e.Id) && WaitsForFirstLook(e, DenoiseDirection.Transmit, () => { _txStepIndex = was; TransmitStep(direction, source); })) return;
+            if (!TransmitIsOn(e.Id) && WaitsForFirstLook(e, DenoiseDirection.Transmit, () => TransmitStep(direction, source, (from, to)))) return;
             // Refused before the one stepped from is touched; the next press moves on.
             if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             Point(e.Id, DenoiseDirection.Transmit); CurrentLeverIndex = 0;

@@ -562,14 +562,76 @@ public sealed class NvidiaNotHereTests : IDisposable
 
     /// <summary>Windows never answers: that refuses nothing. The press is done, and the card is tried.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void With_no_answer_at_all_the_press_is_done(bool transmit)
+    [InlineData("the key", false)]
+    [InlineData("the key", true)]
+    [InlineData("the favourites", false)]
+    [InlineData("the favourites", true)]
+    public void With_no_answer_at_all_the_press_is_done(string road, bool transmit)
     {
         using var h = new Held(Card.Fits, transmit);
-        Ask(h, "the key", transmit);
+        if (road == "the favourites") Favourites(h, transmit, Before, Id, "nnr");
+        Ask(h, road, transmit);
+        h.R.PlayUntil(() => h.R.Runtime.Last != null, "the wait to end");
+        Assert.Equal(Unavailability.InitFailed, h.R.Runtime.Probe());    // positive control: nobody answered
         h.R.PlayUntil(() => h.R.On(transmit) && h.R.Chosen(transmit) == Id, "the press to be done");
         Assert.DoesNotContain(Why(Card.None, transmit), h.R.Said);
+        h.Go.Set();
+        h.R.PlayUntil(() => h.R.Slot(transmit).ProcessingEngineId == Id, "the engine to run");
+    }
+
+    /// <summary>These favourites, and the brackets standing on none of them, or on the first after one press when it is the engine that runs.</summary>
+    private static void Favourites(Held h, bool transmit, params string[] ids)
+    {
+        var noise = h.R.F.Noise;
+        foreach (string id in ids) h.R.F.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = id });
+        noise.BeginSession();
+        if (transmit) noise.SwitchLayerDirection();
+        if (ids[0] == Before) StepOn(h, transmit);
+        h.R.F.Spoken.Clear();
+    }
+
+    private static void StepOn(Held h, bool transmit) { if (transmit) h.R.F.Noise.TransmitStep(+1, "home"); else h.R.F.Noise.Step(+1, "home"); }
+
+    /// <summary>The press was for the favourite stepped to. What becomes of the list, or of the arrows, while it waits does not make it another.</summary>
+    [Theory]
+    [InlineData("the list is put in another order", false)]
+    [InlineData("the list is put in another order", true)]
+    [InlineData("the arrows are put on an engine in the other direction", false)]
+    [InlineData("the arrows are put on an engine in the other direction", true)]
+    public void A_waiting_step_lands_on_the_favourite_it_was_for(string meanwhile, bool transmit)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        var noise = h.R.F.Noise;
+        bool order = meanwhile == "the list is put in another order";
+        if (order) Favourites(h, transmit, Before, Id, "nnr"); else Favourites(h, transmit, Id, Before, "nnr");
+        StepOn(h, transmit);
+        if (order) noise.MoveFavourite(2, 2);
+        else if (transmit) noise.SetOn(Before, true, "home");
+        else noise.TransmitSetOn(Before, true, "home");
+        h.LookEnds();
+        Assert.Equal((true, Id), (h.R.On(transmit), h.R.Chosen(transmit)));
+        Assert.DoesNotContain("nnr", h.R.F.Built);
+        // And the brackets stand on it: one more goes to what follows it now.
+        StepOn(h, transmit);
+        Assert.Equal(Before, h.R.Chosen(transmit));   // in the one list it is the last, and the first follows it
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_waiting_step_to_a_favourite_that_is_taken_out_is_dropped_and_the_next_goes_on_from_the_engine_in_use(bool transmit)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        Favourites(h, transmit, Before, Id, "nnr");
+        StepOn(h, transmit);
+        h.R.F.Config.NoiseFavourites.RemoveAt(1);
+        h.R.Journal.Clear();
+        h.LookEnds();
+        Assert.Equal((true, Before), (h.R.On(transmit), h.R.Chosen(transmit)));
+        Assert.Empty(h.R.Journal);
+        Assert.Empty(h.R.Said);
+        StepOn(h, transmit);
+        Assert.Equal((true, "nnr"), (h.R.On(transmit), h.R.Chosen(transmit)));
     }
 
     [Theory]
