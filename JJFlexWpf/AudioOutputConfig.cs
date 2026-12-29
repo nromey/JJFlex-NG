@@ -463,11 +463,8 @@ namespace JJFlexWpf
 
         /// <summary>
         /// The operator ticked "don't ask me again" on the disconnect question:
-        /// switch the offer off now and on disk. The live config, when there is
-        /// one, is changed as well as the file, because it is saved whole again
-        /// later (Settings' OK with a radio, the volume, noise reduction, Audio
-        /// Workshop and meters panel saves; not at power-off, #1339) and would
-        /// otherwise write the old "on" back over this.
+        /// switch the offer off now and on disk, that choice alone. The live
+        /// config, when there is one, is changed as well as the file.
         /// There is one audioConfig.xml (see <see cref="CanonicalDir"/>), so
         /// one save covers every radio.
         /// <para><b>Per operator since #1113</b> (ruled 2026-11-12, J3): with
@@ -483,9 +480,7 @@ namespace JJFlexWpf
                 Trace.WriteLine("AudioOutputConfig: the operator turned off the offer to save the station on disconnect, for this operator");
                 return;
             }
-            var config = live ?? Load(configDir);
-            config.OfferStationSaveOnDisconnect = false;
-            config.Save(configDir);
+            if (!UpdateSaved(configDir, c => c.OfferStationSaveOnDisconnect = false, live)) SayChoiceNotSaved();
             Trace.WriteLine("AudioOutputConfig: the operator turned off the offer to save the station on disconnect");
         }
 
@@ -608,6 +603,7 @@ namespace JJFlexWpf
             // Sprint 49 words, S2 (Noel 2026-12-13): the noise favourites are shared, the same for every radio,
             // so the root decides them at every connect, as it decides the rest of this list.
             TakeNoiseFavourites(this, root);
+            NoteHeldBy(root);   // read from the same file: nothing here is a change of ours to save
         }
 
         /// <summary>A copy of a favourites list, entry by entry, so two configs never share one entry.</summary>
@@ -1111,6 +1107,7 @@ namespace JJFlexWpf
             config._loadedFor = canonical;
             if (replaceDamaged && standsIn is { Damaged: true } damaged && config.TakePlaceOfDamagedFile(canonical, damaged)) standsIn = null;
             config._standIn = standsIn;
+            config.NoteAsSaved(canonical);
             unreadable = standsIn != null;
             // Not for settings that stand in for a file that could not be read:
             // the move would save them, and its marker would then keep the
@@ -1230,6 +1227,7 @@ namespace JJFlexWpf
             if (!chosen.MaySave()) return false;
             var rootConfig = Load(rootConfigDir, out _, replaceDamaged: true);   // part of a save, so nothing is put in force
             BetweenReadAndWriteForTests?.Invoke();
+            var changed = chosen.ChangesSince(CanonicalDir(rootConfigDir));
             rootConfig.TuningHash = chosen.TuningHash;
             rootConfig.TypingSound = chosen.TypingSound;
             rootConfig.CwNotificationsEnabled = chosen.CwNotificationsEnabled;
@@ -1295,10 +1293,21 @@ namespace JJFlexWpf
             // with went back over one another instance had changed since. They have
             // one writer, and Settings reaches it through CommitSettingsFavourites,
             // only when Settings itself changed the list.
-            return rootConfig.Save(rootConfigDir);
+            //
+            // And of all of these, only what was changed since Settings opened: the
+            // rest can be older than what the file holds by now (#1583).
+            rootConfig.SaveOnly(changed);
+            if (!rootConfig.Save(rootConfigDir)) return false;
+            chosen.NoteHeldBy(rootConfig);
+            return true;
         }
 
-        /// <summary>Save these settings. False when they did not reach the file, which is then as it was.</summary>
+        /// <summary>
+        /// Save what was changed in these settings since they were loaded or last saved, into the
+        /// file as it stands now; settings nobody loaded are saved whole. False when they did not
+        /// reach the file, which is then as it was: the caller says so
+        /// (<see cref="SayChoiceNotSaved"/>, <see cref="ChoiceNotSavedNotice"/>), or Settings' receipt does.
+        /// </summary>
         public bool Save(string configDir)
         {
             // Canonical root only. The legacy Radios\ copy is deliberately
@@ -1318,7 +1327,9 @@ namespace JJFlexWpf
         /// Three states of the file on disk, and three answers. It cannot be opened:
         /// nothing is written. It opened and could not be understood: it is kept beside
         /// the new one under another name (<see cref="KeepDamagedFile"/>), and then the
-        /// save goes on. It reads, or there is none: an ordinary save. Settings loaded
+        /// save goes on. It reads: what was changed here since it was loaded is written into
+        /// it, and everything else in it stays (AudioOutputConfig.Changes.cs, #1583). There is
+        /// none: these settings are written whole. Settings loaded
         /// while the file could not be read ask first whether they may be saved at all
         /// (<see cref="MaySave"/>).
         /// </remarks>
@@ -1334,7 +1345,7 @@ namespace JJFlexWpf
                 Directory.CreateDirectory(configDir);
                 string path = Path.Combine(configDir, FileName);
                 if (!MaySave()) return false;
-                var onDisk = LookAt(path, out _);
+                var onDisk = LookAt(path, out var saved);
                 if (onDisk == SavedFile.Locked)
                 {
                     Trace.WriteLine("AudioOutputConfig: not saved; the settings file could not be opened, so it was left as it is: " + path);
@@ -1369,19 +1380,18 @@ namespace JJFlexWpf
                 // saved now is a choice and must not be "upgraded" on the next
                 // load, whichever path built this config (2026-10-29).
                 CountdownDefaultsVersion = Radios.CountdownSettings.CurrentDefaultsVersion;
-                var serializer = new XmlSerializer(typeof(AudioOutputConfig));
-                if (keptFavourites == null)
+                var mine = Written(this);
+                var changed = saved == null ? null : ChangesSince(configDir);
+                var doc = changed == null ? new XDocument(mine) : WithChanges(Written(saved!), mine, changed);
+                if (keptFavourites != null)
                 {
-                    Radios.AtomicFile.Write(path, stream => serializer.Serialize(stream, this));
-                    _standIn = null;   // these settings are the file now
-                    return true;
+                    var favourites = doc.Root!.Element(nameof(NoiseFavourites));
+                    if (favourites != null) favourites.ReplaceWith(new XElement(keptFavourites));
+                    else doc.Root!.Add(new XElement(keptFavourites));
                 }
-                var doc = new XDocument();
-                using (var writer = doc.CreateWriter()) serializer.Serialize(writer, this);
-                var mine = doc.Root?.Element(nameof(NoiseFavourites));
-                if (mine != null) mine.ReplaceWith(new XElement(keptFavourites));
-                else doc.Root?.Add(new XElement(keptFavourites));
                 Radios.AtomicFile.Write(path, stream => doc.Save(stream));
+                NoteWritten(configDir, mine, changed);
+                // These settings are the file now, or their changes are in it.
                 _standIn = null;
                 return true;
             }
@@ -1541,11 +1551,7 @@ namespace JJFlexWpf
                 string dir = SettingsDirectory();
                 if (dir == null) return;
 
-                var cfg = Load(dir);
-                if (cfg == null || cfg.NetworkIdentityExpanded == expanded) return;
-
-                cfg.NetworkIdentityExpanded = expanded;
-                cfg.Save(dir);
+                UpdateSaved(dir, c => c.NetworkIdentityExpanded = expanded);
             }
             catch { }
         }
@@ -1767,6 +1773,7 @@ namespace JJFlexWpf
             EarconLevelTrims = liveTrims;
             // #1369: the slider applies only live.
             PcOutputVolumeDb = Radios.FlexBase.PcOutputVolumeDbSetting;
+            LeaveUnchangedLiveValues();
         }
 
         /// <summary>
@@ -1850,8 +1857,15 @@ namespace JJFlexWpf
         /// older copy moved forward, a one-time upgrade). The config in use is never
         /// written from here: it may have been loaded while the file could not be read.
         /// </remarks>
-        internal static bool UpdateSaved(string? rootDir, System.Action<AudioOutputConfig> choose)
+        /// <param name="held">The settings in use, when there are any: the choice goes into them too,
+        /// whether or not it reaches the file, so a later save of them neither undoes it nor, once it is
+        /// saved, writes it again.</param>
+        /// <param name="panelChangesOnly">For the meters panel, which hands over all its settings at once:
+        /// only those changed since they were put in use or last saved are written.</param>
+        internal static bool UpdateSaved(string? rootDir, System.Action<AudioOutputConfig> choose,
+            AudioOutputConfig? held = null, bool panelChangesOnly = false)
         {
+            if (held != null) choose(held);
             if (string.IsNullOrWhiteSpace(rootDir))
             {
                 Trace.WriteLine("AudioOutputConfig: no settings folder; the choice was not saved");
@@ -1865,7 +1879,11 @@ namespace JJFlexWpf
                 if (unreadable) return false;
                 BetweenReadAndWriteForTests?.Invoke();
                 choose(onDisk);
-                return onDisk.WriteTo(CanonicalDir(rootDir!));
+                string folder = CanonicalDir(rootDir!);
+                if (panelChangesOnly) onDisk.SaveOnly(MetersPanelChanges(folder, choose));
+                if (!onDisk.WriteTo(folder)) return false;
+                held?.NoteHeldBy(onDisk);
+                return true;
             }
             catch (System.Exception ex)
             {
@@ -1894,7 +1912,7 @@ namespace JJFlexWpf
         /// which interrupt: queued behind them when this thread has a dispatcher (every
         /// key, menu and box), at once otherwise (the verbosity key's delayed save).
         /// </summary>
-        internal static void SayChoiceNotSaved()
+        public static void SayChoiceNotSaved()
         {
             static void Say() => Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.audio.choice_not_saved"),
                 Radios.VerbosityLevel.Critical, interrupt: false, subject: Radios.Speech.SpeechSubject.AudioChoiceNotSaved);
@@ -1973,6 +1991,7 @@ namespace JJFlexWpf
             // migrated, which is a lie about the file's own contents.
             MeterConfigVersion = MeterConfigMigration.CurrentVersion;
             CountdownDefaultsVersion = Radios.CountdownSettings.CurrentDefaultsVersion;
+            LeaveUnchangedLiveValues();
         }
     }
 

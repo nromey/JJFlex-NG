@@ -1995,9 +1995,9 @@ public partial class KeyCommands
         var configDir = _context.GetConfigDirectory?.Invoke();
         if (configDir != null)
         {
-            var config = AudioOutputConfig.Load(configDir);
-            config.EarconsEnabled = EarconPlayer.EarconsEnabled;
-            config.Save(configDir);
+            bool on = EarconPlayer.EarconsEnabled;
+            if (!AudioOutputConfig.UpdateSaved(configDir, c => c.EarconsEnabled = on, _context.GetMainWindow?.Invoke()?.CurrentAudioConfig))
+                AudioOutputConfig.SayChoiceNotSaved();
         }
     }
 
@@ -2192,8 +2192,7 @@ public partial class KeyCommands
             // engine is not captured: every other choice it holds has a save of its
             // own, and it holds the defaults when the file could not be read as the
             // radio connected.
-            if (Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held) held.SpeechVerbosity = level;
-            if (!AudioOutputConfig.UpdateSaved(configDir, c => c.SpeechVerbosity = level))
+            if (!AudioOutputConfig.UpdateSaved(configDir, c => c.SpeechVerbosity = level, Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke()))
             {
                 AudioOutputConfig.SayChoiceNotSaved();
                 return;
@@ -6718,8 +6717,8 @@ public partial class KeyCommands
     {
         config.TuneDebounceEnabled = on;
         var configDir = _context.GetConfigDirectory();
-        if (configDir != null)
-            config.Save(configDir);
+        if (configDir != null && !AudioOutputConfig.UpdateSaved(configDir, c => c.TuneDebounceEnabled = on, config))
+            AudioOutputConfig.SayChoiceNotSaved();
     }
 
     /// <summary>

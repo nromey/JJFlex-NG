@@ -1281,8 +1281,18 @@ public partial class MainWindow : UserControl
     public void PersistPcOutputVolume()
     {
         if (CurrentAudioConfig == null || OpenParms == null) return;
-        CurrentAudioConfig.PcOutputVolumeDb = Radios.FlexBase.PcOutputVolumeDbSetting;
-        CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+        int volume = Radios.FlexBase.PcOutputVolumeDbSetting;
+        _volumeNotSaved.Note(AudioOutputConfig.UpdateSaved(OpenParms.ConfigDirectory, c => c.PcOutputVolumeDb = volume, CurrentAudioConfig));
+    }
+
+    private readonly ChoiceNotSavedNotice _volumeNotSaved = new();
+    private readonly ChoiceNotSavedNotice _audioChoiceNotSaved = new();
+
+    /// <summary>Save what was changed in the settings in use, now. A save that does not land is said once the changes stop.</summary>
+    private void SaveAudioChoices()
+    {
+        if (CurrentAudioConfig != null && OpenParms != null)
+            _audioChoiceNotSaved.Note(CurrentAudioConfig.Save(OpenParms.ConfigDirectory));
     }
 
     /// <summary>
@@ -1317,10 +1327,11 @@ public partial class MainWindow : UserControl
     public void PersistDspSettings()
     {
         if (CurrentAudioConfig == null || OpenParms == null) return;
-        var pipeline = FieldsPanel?.AudioPipeline;
-        if (pipeline == null) return;
-        ReceiveDenoiseConfig.Map(CurrentAudioConfig, pipeline, save: true);
-        CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+        // With no pipeline (after a disconnect) the config still holds the choice
+        // just made, the processor's for one, and nothing else would save it.
+        bool mapped = FieldsPanel?.AudioPipeline is not { } pipeline || ReceiveDenoiseConfig.Map(CurrentAudioConfig, pipeline, save: true);
+        bool saved = CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+        _audioChoiceNotSaved.Note(mapped && saved);
     }
 
     /// <summary>
@@ -1504,8 +1515,15 @@ public partial class MainWindow : UserControl
         // Save AudioOutputConfig to disk
         if (CurrentAudioConfig != null && OpenParms != null)
         {
-            CurrentAudioConfig.CaptureFromEngine();
-            CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+            if (committed == null || ReferenceEquals(committed, CurrentAudioConfig))
+            {
+                CurrentAudioConfig.CaptureFromEngine();
+                CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
+            }
+            // A power-on replaced these while Settings was open. Settings holds, and has just put
+            // in use, the older ones: only what was changed there is taken, and the save that
+            // follows this (PersistUserScope) writes only that.
+            else CurrentAudioConfig.TakeChangesOf(committed);
         }
 
         // Re-apply braille config to the engine so Settings changes take effect
@@ -6954,11 +6972,7 @@ public partial class MainWindow : UserControl
             // when you switch rigs). Save is immediate on change so a crash
             // doesn't lose the operator's dialed-in tone.
             Dialogs.AudioWorkshopDialog.AudioConfigSource = () => CurrentAudioConfig;
-            Dialogs.AudioWorkshopDialog.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
+            Dialogs.AudioWorkshopDialog.AudioConfigSave = SaveAudioChoices;
 
             // The meters panel saves a meter the moment the operator changes it
             // (#945): that change into the saved file, and into this live config
@@ -6970,11 +6984,7 @@ public partial class MainWindow : UserControl
             // remembers each completed capture in the config (same store,
             // same immediate-save discipline as the workshop hooks above)...
             NoiseCaptureNarrator.AudioConfigSource = () => CurrentAudioConfig;
-            NoiseCaptureNarrator.AudioConfigSave = () =>
-            {
-                if (CurrentAudioConfig != null && OpenParms != null)
-                    CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-            };
+            NoiseCaptureNarrator.AudioConfigSave = SaveAudioChoices;
             // ...and the pipeline (created in FieldsPanel.Initialize, before
             // this config existed) now gets its persisted PC NR settings and
             // the last noise profile back. This is what makes "PC Spectral

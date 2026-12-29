@@ -3891,7 +3891,10 @@ Module globals
         Try
             Dim cfg = JJFlexWpf.AudioOutputConfig.Load(BaseConfigDir)
             Return JJFlexWpf.Dialogs.AudioDevicesDialog.ShowPicker(
-                Nothing, AudioDevicesFile, cfg, Sub() cfg.Save(BaseConfigDir))
+                Nothing, AudioDevicesFile, cfg,
+                Sub()
+                    If Not cfg.Save(BaseConfigDir) Then JJFlexWpf.AudioOutputConfig.SayChoiceNotSaved()
+                End Sub)
         Catch ex As Exception
             Tracing.TraceLine("GetNewAudioDevices failed: " & ex.Message, TraceLevel.Error)
             ScreenReaderOutput.Speak(Radios.Lexicon.Get("audio.startup.picker_failed", ("message", ex.Message)),

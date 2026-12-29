@@ -4222,14 +4222,9 @@ public class FreqOutHandlers
             string configDir2 = GetConfigDirectory?.Invoke() ?? "";
             if (!string.IsNullOrEmpty(configDir2))
             {
-                // One load, one save. This used to clear the Radios\ copy as
-                // well; audioConfig.xml has one canonical home now and
-                // Load/Save normalize the directory themselves (see
-                // AudioOutputConfig.CanonicalDir).
-                var config2 = AudioOutputConfig.Load(configDir2);
-                config2.TuningHash = "";
-                config2.TypingSound = TypingSoundMode.Beep;
-                config2.Save(configDir2);
+                // These two alone, into the one canonical file.
+                if (!AudioOutputConfig.UpdateSaved(configDir2, c => { c.TuningHash = ""; c.TypingSound = TypingSoundMode.Beep; }))
+                    AudioOutputConfig.SayChoiceNotSaved();
             }
             TypingSound = TypingSoundMode.Beep;
             EarconPlayer.ReverseBoomTone();
@@ -4243,16 +4238,15 @@ public class FreqOutHandlers
         string configDir = GetConfigDirectory?.Invoke() ?? "";
         if (!string.IsNullOrEmpty(configDir))
         {
-            // One load, one save — the "also save to Radios subdirectory"
-            // patch that used to follow this is gone; audioConfig.xml has one
-            // canonical home now and Load/Save normalize the directory
-            // themselves (see AudioOutputConfig.CanonicalDir).
-            var config = AudioOutputConfig.Load(configDir);
-            var unlocked = new HashSet<string>(
-                (config.TuningHash ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
-            unlocked.Add(referenceName);
-            config.TuningHash = string.Join(",", unlocked);
-            config.Save(configDir);
+            // Added to what the file holds, alone, into the one canonical file.
+            bool saved = AudioOutputConfig.UpdateSaved(configDir, c =>
+            {
+                var unlocked = new HashSet<string>(
+                    (c.TuningHash ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries));
+                unlocked.Add(referenceName);
+                c.TuningHash = string.Join(",", unlocked);
+            });
+            if (!saved) AudioOutputConfig.SayChoiceNotSaved();
         }
 
         // Load extended sounds based on which reference was unlocked
