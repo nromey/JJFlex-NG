@@ -571,7 +571,7 @@ namespace JJFlexWpf
             }
             string chosen = chain.ChosenEngineId(family);
             string? replaced = chain.WantsEnabled(family) && chosen != e.Id && chosen.Length > 0 ? chosen : null;
-            if (model != null) timing = Later(timing, AskSetting(chain, e.Id, "model", new EngineSettingValue(0, model)));
+            if (model != null) timing = Later(timing, chain.SetSetting(e.Id, "model", new EngineSettingValue(0, model)));
             if (replaced != null) ForgetNvidiaPress(family, DenoiseDirection.Transmit);
             bool answerWaits = LookAgainFor(e, speak, replaced, mayOffer, DenoiseDirection.Transmit);
             var choose = chain.ChooseEngine(family, e.Id);
@@ -797,7 +797,7 @@ namespace JJFlexWpf
                     float want = NoiseFloor.ToStrength(value.Number);
                     // The chain answers when it takes effect (repair round 1, part 2):
                     // live, or held behind something already waiting. Spoken as given.
-                    var timing = NoteAsked(chain, SettingId(lever), value, chain.SetStrength(e.Id, want));
+                    var timing = chain.SetStrength(e.Id, want);
                     if (timing.Timing != TxChangeTiming.Refused)
                         NoiseSettingsJournal.Record(NoiseJournalKind.Floor, TxSource(source), e.Id, FloorKey, FloorText(was), FloorText(want));
                     return timing;
@@ -807,7 +807,7 @@ namespace JJFlexWpf
                     var d = lever.Descriptor!;
                     var slot = chain.SlotFor(e.Id)!;
                     var was = slot.GetSetting(e.Id, d.Name);
-                    var result = AskSetting(chain, e.Id, d.Name, value);
+                    var result = chain.SetSetting(e.Id, d.Name, value);
                     if (result.Timing != TxChangeTiming.Refused)
                         NoiseSettingsJournal.Record(d.Name == "model" ? NoiseJournalKind.Model : NoiseJournalKind.Lever, TxSource(source), e.Id, d.Name,
                             Describe(was), Describe(value));
@@ -880,13 +880,12 @@ namespace JJFlexWpf
             float strength = NoiseFloor.DefaultStrength(id, DenoiseDirection.Transmit);
             if (Math.Abs(chain.GetStrength(id) - strength) > 0.0001)
                 changes.Add(new NoiseJournalChange(id, FloorKey, FloorText(chain.GetStrength(id)), FloorText(strength)));
-            var timing = NoteAsked(chain, new NoiseSettingId(DenoiseDirection.Transmit, id, FloorKey),
-                new EngineSettingValue(NoiseFloor.DefaultFloor(id, DenoiseDirection.Transmit)), chain.SetStrength(id, strength));
+            var timing = chain.SetStrength(id, strength);
             foreach (var d in e.Settings)
             {
                 var was = slot.GetSetting(id, d.Name);
                 if (Same(was, d.Default)) continue;
-                var result = AskSetting(chain, id, d.Name, d.Default);
+                var result = chain.SetSetting(id, d.Name, d.Default);
                 if (result.Timing == TxChangeTiming.Refused) continue;
                 timing = Later(timing, result);
                 changes.Add(new NoiseJournalChange(id, d.Name, Describe(was), Describe(d.Default)));
@@ -1079,7 +1078,7 @@ namespace JJFlexWpf
             string sentence;
             if (from != null && from.EngineId == to.EngineId)
             {
-                if (to.Model != null) timing = Later(timing, AskSetting(chain, e.Id, "model", new EngineSettingValue(0, to.Model)));
+                if (to.Model != null) timing = Later(timing, chain.SetSetting(e.Id, "model", new EngineSettingValue(0, to.Model)));
                 if (!TransmitIsOn(e.Id)) { TxTurnOn(e, source, speak: false, model: null, out var on); timing = Later(timing, on); }
                 sentence = L("audio.noise_surface.on", ("engine", TxName(e.Id)));
             }

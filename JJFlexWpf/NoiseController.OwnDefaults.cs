@@ -1,9 +1,6 @@
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using Radios;
 using Radios.Speech;
 
@@ -13,7 +10,7 @@ namespace JJFlexWpf
     //
     // Backspace goes to the operator's own default for the setting the arrows are on when one is
     // saved, else to the built-in one; Shift and Backspace always goes to the built-in one; Ctrl and
-    // Backspace saves the level last asked for as the operator's own, and pressed again on a level that
+    // Backspace saves the level in force as the operator's own, and pressed again on a level that
     // already is that default it clears it. The answer says which default it was. A radio engine and
     // the radio's equaliser have no built-in default anybody knows, which is why one of his own helps.
     //
@@ -50,32 +47,6 @@ namespace JJFlexWpf
             Say(L(clear ? "audio.noise_surface.default_cleared" : "audio.noise_surface.default_saved", ("setting", what), ("value", valueText)), subject);
             if (!kept) AudioOutputConfig.SayChoiceNotSaved();
         }
-
-        // ── What was asked for on transmit and waits for the unkey ──
-
-        /// <summary>
-        /// Settings heard as asked for that the getters do not read yet, because the change waits behind another
-        /// one held for the unkey. Saving takes the value that was heard.
-        /// </summary>
-        private readonly ConcurrentDictionary<object, StrongBox<object>> _waiting = new();
-
-        private T Heard<T>(object id, T now) => _waiting.TryGetValue(id, out var asked) ? (T)asked.Value! : now;
-
-        /// <summary>
-        /// Remember what was asked for until its change has run or was withdrawn: a record right behind it, with the
-        /// same owner, forgets it then (<see cref="TxNoiseChain.AfterHeld"/>). Returns the timing it was given.
-        /// </summary>
-        private TxChangeResult NoteAsked(TxNoiseChain chain, object id, object value, TxChangeResult timing)
-        {
-            if (timing.Timing != TxChangeTiming.AtUnkey) return timing;
-            var asked = new StrongBox<object>(value);
-            _waiting[id] = asked;
-            chain.AfterHeld(() => _waiting.TryRemove(new KeyValuePair<object, StrongBox<object>>(id, asked)));
-            return timing;
-        }
-
-        private TxChangeResult AskSetting(TxNoiseChain chain, string engineId, string name, EngineSettingValue value) =>
-            NoteAsked(chain, new NoiseSettingId(DenoiseDirection.Transmit, engineId, name), value, chain.SetSetting(engineId, name, value));
 
         // ── The level the arrows are on ──
 
@@ -145,9 +116,7 @@ namespace JJFlexWpf
             string name = NameOf(e.Id), setting = name + " " + LeverAfterEngine(name, LeverName(lever));
             // Never left on, so there is nothing to come back to.
             if (lever.Kind == NoiseLeverKind.ListenRemoved) { Say(L("audio.noise_surface.default_none_kept", ("setting", setting)), subject); return; }
-            var id = SettingId(lever);
-            var now = Heard(id, Raw(lever));
-            SaveOrClearOwnDefault(id, now, setting, transmit ? HeldValueText(lever, now) : ValueText(lever), subject);
+            SaveOrClearOwnDefault(SettingId(lever), Raw(lever), setting, ValueText(lever), subject);
         }
 
         private void SayNoLever() =>
@@ -182,8 +151,6 @@ namespace JJFlexWpf
 
         // ── Our equaliser: a default for each of a band's settings, whichever band ──
 
-        private const string EqWaiting = "the transmit equaliser"; // its shape is written whole
-
         private static NoiseSettingId EqualizerFieldId(ParametricEqEditorModel eq) => new(eq.Side, "equalizer", eq.Current.ToString());
 
         public void ReturnEqualizerFieldToDefault(ParametricEqEditorModel eq, bool builtIn)
@@ -197,7 +164,7 @@ namespace JJFlexWpf
         public void SaveEqualizerFieldAsDefault(ParametricEqEditorModel eq)
         {
             using var oneUtterance = OneUtterance();
-            if (eq.FieldNow(out string text, Heard<ParametricEqSetup?>(EqWaiting, null)) is not { } now) { Say(text, EqSubject(eq.Side)); return; }
+            if (eq.FieldNow(out string text) is not { } now) { Say(text, EqSubject(eq.Side)); return; }
             SaveOrClearOwnDefault(EqualizerFieldId(eq), now, ParametricEqEditorModel.FieldName(eq.Current), text, EqSubject(eq.Side));
         }
 
@@ -216,7 +183,7 @@ namespace JJFlexWpf
         public void SaveDeEsserAsDefault(DeEsserLever lever)
         {
             using var oneUtterance = OneUtterance();
-            double now = Heard(SettingId(lever), new EngineSettingValue(DeEsserNumber(lever))).Number;
+            double now = DeEsserNumber(lever);
             SaveOrClearOwnDefault(SettingId(lever), new EngineSettingValue(now), DeEsserLeverName(lever), DeEsserValueText(lever, now), SpeechSubject.TransmitDeEsser);
         }
 

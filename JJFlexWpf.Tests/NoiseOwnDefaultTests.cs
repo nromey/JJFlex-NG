@@ -252,54 +252,6 @@ public sealed class NoiseOwnDefaultTests
         Assert.Single(f.Config.NoiseOwnDefaults);
     }
 
-    /// <summary>
-    /// While transmitting, behind another change held for the unkey: the setting still reads as it was, the
-    /// operator heard the new value, and that is the one saved. After the unkey nothing is left to remember.
-    /// </summary>
-    [Theory]
-    [InlineData("an engine's floor")]
-    [InlineData("an engine's model")]
-    [InlineData("our equaliser")]
-    [InlineData("the de-esser")]
-    [InlineData("the compressor")]
-    [InlineData("the limiter")]
-    public void A_value_that_waits_for_the_unkey_is_saved_as_it_was_heard(string kind)
-    {
-        using var x = new TxGateOwnerTests.Context();
-        TxAudioConditioning.ApplySetup(new TxNoiseSetup());
-        using var f = new NoiseFixture();
-        bool engine = kind.StartsWith("an engine");
-        var chain = engine ? f.Transmit : x.Chain;
-        chain.KeySource = () => x.Keyed;
-        var keys = new NoiseLayerKeys(f.Noise);
-        keys.Handle(NoiseLayerKeys.DirectionKey);
-        keys.Handle(kind switch
-        {
-            "our equaliser" => NoiseLayerKeys.AddBandKey,
-            "the de-esser" => NoiseLayerKeys.DeEsserKey,
-            "the compressor" => NoiseLayerKeys.CompressorKey,
-            "the limiter" => NoiseLayerKeys.LimiterKey,
-            _ => Keys.R | Keys.Control,
-        });
-        if (!engine) keys.Handle(Keys.Tab);
-        else if (kind.EndsWith("model")) while (Lever(f).Key != "model") keys.Handle(Keys.Tab);
-        keys.Handle(Keys.Back);
-
-        x.Keyed = true;
-        Assert.Equal(TxChangeTiming.AtUnkey, chain.RunOrDefer(() => { }).Timing);
-        f.Spoken.Clear();
-        keys.Handle(Keys.Up);
-        string heard = f.Spoken.Last;
-        Assert.True(keys.Handle(Save));
-        var saved = Assert.Single(f.Config.NoiseOwnDefaults);
-        (double, string?) was = (saved.Number, saved.Choice);
-
-        x.Keyed = false;
-        chain.ApplyDeferred();
-        keys.Handle(Save);                                 // what is in force now is what was saved: the key clears it
-        Assert.True(f.Config.NoiseOwnDefaults.Count == 0, $"{kind}: heard '{heard}', saved {was}");
-    }
-
     [Fact]
     public void The_radios_equaliser_keeps_one_for_each_band_and_has_no_built_in_one()
     {

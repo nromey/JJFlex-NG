@@ -126,6 +126,29 @@ public sealed class NoiseModeMemoryTests
         Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(f.Spoken.Said).Text);
     }
 
+    /// <summary>NNR in CW is another model: that it runs is no proof that voice's can be built (found by Codex, repair round 2).</summary>
+    [Fact]
+    public void CWs_NNR_running_does_not_end_the_programs_choice_for_voice()
+    {
+        using var f = new NoiseFixture();
+        using var results = new Results(f);
+        bool fail = true;
+        f.BeforeBuild = id => { if (id == "nnr" && fail) throw new InvalidOperationException("voice build failed"); };
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        var old = results.Next("nnr", failed: true);
+        fail = false;
+        f.Radio.Mode = "CW"; f.Noise.OnModeChanged("CW");
+        var cw = results.Next("nnr", than: old);
+        Assert.True(cw.Processing);
+        f.Noise.OnSelectionResult(cw);
+        fail = true;
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        var voice = results.Next("nnr", than: old, failed: true);
+        f.Noise.OnSelectionResult(voice);
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+    }
+
     private static DenoiseSelectionResult StartFailed => Failed("nnr");
     private static DenoiseSelectionResult Failed(string id) =>
         new(DenoiseDirection.Receive, DenoiseFamily.Neural, id, false, "it did not start") { SlotStopped = true };

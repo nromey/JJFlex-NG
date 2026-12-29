@@ -1381,15 +1381,17 @@ namespace JJFlexWpf
         {
             if (result.Direction == DenoiseDirection.Transmit) { OnTransmitSelectionResult(result); return; }
             // On its way here the slot was asked for something else, or its pipeline was
-            // replaced: this is the result of nothing that stands (#1604).
-            if (result.Choice != null && SlotOf(result.Family)?.IsForChoiceNow(result) != true) return;
+            // replaced: this is the result of nothing that stands (#1604). A stand-in that
+            // is heard stays true while its engine is tried again.
+            if (result.Choice != null && result.StandIn == null && SlotOf(result.Family)?.IsForChoiceNow(result) != true) return;
             // A selection that now processes makes an earlier failure untrue (repair round 2).
             // A selection that now processes keeps a mode sentence that named its
             // engine on, and retires one whose refusal it made false (repair round 1, B2).
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
             if (result.Processing) PublishSharedDelays();
-            if (result.Processing && result.EngineId == _voiceStart) SetVoiceStart(null);
+            // CW's NNR runs on another model: no proof that voice's can (#1604).
+            if (result.Processing && result.EngineId == _voiceStart && CurrentGroup == NoiseModeGroup.Voice) SetVoiceStart(null);
             if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
             if (result.EngineId == NvidiaRuntime.EngineId && SayWhyNvidiaStopped(_nvRx)) return;
