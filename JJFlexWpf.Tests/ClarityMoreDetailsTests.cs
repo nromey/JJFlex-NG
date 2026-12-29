@@ -111,8 +111,10 @@ public sealed class ClarityMoreDetailsTests
 
     private static ClarityBand Band(float tune, float drive, float mix, ClarityHarmonics harmonics) => new(true, tune, drive, mix, harmonics);
 
-    private static ClarityProposal Proposal(ClaritySettings proposed, ClarityJudgement brightness, ClarityJudgement fullness, double presence, double fullnessGap) =>
-        new(ClaritySettings.Default, proposed, brightness, fullness, presence, fullnessGap, 0, Array.Empty<BandDeviation>());
+    private static readonly ClaritySettings Off = new(ClaritySettings.Default.High.WithEnabled(false), ClaritySettings.Default.Low.WithEnabled(false));
+
+    private static ClarityProposal Proposal(ClaritySettings proposed, ClarityJudgement brightness, ClarityJudgement fullness, double presence, double fullnessGap, bool takeMadeWithItOn = true) =>
+        new(takeMadeWithItOn ? ClaritySettings.Default : Off, proposed, brightness, fullness, presence, fullnessGap, 0, Array.Empty<BandDeviation>());
 
     private static ClaritySuggestFlow.Outcome Outcome(ClaritySuggestResult result, bool clarityOn = false, ClarityProposal? offer = null,
         ChainAudition.MatchedPair? pair = null, bool rendered = false, AuditionLiveState? live = null, bool retained = false,
@@ -131,7 +133,7 @@ public sealed class ClarityMoreDetailsTests
     private static ClaritySuggestFlow.Outcome SampleOne()
     {
         var proposed = ClaritySettings.Default.WithHigh(Band(1600, 23, 94, ClarityHarmonics.Even)).WithLow(Band(150, 6, 27.1f, ClarityHarmonics.Both));
-        var offer = Proposal(proposed, ClarityJudgement.Proposed, ClarityJudgement.Proposed, 6, 9);
+        var offer = Proposal(proposed, ClarityJudgement.Proposed, ClarityJudgement.Proposed, 6, 9, takeMadeWithItOn: false);
         var guard = new ClarityGuardResult(offer, false, false, 0, 0, 0, -3, -2, null);
         var result = new ClaritySuggestResult(true, default, ClaritySuggestSource.OffAirTake, SampleRadio, null!, offer, guard)
         {
@@ -165,7 +167,7 @@ public sealed class ClarityMoreDetailsTests
     {
         var proposal = Proposal(ClaritySettings.Default, ClarityJudgement.AlreadyEnough, ClarityJudgement.AlreadyEnough, 1, -1);
         var result = new ClaritySuggestResult(true, default, ClaritySuggestSource.OffAirTake, SampleRadio, null!, proposal, null!);
-        return Outcome(result);
+        return Outcome(result, clarityOn: true);
     }
 
     /// <summary>

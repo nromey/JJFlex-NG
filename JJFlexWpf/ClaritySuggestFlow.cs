@@ -129,6 +129,23 @@ namespace JJFlexWpf
             /// <summary>Whether Keep would also switch JJ Clarity on (it is off now).</summary>
             public bool KeepSwitchesOn => Offer != null && !Current.Enabled;
             public bool CanKeep => Offer != null;
+
+            /// <summary>One band as the take was made with it: what its measurement, and "as strong as it can be", are about.</summary>
+            internal ClarityBand InTheTake(bool high) => Result.Proposal is not { } p ? default : high ? p.Current.High : p.Current.Low;
+
+            /// <summary>
+            /// Whether one band acts today as it did in the take (#1566), to the take's own rounding: whole
+            /// hertz, a tenth of a decibel or percent. Two that add nothing are the same whatever is stored.
+            /// </summary>
+            internal bool SetAsInTheTake(bool high)
+            {
+                var now = Current.ToSettings();
+                ClarityBand take = InTheTake(high), band = high ? now.High : now.Low;
+                bool adds = Current.Enabled && !band.AddsNothing;
+                if (take.AddsNothing || !adds) return take.AddsNothing && !adds;
+                return Math.Abs(take.TuneHz - band.TuneHz) <= 0.5f && Math.Abs(take.DriveDb - band.DriveDb) <= 0.051f
+                    && Math.Abs(take.MixPercent - band.MixPercent) <= 0.051f && take.Harmonics == band.Harmonics;
+            }
         }
 
         private readonly Sources _sources;
@@ -313,7 +330,8 @@ namespace JJFlexWpf
         /// </summary>
         internal static bool PeakRefusal(bool high, ClarityJudgement judgement, ClarityLiftPrediction? prediction) => judgement switch
         {
-            ClarityJudgement.Proposed or ClarityJudgement.AlreadyEnough or ClarityJudgement.RegionOutsidePassband => false,
+            ClarityJudgement.Proposed or ClarityJudgement.AlreadyEnough or ClarityJudgement.RegionOutsidePassband
+                or ClarityJudgement.AlreadySetSinceTheTake => false,
             ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably => high && prediction is { RefusedLowerTuneHz: not null },
             _ => true,
         };
@@ -361,6 +379,9 @@ namespace JJFlexWpf
             // The measurement is of the whole chain, not of the voice alone (#262's honesty constraint);
             // the radio's own settings are in More details.
             parts.Add(Lexicon.Get("audio.clarity_suggest.radio_was"));
+            // What was measured is not what is set now, so nothing below is about today's sound (#1566).
+            if (!o.SetAsInTheTake(high: true) || !o.SetAsInTheTake(high: false))
+                parts.Add(Lexicon.Get("audio.clarity_suggest.take_set_differently"));
 
             var final = Final(o);
             // Checked: the proposal was rendered through the chain and judged by the peak guard. Without
@@ -378,7 +399,7 @@ namespace JJFlexWpf
                 bool highPeak = PeakRefusal(true, final.Brightness, r.Prediction);
                 bool lowPeak = PeakRefusal(false, final.Fullness, null);
                 bool eqAlternatives = !highPeak && !lowPeak;
-                parts.Add(MainBand(high: true, final.Brightness, final.Proposed.High, r.Prediction, guarded));
+                parts.Add(MainBand(o, high: true, final.Brightness, final.Proposed.High, r.Prediction, guarded));
                 if (highPeak) lastPeak = parts.Count - 1;
                 else if (eqAlternatives && final.Brightness is ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably)
                     parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.eq_alternative"));
@@ -389,7 +410,11 @@ namespace JJFlexWpf
                         parts.Add(Lexicon.Get(o.CanKeep && playable ? "audio.clarity_suggest.brightness.tune_lowered" : "audio.clarity_suggest.brightness.tune_lowered_without_playback"));
                     if (r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
                 }
-                parts.Add(MainBand(high: false, final.Fullness, final.Proposed.Low, null, guarded));
+                // "The most" was looked for at one starting frequency only (#1566).
+                if (r.LowerTunesNotTried && final.Brightness is ClarityJudgement.Proposed or ClarityJudgement.AlreadySetSinceTheTake
+                    or ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.lower_not_tried"));
+                parts.Add(MainBand(o, high: false, final.Fullness, final.Proposed.Low, null, guarded));
                 if (lowPeak) lastPeak = parts.Count - 1;
                 else if (eqAlternatives && final.Fullness == ClarityJudgement.AtTheRulesMost)
                     parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.eq_alternative"));
@@ -451,15 +476,20 @@ namespace JJFlexWpf
                     parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
                 }
                 else parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on_without_playback" : "audio.clarity_suggest.can_keep_without_playback"));
-                // #1539: Keep leaves a band it suggests nothing for as it is set, so switching JJ Clarity on
-                // starts that band adding too, though the report has just said to keep it.
-                if (o.KeepSwitchesOn && !o.Offer!.ProposesBrightness && !o.Offer.Proposed.High.AddsNothing)
-                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.comes_on_with_keep"));
-                if (o.KeepSwitchesOn && !o.Offer!.ProposesFullness && !o.Offer.Proposed.Low.AddsNothing)
-                    parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.comes_on_with_keep"));
+                // Keep switches JJ Clarity on and leaves off a band it suggests nothing for (ruled 2026-12-28),
+                // so a band the operator had stored as on is switched off, and that is said.
+                var stored = o.Current.ToSettings();
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesBrightness && !stored.High.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.stays_off_with_keep"));
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesFullness && !stored.Low.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.stays_off_with_keep"));
             }
-            // "Suggests keeping your settings" only when the final outcome found no band short (repair 3).
-            else if (NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
+            // "Suggests keeping your settings" only when the final outcome found no band short (repair 3), and
+            // never with JJ Clarity off, when none of them is in use (#1566): the bands' own sentences say it.
+            else if (o.Current.Enabled && NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
+            // Turned up since the take: only a new one says whether it is enough.
+            else if (final is { Brightness: ClarityJudgement.AlreadySetSinceTheTake } or { Fullness: ClarityJudgement.AlreadySetSinceTheTake })
+                parts.Add(Lexicon.Get("audio.clarity_suggest.next_step"));
             parts.Add(Lexicon.Get("audio.clarity_suggest.changes_nothing"));
             return parts;
         }
@@ -484,7 +514,7 @@ namespace JJFlexWpf
         }
 
         /// <summary>One band's main sentence: what was found, and what is suggested for it. Each a whole key.</summary>
-        private static string MainBand(bool high, ClarityJudgement judgement, ClarityBand proposed, ClarityLiftPrediction? prediction, bool guarded)
+        private static string MainBand(Outcome o, bool high, ClarityJudgement judgement, ClarityBand proposed, ClarityLiftPrediction? prediction, bool guarded)
         {
             switch (judgement)
             {
@@ -492,11 +522,19 @@ namespace JJFlexWpf
                     // Unchecked: the rule proposed it, and no preview judged it (no recording, or the chain not rendered).
                     if (!guarded) return Lexicon.Get(high ? "audio.clarity_suggest.brightness.unchecked" : "audio.clarity_suggest.fullness.unchecked");
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.proposed" : "audio.clarity_suggest.fullness.proposed", ("mix", N(proposed.MixPercent)));
+                case ClarityJudgement.AlreadyEnough when !o.Current.Enabled:
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.already_enough_off" : "audio.clarity_suggest.fullness.already_enough_off");
+                case ClarityJudgement.AlreadySetSinceTheTake:
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.already_set" : "audio.clarity_suggest.fullness.already_set");
                 case ClarityJudgement.AlreadyEnough:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.already_enough" : "audio.clarity_suggest.fullness.already_enough");
                 case ClarityJudgement.RegionOutsidePassband:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.outside_passband" : "audio.clarity_suggest.fullness.outside_passband");
                 case ClarityJudgement.AtTheRulesMost:
+                    // The setting at its limit is the take's. Changed since, it is not "your current setting" (#1566).
+                    if (!o.SetAsInTheTake(high))
+                        return high && prediction is { RefusedLowerTuneHz: not null } other ? LowerRefusedSentence(other, other.ShortfallDb)
+                            : Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most_in_take" : "audio.clarity_suggest.fullness.at_most_in_take");
                     // Already at the top from the tune first tried, and the peak guard refused a lower one that could have lifted it (repair 3).
                     if (high && prediction is { RefusedLowerTuneHz: not null } refusedFromMost) return AtMostLowerRefusedSentence(refusedFromMost, refusedFromMost.ShortfallDb);
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most");
@@ -664,7 +702,7 @@ namespace JJFlexWpf
                         ? "audio.clarity_suggest.details.retained_audition" : "audio.clarity_suggest.details.retained_recording", ("file", o.RetainedName)));
                 if (playable && o.Pair is { LevelMatched: false }) d.Add(Lexicon.Get("audio.clarity_suggest.details.not_level_matched"));
             }
-            else if (NoBandShort(final)) d.Add(Lexicon.Get("audio.clarity_suggest.details.nothing_needed"));
+            else if (o.Current.Enabled && NoBandShort(final)) d.Add(Lexicon.Get("audio.clarity_suggest.details.nothing_needed"));
             return d;
         }
 
@@ -678,7 +716,8 @@ namespace JJFlexWpf
             var p = high ? r.Prediction : null;
             // Whole keys, the brightness row then the fullness row: the lexicon coverage check reads literals only.
             string Pick(string brightness, string fullness) => high ? brightness : fullness;
-            (string, object?)[] Settings() => new (string, object?)[]
+            (string, object?)[] Settings() => SettingsOf(band);
+            static (string, object?)[] SettingsOf(ClarityBand band) => new (string, object?)[]
             {
                 ("mix", N(band.MixPercent)), ("tune", N(band.TuneHz, "0")), ("drive", Decibels(band.DriveDb)), ("harmonics", HarmonicsDetail(band.Harmonics)),
             };
@@ -706,11 +745,24 @@ namespace JJFlexWpf
                     // The fullness note invites comparing Hear Before and Hear After: only with a keepable, playable offer.
                     else if (o.CanKeep && playable) d.Add(Lexicon.Get("audio.clarity_suggest.details.fullness.prediction_scope"));
                     return;
+                case ClarityJudgement.AlreadyEnough when !o.Current.Enabled:
+                    // The gap says it. "Keeping the current setting preserves the balance in your take" is not true of one that is off.
+                    return;
+                case ClarityJudgement.AlreadySetSinceTheTake:
+                    if (high) d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.at_most_settings", Settings()));
+                    return;
                 case ClarityJudgement.AlreadyEnough:
                     d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.already_enough", "audio.clarity_suggest.details.fullness.already_enough")));
                     return;
                 case ClarityJudgement.RegionOutsidePassband:
                     d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.outside_passband", "audio.clarity_suggest.details.fullness.outside_passband")));
+                    return;
+                case ClarityJudgement.AtTheRulesMost when !o.SetAsInTheTake(high):
+                    // The take's figures, never today's as "your current" ones (#1566).
+                    if (high && p is { RefusedLowerTuneHz: float lowerThanTakes } t)
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.lower_refused_by_guard", ("from", N(t.TuneHz, "0")), ("most_from", Decibels(t.MostAtFirstTuneDb ?? 0)),
+                            ("lower", N(lowerThanTakes, "0")), ("lift", Decibels(t.RefusedLowerLiftDb ?? 0))));
+                    else if (high) d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.at_most_settings", SettingsOf(o.InTheTake(high))));
                     return;
                 case ClarityJudgement.AtTheRulesMost:
                     if (high && p is { RefusedLowerTuneHz: float lowerFromMost } q)

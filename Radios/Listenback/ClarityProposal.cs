@@ -36,6 +36,13 @@ public enum ClarityJudgement
     /// (<see cref="ClarityLiftPrediction.LowerTuneRefusedByPeakGuard"/>).
     /// </summary>
     CannotLiftItMeasurably,
+    /// <summary>
+    /// The take is short, and the band as it is set NOW is already at least
+    /// what would be offered: it was turned up since the take, by Keep or by
+    /// hand (#1566). Nothing to keep, and only a new take can say whether it
+    /// is enough.
+    /// </summary>
+    AlreadySetSinceTheTake,
 }
 
 /// <summary>
@@ -54,9 +61,11 @@ public sealed record ClarityProposal(
     IReadOnlyList<BandDeviation> Deviations)
 {
     /// <summary>
-    /// What a band this pass proposes nothing for is LEFT AS (#1539): the
-    /// operator's own setting now, its switch included, so keeping the offer
-    /// never changes a band the report says to keep. Apart from
+    /// What a band this pass proposes nothing for is LEFT AS (#1539, #1566):
+    /// as it acts now. With JJ Clarity on that is the operator's own setting,
+    /// its switch included; with it off the band is off, its figures kept, so
+    /// Keep, which switches JJ Clarity on, never starts a band that was not
+    /// suggested (ruled by Noel, 2026-12-28). Apart from
     /// <see cref="Current"/>, which is what the measurement is counted up from
     /// and reads a band that was adding nothing as off. The same as
     /// <see cref="Current"/> until <see cref="LeavingTheRestAs"/> says otherwise.
@@ -65,18 +74,36 @@ public sealed record ClarityProposal(
     private readonly ClaritySettings _leftAs;
 
     /// <summary>
-    /// This proposal with every band it proposes nothing for left as
-    /// <paramref name="now"/> has it. <paramref name="live"/> is the same
-    /// settings as they act now, every band off with the stage off
+    /// This proposal with every band it proposes nothing for left as it acts
+    /// now: <paramref name="live"/>, every band off with the stage off
     /// (<see cref="ClaritySuggestInput.EffectiveCurrent"/>).
+    /// <paramref name="now"/> is the same settings as they are stored.
     /// </summary>
     public ClarityProposal LeavingTheRestAs(ClaritySettings now, ClaritySettings live) => this with
     {
-        LeftAs = now,
+        LeftAs = live,
         Proposed = new ClaritySettings(
-            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High, live.High) : now.High,
-            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low, live.Low) : now.Low),
+            ProposesBrightness ? Offer(Current.High, Proposed.High, now.High, live.High) : live.High,
+            ProposesFullness ? Offer(Current.Low, Proposed.Low, now.Low, live.Low) : live.Low),
     };
+
+    /// <summary>
+    /// This proposal with every offer that <paramref name="live"/> already is
+    /// said as that (<see cref="ClarityJudgement.AlreadySetSinceTheTake"/>)
+    /// and left as it is. Under one percent more amount, the finest step the
+    /// solve offers, is the same setting.
+    /// </summary>
+    public ClarityProposal WithoutWhatIsSetAlready(ClaritySettings live)
+    {
+        static bool Is(ClarityBand offer, ClarityBand live) =>
+            !live.AddsNothing && offer.WithMix(live.MixPercent).Equals(live) && offer.MixPercent - live.MixPercent < 1f;
+        var p = this;
+        if (ProposesBrightness && Is(Proposed.High, live.High))
+            p = p with { Brightness = ClarityJudgement.AlreadySetSinceTheTake, Proposed = p.Proposed.WithHigh(live.High) };
+        if (ProposesFullness && Is(Proposed.Low, live.Low))
+            p = p with { Fullness = ClarityJudgement.AlreadySetSinceTheTake, Proposed = p.Proposed.WithLow(live.Low) };
+        return p;
+    }
 
     // The take supplies the amount to aim for. The operator supplies the
     // sound. Keep the rule's initial tune only when the band added nothing in

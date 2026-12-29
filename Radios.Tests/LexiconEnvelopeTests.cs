@@ -4849,8 +4849,16 @@ namespace Radios.Tests
                 "audio.clarity_suggest.can_keep_switches_on_without_playback",
                 // #1539: a band left as it is set starts adding when Keep switches
                 // JJ Clarity on. WORDING PLACEHOLDERS, read in the report, never spoken alone.
-                "audio.clarity_suggest.brightness.comes_on_with_keep",
-                "audio.clarity_suggest.fullness.comes_on_with_keep",
+                "audio.clarity_suggest.brightness.stays_off_with_keep",
+                "audio.clarity_suggest.fullness.stays_off_with_keep",
+                "audio.clarity_suggest.take_set_differently",
+                "audio.clarity_suggest.brightness.already_enough_off",
+                "audio.clarity_suggest.fullness.already_enough_off",
+                "audio.clarity_suggest.brightness.already_set",
+                "audio.clarity_suggest.fullness.already_set",
+                "audio.clarity_suggest.brightness.at_most_in_take",
+                "audio.clarity_suggest.fullness.at_most_in_take",
+                "audio.clarity_suggest.brightness.lower_not_tried",
                 "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
                 "audio.clarity_suggest.brightness.tune_lowered_without_playback",
                 // #1430 sweep (2026-12-17): the tuning modes went, so the
