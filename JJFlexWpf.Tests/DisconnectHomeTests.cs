@@ -658,6 +658,107 @@ public sealed class DisconnectHomeTests
         Assert.Equal(Visibility.Visible, h.Fields.Visibility);
     });
 
+    // ── A power-on notice after the drop, and the connect's summing up (#1596) ──
+
+    /// <summary>
+    /// The radio's own power-on notice, to its end: this Home has what the whole
+    /// of that road touches, and nothing thrown on the way is let pass.
+    /// </summary>
+    private static void PowersOnToTheEnd(Layout h)
+    {
+        foreach (string field in new[] { "StatusPower", "StatusMemory" })
+            Put(h, field, new System.Windows.Controls.TextBlock());
+        Put(h, "_brailleEngine", new BrailleStatusEngine());
+        var notice = (Delegate)typeof(FlexBase).GetField("PowerStatus", Any)!.GetValue(h.Rig)!;
+        notice.DynamicInvoke(h.Rig, true);
+    }
+
+    private static string Status(Layout h) => ((System.Windows.Controls.TextBlock)Get(h, "StatusText")!).Text;
+
+    /// <summary>The briefing is the process's own: each test opens the flight of its connect, and leaves none open.</summary>
+    private static void DuringAConnect(Action body)
+    {
+        Assert.False(ConnectBriefing.Current.InFlight);
+        ConnectBriefing.Current.RadioChosen();
+        try { body(); }
+        finally
+        {
+            ConnectBriefing.Current.RadioGone();
+            ConnectBriefing.Current.FlowEndedWithoutRadio();
+            Assert.False(ConnectBriefing.Current.InFlight);
+        }
+    }
+
+    /// <summary>Said between now and the moment the connect's delayed summing up has had its turn.</summary>
+    private static List<string> SaidWhileItIsSummedUp(Action first) => FrequencyRowRig.Said(() =>
+    {
+        first();
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(2.5); Thread.Sleep(20))
+            Layout.Drain();
+    });
+
+    /// <summary>The summing up as it would open for this radio, up to its slice count.</summary>
+    private static string TheLead(Layout h) => Lexicon.Get("connect.briefing.lead_no_slices",
+        ("model", h.Rig.RadioModel), ("connType", Lexicon.Get("connect.home.link_local"))).TrimEnd('.', ' ');
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_power_on_notice_after_the_drop_says_nothing_of_a_connected_radio(bool heard) => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        if (heard) Falls(transport); else transport.Fall();
+        var said = SaidWhileItIsSummedUp(() =>
+        {
+            PowersOnToTheEnd(h);
+            Assert.False(ConnectBriefing.Current.InFlight);   // not even begun
+        });
+        Assert.Equal("On", ((System.Windows.Controls.TextBlock)Get(h, "StatusPower")!).Text);   // it ran its road
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), Status(h));
+        Assert.DoesNotContain(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);   // over, so Home speaks for itself again
+        Assert.True(h.Countdown!.IsEnabled);
+        AssertNoRadioHome(h);
+    }));
+
+    /// <summary>The radio powered on and went in the second and a half before the connect is summed up.</summary>
+    [Fact]
+    public void A_connect_is_not_summed_up_when_its_radio_has_gone_meanwhile() => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        var said = SaidWhileItIsSummedUp(() =>
+        {
+            PowersOnToTheEnd(h);
+            Assert.Equal(Lexicon.Get("connect.home.status_power_on"), Status(h));
+            Assert.True(ConnectBriefing.Current.InFlight);
+            Falls(transport);
+        });
+        Assert.DoesNotContain(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), Status(h));
+    }));
+
+    /// <summary>Summed up, but parked behind a startup notice the operator was reading when the radio went.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_summing_up_parked_behind_a_notice_is_dropped_when_the_radio_goes(bool goes) => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    {
+        Put(h, "_pendingSettle", ((string, string?)?)("the lead", null));
+        if (goes) Falls(transport);
+        var said = FrequencyRowRig.Said(() => h.Call("ReplayParkedBringUp"));
+        Assert.Equal(!goes, said.Any(s => s.Contains("the lead", StringComparison.Ordinal)));
+        Assert.False(ConnectBriefing.Current.InFlight);
+    }));
+
+    /// <summary>Control: the radio is there, so the line says it and the connect is summed up.</summary>
+    [Fact]
+    public void A_power_on_with_its_radio_there_says_so_and_is_summed_up() => RunOnTheAir((h, _) => DuringAConnect(() =>
+    {
+        var said = SaidWhileItIsSummedUp(() => PowersOnToTheEnd(h));
+        Assert.Equal(Lexicon.Get("connect.home.status_power_on"), Status(h));
+        Assert.Contains(said, s => s.Contains(TheLead(h), StringComparison.Ordinal));
+        Assert.False(ConnectBriefing.Current.InFlight);
+    }));
+
     /// <summary>A drop can come under a dialog or another program, and must not take the operator out of it.</summary>
     [Fact]
     public void A_drop_while_Home_has_no_focus_takes_none() => RunOnTheAir((h, transport) =>

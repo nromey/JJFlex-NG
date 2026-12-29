@@ -838,12 +838,19 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void SpeakConnectStatus()
     {
+        FlexBase? arrived = RigControl;
         _ = System.Threading.Tasks.Task.Run(async () =>
         {
             await System.Threading.Tasks.Task.Delay(1500);
             Dispatcher.Invoke(() =>
             {
-                if (RigControl == null) return;
+                if (RigControl == null || !ReferenceEquals(RigControl, arrived)) return;
+                if (!arrived.IsConnected)
+                {
+                    arrived.ConnectSentenceFellBackToConnectionOnly();
+                    BriefingEndsWithoutRadio();
+                    return;
+                }
 
                 string model = RigControl.RadioModel;
                 string connType = Radios.Lexicon.Get(RigControl.RemoteRig
@@ -905,6 +912,16 @@ public partial class MainWindow : UserControl
                 Radios.ConnectBriefing.Current.Settle(lead, censusFull);
             });
         });
+    }
+
+    /// <summary>
+    /// The radio that arrived has gone before the connect was summed up
+    /// (#1596): that is not said, and Home speaks for itself again.
+    /// </summary>
+    private static void BriefingEndsWithoutRadio()
+    {
+        Radios.ConnectBriefing.Current.RadioGone();
+        Radios.ConnectBriefing.Current.FlowEndedWithoutRadio();
     }
 
     /// <summary>
@@ -6955,7 +6972,10 @@ public partial class MainWindow : UserControl
         // block — see the comments at their new site for why the tone could
         // never reliably survive from this position.
 
-        StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
+        // A power-on notice can come after the drop (#1596). What it sets up is
+        // for the radio when it is back; until then Home has no radio.
+        if (RigControl is { IsConnected: false } gone) RadioFellFromHome(gone);
+        else StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
 
         // Initialize PTT safety controller (Sprint 15)
         if (RigControl != null && OpenParms != null)
@@ -7278,8 +7298,12 @@ public partial class MainWindow : UserControl
         // sentence falls back to connection-only (slices not yet populated at
         // its 1.5 s mark), SpeakConnectStatus releases the census — it is
         // then the only slice announcement there will be.
-        RigControl?.SuppressFirstSpokenCensusForConnect();
-        SpeakConnectStatus();
+        if (RigControl is { IsConnected: false }) BriefingEndsWithoutRadio();
+        else
+        {
+            RigControl?.SuppressFirstSpokenCensusForConnect();
+            SpeakConnectStatus();
+        }
 
         // Sprint 42 Track D (#395): the connect churn is done being ISSUED —
         // request the quiet scope's end. The finish is posted at Background
