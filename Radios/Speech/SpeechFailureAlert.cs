@@ -9,11 +9,12 @@ namespace Radios.Speech
         /// <summary>The speech library is not there, or is not one this program can load.</summary>
         LibraryNotLoaded,
 
-        /// <summary>The speech library loaded and failed before it could look for anything to speak with.</summary>
+        /// <summary>The speech library loaded and then failed: it did not start, or it found a reader or a voice
+        /// and could not use it.</summary>
         LibraryFailed,
 
-        /// <summary>The speech library works. No screen reader it knows is running, and Windows has no voice
-        /// that starts, as when there is no working sound.</summary>
+        /// <summary>The speech library works. No screen reader it can speak through is running, and no Windows
+        /// voice starts, as when there is no working sound.</summary>
         NothingToSpeakWith,
     }
 
@@ -88,12 +89,12 @@ namespace Radios.Speech
         /// Body of the no-speech dialog, for its cause. Short paragraphs and no lists:
         /// this is read aloud, start to finish, by whatever reader is running.
         /// </summary>
-        /// <param name="cause">Why there is no speech. Only a library that did not come up is
-        /// put right by installing again.</param>
+        /// <param name="cause">Why there is no speech. Only a library that is not there is
+        /// sure to be put right by installing again.</param>
         /// <param name="logOpen">Whether the diagnostic log is being written. The box does not
         /// send anyone to a log that is switched off.</param>
         public static string AlertMessage(NoSpeechCause cause, bool logOpen) =>
-            (cause == NoSpeechCause.NothingToSpeakWith ? NothingToSpeakWith : LibraryDidNotLoad)
+            cause switch { NoSpeechCause.NothingToSpeakWith => NothingToSpeakWith, NoSpeechCause.LibraryFailed => LibraryFailed, _ => LibraryDidNotLoad }
             + (logOpen
                 ? "Help, then About, has the details, and so does the diagnostic log."
                 : "Help, then About, has the details.");
@@ -108,6 +109,16 @@ namespace Radios.Speech
             + "\r\n\r\n"
             + "The file is prism.dll, and it belongs in the runtimes folder inside the "
             + "program folder. Reinstalling puts it back. ";
+
+        // WORDING PLACEHOLDER, all of it: Codex writes these words.
+        private const string LibraryFailed =
+            "JJ Flexible started, but the library it uses to speak did not work, so it will not "
+            + "announce anything by itself this session."
+            + "\r\n\r\n"
+            + "If your screen reader is running, it will read this window and the program's controls "
+            + "as usual. Only the program's own announcements are missing."
+            + "\r\n\r\n"
+            + "Close JJ Flexible and start it again. If this window comes back, install JJ Flexible again. ";
 
         // WORDING PLACEHOLDER, all of it: Codex writes these words.
         private const string NothingToSpeakWith =
@@ -127,10 +138,10 @@ namespace Radios.Speech
         public static string CauseLine(NoSpeechCause cause) => "Speech backend: NONE. " + cause switch
         {
             NoSpeechCause.NothingToSpeakWith =>
-                "prism.dll loaded, and found neither a running screen reader nor a Windows voice that starts. "
+                "prism.dll loaded, and nothing it tried would start: no screen reader it can speak through, and no Windows voice. "
                 + "Windows may have no working sound. No file is missing.",
             NoSpeechCause.LibraryFailed =>
-                "prism.dll loaded, and failed before it could look for a screen reader or a voice.",
+                "prism.dll loaded, and then failed: it did not start, or what it found to speak with cannot be used.",
             _ =>
                 "prism.dll could not be loaded. It is expected at runtimes\\win-x64\\native\\prism.dll: "
                 + "check it shipped and that the process is 64-bit.",

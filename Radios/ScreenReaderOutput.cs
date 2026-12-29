@@ -1584,8 +1584,7 @@ namespace Radios
             IsAvailable ? Speech.NoSpeechCause.None : _backend switch
             {
                 Speech.NullScreenReader nothing => nothing.Why,
-                null => Speech.NoSpeechCause.LibraryFailed,        // Initialize threw
-                _ => Speech.NoSpeechCause.NothingToSpeakWith,      // it is up, and lost what it spoke with
+                _ => Speech.NoSpeechCause.LibraryFailed,   // Initialize threw, or what it holds cannot speak
             };
 
         /// <summary>

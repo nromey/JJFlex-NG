@@ -82,6 +82,7 @@ namespace Radios.Tests
         /// </summary>
         [Theory]
         [InlineData(NoSpeechCause.LibraryNotLoaded)]
+        [InlineData(NoSpeechCause.LibraryFailed)]
         [InlineData(NoSpeechCause.NothingToSpeakWith)]
         public void TheDialogHasNoListOrTableMarkup(NoSpeechCause cause)
         {
@@ -126,23 +127,22 @@ namespace Radios.Tests
             Assert.Contains("sound", message, StringComparison.Ordinal);
         }
 
-        /// <summary>A library that would not load keeps its words, whether it was missing or broken.</summary>
-        [Theory]
-        [InlineData(NoSpeechCause.LibraryNotLoaded)]
-        [InlineData(NoSpeechCause.LibraryFailed)]
-        public void WithTheLibraryNotUp_TheDialogSaysSoAndThatInstallingAgainPutsItBack(NoSpeechCause cause)
+        /// <summary>A library that would not load keeps its words.</summary>
+        [Fact]
+        public void WithTheLibraryNotLoaded_TheDialogSaysSoAndThatInstallingAgainPutsItBack()
         {
             Assert.Equal("JJ Flexible started, but it could not load the library it uses to speak, so it will not announce "
                 + "anything by itself this session.\r\n\r\nYour screen reader is fine. It is still running, and it will read this "
                 + "window and the program's controls as usual \u2014 it is only the program's own announcements that are missing."
                 + "\r\n\r\nThe file is prism.dll, and it belongs in the runtimes folder inside the program folder. Reinstalling "
                 + "puts it back. Help, then About, has the details, and so does the diagnostic log.",
-                SpeechFailureAlert.AlertMessage(cause, logOpen: true));
+                SpeechFailureAlert.AlertMessage(NoSpeechCause.LibraryNotLoaded, logOpen: true));
         }
 
         /// <summary>The operator can have the log switched off. The box then does not send them to it.</summary>
         [Theory]
         [InlineData(NoSpeechCause.LibraryNotLoaded)]
+        [InlineData(NoSpeechCause.LibraryFailed)]
         [InlineData(NoSpeechCause.NothingToSpeakWith)]
         public void TheDialogPointsAtTheLogOnlyWhenThereIsOne(NoSpeechCause cause)
         {
@@ -160,9 +160,9 @@ namespace Radios.Tests
             string failed = SpeechFailureAlert.CauseLine(NoSpeechCause.LibraryFailed);
 
             Assert.Contains("prism.dll could not be loaded", missing, StringComparison.Ordinal);
-            Assert.Contains("prism.dll loaded, and found neither", nothing, StringComparison.Ordinal);
+            Assert.Contains("prism.dll loaded, and nothing it tried would start", nothing, StringComparison.Ordinal);
             Assert.Contains("No file is missing", nothing, StringComparison.Ordinal);
-            Assert.Contains("prism.dll loaded, and failed", failed, StringComparison.Ordinal);
+            Assert.Contains("prism.dll loaded, and then failed", failed, StringComparison.Ordinal);
         }
 
         /// <summary>The real first cause: this folder of tests holds no prism.dll.</summary>
@@ -176,21 +176,42 @@ namespace Radios.Tests
             Assert.Equal(NoSpeechCause.LibraryNotLoaded, reader.Why);
         }
 
-        /// <summary>
-        /// The second cause needs a computer with no reader and no voice, so where it is decided is read from
-        /// the source: once the library has been asked for something to speak with, a failure is no longer its own.
-        /// </summary>
-        [Fact]
-        public void OnceTheLibraryWasAsked_AFailureIsNothingToSpeakWith()
+        /// <summary>Each way to come up without a voice, and its cause. What was found and cannot be used is not
+        /// "nothing to speak with": a reader or a voice was there.</summary>
+        [Theory]
+        [InlineData("everything works", NoSpeechCause.None)]
+        [InlineData("the library is missing", NoSpeechCause.LibraryNotLoaded)]
+        [InlineData("the library is for another processor", NoSpeechCause.LibraryNotLoaded)]
+        [InlineData("the library lacks a function", NoSpeechCause.LibraryNotLoaded)]
+        [InlineData("the library does not start", NoSpeechCause.LibraryFailed)]
+        [InlineData("the search breaks", NoSpeechCause.LibraryFailed)]
+        [InlineData("nothing is found", NoSpeechCause.NothingToSpeakWith)]
+        [InlineData("what is found cannot speak", NoSpeechCause.LibraryFailed)]
+        [InlineData("what is found breaks", NoSpeechCause.LibraryFailed)]
+        public void EachWayToHaveNoVoice_HasItsOwnCause(string what, NoSpeechCause cause)
         {
-            string start = Source("Radios", "Speech", "PrismScreenReader.cs");
-            start = start[start.IndexOf("public bool Initialize()", StringComparison.Ordinal)..];
-            int loaded = start.IndexOf("prism_init(ref cfg)", StringComparison.Ordinal);
-            int asked = start.IndexOf("SelectBackend(out var tier)", StringComparison.Ordinal);
-            int nothing = start.IndexOf("WhyNot = NoSpeechCause.NothingToSpeakWith;", StringComparison.Ordinal);
-            int refused = start.IndexOf("return false;", asked, StringComparison.Ordinal);
-            int up = start.IndexOf("WhyNot = NoSpeechCause.None;", StringComparison.Ordinal);
-            Assert.True(loaded > 0 && asked > loaded && nothing > asked && refused > nothing && up > refused);
+            bool Step(string no, string breaks) => what == breaks ? throw new InvalidOperationException(what) : what != no;
+            Assert.Equal(cause, PrismScreenReader.BringUp(
+                () => what switch
+                {
+                    "the library is missing" => throw new DllNotFoundException(what),
+                    "the library is for another processor" => throw new BadImageFormatException(what),
+                    "the library lacks a function" => throw new EntryPointNotFoundException(what),
+                    _ => what != "the library does not start",
+                },
+                () => Step("nothing is found", "the search breaks"),
+                () => Step("what is found cannot speak", "what is found breaks")));
+        }
+
+        /// <summary>A library that is there and did not work is not called missing.</summary>
+        [Fact]
+        public void WithALibraryThatFailed_TheDialogDoesNotSayAFileIsMissing()
+        {
+            string message = SpeechFailureAlert.AlertMessage(NoSpeechCause.LibraryFailed, logOpen: true);
+            Assert.DoesNotContain("could not load", message, StringComparison.Ordinal);
+            Assert.DoesNotContain("prism.dll", message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("nothing to speak with", message, StringComparison.Ordinal);
+            Assert.Contains("start it again", message, StringComparison.Ordinal);
         }
 
         /// <summary>The start-up code opens a real window, so its order is read from the source: the log is
