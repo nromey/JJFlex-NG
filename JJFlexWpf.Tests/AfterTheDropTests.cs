@@ -256,13 +256,20 @@ public sealed class AfterTheDropTests
 
     /// <summary>
     /// No connect tone, and none of the radio's connect settings, for a radio
-    /// that has gone; both when it is back, once.
+    /// that has gone, before its power-on notice or during it, when Home has not
+    /// heard of the drop yet; both when it is back, once. And the offer to put
+    /// back what a listen-back left, with them.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_first_power_on_after_the_drop_waits_with_the_tone_and_the_connect_settings(bool drops) => RunOnTheAir((h, transport) => DuringAConnect(() =>
+    [InlineData("before")]
+    [InlineData("during")]
+    [InlineData("during, and back before Home heard of it")]
+    [InlineData("")]
+    public void A_first_power_on_after_the_drop_waits_with_the_tone_and_the_connect_settings(string dropped) => RunOnTheAir((h, transport) => DuringAConnect(() =>
     {
+        bool drops = dropped.Length > 0;
+        int offers = 0;
+        Put(h, "_offerRecovery", (Func<FlexBase, System.Threading.Tasks.Task>)(rig => { Assert.True(rig.IsConnected); offers++; return System.Threading.Tasks.Task.CompletedTask; }));
         string transcript = Path.Combine(RadioConfig.AppDataRoot, "after-the-drop-" + Guid.NewGuid().ToString("N") + ".txt");
         typeof(FlexBase).GetProperty(nameof(FlexBase.SelectedRadioSerial))!.GetSetMethod(true)!.Invoke(h.Rig, new object[] { "9999-0000-1619-0001" });
         Assert.Null(h.Rig.PendingListenbackRecovery);   // asked at a connect: anything there would raise its box
@@ -273,20 +280,35 @@ public sealed class AfterTheDropTests
         OutputChannelRecorder.Configure(render: false, record: true, explicitPath: transcript);
         try
         {
-            if (drops) transport.Fall();
-            var atPowerOn = FrequencyRowRig.Said(() => { PowersOnToTheEnd(h); Layout.Drain(); });
+            if (dropped == "before") transport.Fall();
+            var atPowerOn = FrequencyRowRig.Said(() =>
+            {
+                if (dropped.StartsWith("during", StringComparison.Ordinal))
+                {
+                    Put(h, "_radioPowerOn", true);   // the notice has got as far as its last step
+                    transport.Fall();
+                    Call(h, "RadioArrived", true);
+                    Assert.Equal(0, ConnectTones(transcript));
+                    Call(h, "BriefingEndsWithoutRadio");   // and to its end
+                }
+                else PowersOnToTheEnd(h);
+                if (!dropped.EndsWith("heard of it", StringComparison.Ordinal)) Layout.Drain();
+            });
             Assert.Equal(drops ? 0 : 1, ConnectTones(transcript));
+            Assert.Equal(drops ? 0 : 1, offers);
             if (!drops) return;
             Assert.DoesNotContain(atPowerOn, s => s.Contains(pcOn, StringComparison.Ordinal));
 
             var back = FrequencyRowRig.Said(() => { transport.Reconnect(); Layout.Drain(); });
             Assert.Equal(1, ConnectTones(transcript));
             Assert.Contains(back, s => s.Contains(pcOn, StringComparison.Ordinal));
+            Assert.Equal(1, offers);
 
             Falls(transport);   // and a later drop and return is no connect
             var again = FrequencyRowRig.Said(() => { transport.Reconnect(); Layout.Drain(); });
             Assert.Equal(1, ConnectTones(transcript));
             Assert.DoesNotContain(again, s => s.Contains(pcOn, StringComparison.Ordinal));
+            Assert.Equal(1, offers);
         }
         finally
         {
@@ -294,6 +316,63 @@ public sealed class AfterTheDropTests
             pcAudio.SetValue(h.Rig, false);
         }
     }));
+
+    /// <summary>The radio went after it had arrived and before the offer had its turn: it is made when the radio is back, once.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_offer_to_put_back_waits_for_a_radio_that_fell_before_its_turn(bool sameRadio) => RunOnTheAir((h, transport) =>
+    {
+        int offers = 0;
+        Put(h, "_offerRecovery", (Func<FlexBase, System.Threading.Tasks.Task>)(rig => { Assert.True(rig.IsConnected); offers++; return System.Threading.Tasks.Task.CompletedTask; }));
+        Call(h, "OfferRecoverySoon", h.Rig);
+        if (!sameRadio) h.Main.RigControl = null;
+        else transport.Fall();
+        Layout.Drain();
+        Assert.Equal(0, offers);
+        if (!sameRadio) { h.Main.RigControl = h.Rig; return; }
+        for (int back = 0; back < 2; back++)
+        {
+            transport.Reconnect();
+            Layout.Drain();
+            Assert.Equal(1, offers);
+            Falls(transport);
+        }
+    });
+
+    /// <summary>Nor is it lost when the radio is back before Home has heard that it went.</summary>
+    [Fact]
+    public void The_offer_is_made_too_when_the_radio_is_back_before_Home_heard_of_the_drop() => RunOnTheAir((h, transport) =>
+    {
+        int offers = 0;
+        Put(h, "_offerRecovery", (Func<FlexBase, System.Threading.Tasks.Task>)(rig => { Assert.True(rig.IsConnected); offers++; return System.Threading.Tasks.Task.CompletedTask; }));
+        Call(h, "OfferRecoverySoon", h.Rig);
+        h.Main.Dispatcher.BeginInvoke(new Action(() => { Assert.Equal(0, offers); transport.Reconnect(); }));
+        transport.Fall();   // its notice comes after both of them
+        Layout.Drain();
+        Assert.Equal(1, offers);
+    });
+
+    /// <summary>The Morse sign for "connected", a second after the connect: not for a radio that has gone in that second.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("drops")]
+    [InlineData("another radio")]
+    public void The_connected_sign_asks_again_when_its_second_is_up(string meanwhile) => RunOnTheAir((h, transport) =>
+    {
+        int signs = 0;
+        var was = ScreenReaderOutput.PlayCwBT;
+        ScreenReaderOutput.PlayCwBT = () => { signs++; return System.Threading.Tasks.Task.CompletedTask; };
+        try
+        {
+            var sign = (System.Threading.Tasks.Task)typeof(MainWindow).GetMethod("PlayConnectedSignSoon", Any)!.Invoke(h.Main, new object[] { h.Rig })!;
+            if (meanwhile == "drops") transport.Fall();
+            else if (meanwhile.Length > 0) h.Main.RigControl = null;
+            Assert.True(sign.Wait(TimeSpan.FromSeconds(10)));
+        }
+        finally { ScreenReaderOutput.PlayCwBT = was; h.Main.RigControl = h.Rig; }
+        Assert.Equal(meanwhile.Length == 0 ? 1 : 0, signs);
+    });
 
     // ── Every reader has been decided ──
 

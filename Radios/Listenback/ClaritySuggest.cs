@@ -236,8 +236,16 @@ public static class ClaritySuggest
             var audio = input.RetainedAudio;
             var solveRender = input.SolveRender ?? input.Render ?? (s => ClarityPeakGuard.RenderClarityOnly(audio, rate, s, low, high));
             var live = input.EffectiveCurrent;
-            ClarityGuardResult GuardOf(ClarityProposal p) => ClarityPeakGuard.Apply(
-                p with { Current = live }, audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
+            // The guard judges the very pair Keep writes: a fullness that is set
+            // already is the operator's own before it is rendered. A brightness
+            // that is set already is known only after its solve, and is put right below.
+            ClarityGuardResult GuardOf(ClarityProposal p)
+            {
+                p = p with { Current = live };
+                var kept = p.WithoutWhatIsSetAlready(live);
+                return ClarityPeakGuard.Apply(kept.ProposesBrightness == p.ProposesBrightness ? kept : p,
+                    audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
+            }
 
             var (context, first) = SolveBrightness(proposal, live.High, solveRender, rate, low, high);
             solved = first.Proposal;
@@ -250,7 +258,11 @@ public static class ClaritySuggest
                     (solved, guard, prediction) = TryLowerTunes(context, first, solved, guard, prediction, GuardOf);
                 else lowerNotTried = context.LowerStops().Any();
             }
-            guard = guard with { Proposal = guard.Proposal.WithoutWhatIsSetAlready(live) };
+            var offer = guard.Proposal.WithoutWhatIsSetAlready(live);
+            // Judged again when the fullness stays, beside a brightness a little
+            // under the one judged. Nothing was reduced then: a brightness once
+            // reduced is never that near the one in use.
+            guard = offer.IsNothing || offer.Proposed.Equals(guard.Proposal.Proposed) ? guard with { Proposal = offer } : GuardOf(offer);
         }
         return new ClaritySuggestResult(true, ClaritySuggestRefusal.None, source, radio, spectrum, proposal, guard)
         {

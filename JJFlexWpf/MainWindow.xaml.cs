@@ -2252,6 +2252,11 @@ public partial class MainWindow : UserControl
         ConfigureVariableControls();
         if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
         if (ReferenceEquals(_connectOwedTo, rig)) RadioArrived(wasOff: true);
+        else if (ReferenceEquals(_recoveryOfferOwedTo, rig))
+        {
+            _recoveryOfferOwedTo = null;
+            OfferRecoverySoon(rig);
+        }
     }
 
     /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
@@ -7217,15 +7222,8 @@ public partial class MainWindow : UserControl
             // settle first eliminates the split. Fire-and-forget — no need
             // to block PowerOn waiting for the prosign to finish.
             // Not for a radio that has gone meanwhile: it says "connected".
-            if (Radios.ScreenReaderOutput.CwNotificationsEnabled && !HomeRadioFell)
-            {
-                _ = System.Threading.Tasks.Task.Run(async () =>
-                {
-                    await System.Threading.Tasks.Task.Delay(1000);
-                    var bt = Radios.ScreenReaderOutput.PlayCwBT;
-                    if (bt != null) await bt.Invoke();
-                });
-            }
+            if (Radios.ScreenReaderOutput.CwNotificationsEnabled && RigControl is { IsConnected: true } arriving)
+                _ = PlayConnectedSignSoon(arriving);
 
             // MultiFlex client connect/disconnect earcons. These bypass the
             // EarconCategory gates (direct chirps), so the #171 transcript
@@ -7310,6 +7308,34 @@ public partial class MainWindow : UserControl
         EndConnectFlowQuiet("power-on complete");
     }
 
+    /// <summary>The connected sign, a second from now; asked again then whether that radio is still the one here and connected (#1619).</summary>
+    private System.Threading.Tasks.Task PlayConnectedSignSoon(FlexBase rig) => System.Threading.Tasks.Task.Run(async () =>
+    {
+        await System.Threading.Tasks.Task.Delay(1000);
+        if (!ReferenceEquals(RigControl, rig) || !rig.IsConnected) return;
+        var bt = Radios.ScreenReaderOutput.PlayCwBT;
+        if (bt != null) await bt.Invoke();
+    });
+
+    /// <summary>The radio that fell between its arrival and the offer to put back what a listen-back left: offered when it is back.</summary>
+    private FlexBase? _recoveryOfferOwedTo;
+
+    /// <summary>For tests: in place of the offer, which opens a window.</summary>
+    private Func<FlexBase, System.Threading.Tasks.Task>? _offerRecovery = null;
+
+    /// <summary>Offer it once the window is free, if that radio is still the one here and connected then (#1619).</summary>
+    private void OfferRecoverySoon(FlexBase rig) => Dispatcher.BeginInvoke(new Action(async () =>
+    {
+        if (!ReferenceEquals(RigControl, rig)) return;
+        if (!rig.IsConnected)
+        {
+            RadioFellFromHome(rig);
+            _recoveryOfferOwedTo = rig;
+            return;
+        }
+        await (_offerRecovery ?? Dialogs.ListenbackRecoveryPrompt.OfferOnConnectAsync)(rig);
+    }));
+
     /// <summary>The radio whose first power-on came after its connection had fallen, and which has had none of <see cref="RadioArrived"/> yet.</summary>
     private FlexBase? _connectOwedTo;
 
@@ -7317,22 +7343,24 @@ public partial class MainWindow : UserControl
     /// What a radio's arrival does beyond setting Home up: the offer to put back
     /// what a listen-back left, the connect tone, and the settings this radio
     /// has for a connect. On a session's first power-on only. A radio whose
-    /// connection had already fallen by then has not arrived: all of it waits for
-    /// <see cref="FallenRadioBack"/>.
+    /// connection has already fallen, whether Home has heard of it yet or not,
+    /// has not arrived: all of it waits for <see cref="FallenRadioBack"/>.
     /// </summary>
     /// <param name="wasOff">The power was off until now: a repeated power-on notice arrives nothing.</param>
     private void RadioArrived(bool wasOff)
     {
-        if (wasOff) _connectOwedTo = null;
-        if (wasOff && HomeRadioFell)
+        if (wasOff) _connectOwedTo = _recoveryOfferOwedTo = null;
+        if (wasOff && RigControl is { IsConnected: false } fallen)
         {
-            _connectOwedTo = RigControl;
+            // Its own notice of the fall may still be on its way here, and the
+            // radio be back before it comes: Home marks the fall now.
+            RadioFellFromHome(fallen);
+            _connectOwedTo = fallen;
             Tracing.TraceLine("MainWindow PowerNowOn: the connection had already fallen; the connect tone and the radio's connect settings wait for it to come back", TraceLevel.Info);
             return;
         }
 
-        if (wasOff && RigControl is { } recoveryRig)
-            Dispatcher.BeginInvoke(new Action(async () => await Dialogs.ListenbackRecoveryPrompt.OfferOnConnectAsync(recoveryRig)));
+        if (wasOff && RigControl is { } arrived) OfferRecoverySoon(arrived);
 
         // Signature connect double-beep — every successful connect path
         // (picker local, picker remote, auto-connect, reconnect) converges on

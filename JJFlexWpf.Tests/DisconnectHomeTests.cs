@@ -97,7 +97,7 @@ public sealed class DisconnectHomeTests
 
     internal static object? Get(Layout h, string field) => typeof(MainWindow).GetField(field, Any)!.GetValue(h.Main);
     internal static void Put(Layout h, string field, object? value) => typeof(MainWindow).GetField(field, Any)!.SetValue(h.Main, value);
-    private static void Call(Layout h, string method, params object[] args) => typeof(MainWindow).GetMethod(method, Any)!.Invoke(h.Main, args);
+    internal static void Call(Layout h, string method, params object[] args) => typeof(MainWindow).GetMethod(method, Any)!.Invoke(h.Main, args);
     private static bool PowerOn(Layout h) => (bool)Get(h, "_radioPowerOn")!;
     private static void RadioIs(Layout h, bool connected) => typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(h.Rig, connected);
 
