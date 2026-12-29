@@ -97,7 +97,7 @@ namespace JJFlexWpf.Dialogs
 
         private readonly SystemWideKeysConfig _config;
         private readonly string _configDirectory;
-        private readonly SystemWideKeySet _loaded;
+        private SystemWideKeySet _loaded;
         private SystemWideKeySet _draft;
 
         private readonly CheckBox _leaderEnabled = new();
@@ -226,8 +226,11 @@ namespace JJFlexWpf.Dialogs
             return button;
         }
 
+        /// <summary>The row's label: the key as it stands here, and that it is off when another program has it (#1598).</summary>
         private string RoleLabel(SystemWideRole role) =>
-            Lexicon.Get("settings.systemwide_keys.role_label",
+            Lexicon.Get(SystemWideKeys.StaysLeft(_draft, role)
+                    ? "settings.systemwide_keys.role_label_left"
+                    : "settings.systemwide_keys.role_label",
                 ("role", SystemWideKeys.RoleName(role)),
                 ("chord", ChordName(_draft.For(role))));
 
@@ -281,7 +284,7 @@ namespace JJFlexWpf.Dialogs
             if (raw == Key.Delete)
             {
                 _capturing = null;
-                _draft = _draft.With(role, WinFormsKeys.None);
+                _draft = _draft.Choose(role, WinFormsKeys.None);
                 RefreshRoleLabel(role);
                 _reports[role].Text = string.Empty;
                 Say(Lexicon.Get("settings.systemwide_keys.removed", ("role", SystemWideKeys.RoleName(role))));
@@ -315,7 +318,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             _capturing = null;
-            _draft = _draft.With(role, chord);
+            _draft = _draft.Choose(role, chord);   // his own, our default included
             RefreshRoleLabel(role);
             string assigned = Lexicon.Get("settings.systemwide_keys.assigned",
                 ("role", SystemWideKeys.RoleName(role)), ("chord", KeyManifest.FormatKey(chord)));
@@ -427,6 +430,7 @@ namespace JJFlexWpf.Dialogs
             };
             foreach (var role in SystemWideKeySet.AllRoles)
             {
+                _draft = _draft.MarkChosen(role, false);   // back to never having chosen
                 RefreshRoleLabel(role);
                 _reports[role].Text = string.Empty;
             }
@@ -471,9 +475,16 @@ namespace JJFlexWpf.Dialogs
             var applied = _config.ToKeySet();
             SystemWideKeys.ApplyChosen(applied);
             _draft = applied;
+            if (saved) _loaded = applied;   // Apply, then back to the keys Settings opened with, is a change too
             foreach (var role in SystemWideKeySet.AllRoles) RefreshRoleLabel(role);
 
-            string outcome = !saved
+            // A key another program has is not in use, whatever was saved.
+            string left = string.Join(", ", SystemWideKeySet.AllRoles
+                .Where(role => applied.IsOn(role) && SystemWideKeys.StaysLeft(applied, role))
+                .Select(SystemWideKeys.RoleName));
+            string outcome = left.Length > 0
+                ? Lexicon.Get(saved ? "settings.systemwide_keys.saved_some_left" : "settings.systemwide_keys.save_failed_some_left", ("roles", left))
+                : !saved
                 ? Lexicon.Get("settings.systemwide_keys.save_failed")
                 : applied.Enabled
                     ? Lexicon.Get("settings.systemwide_keys.saved")

@@ -206,6 +206,25 @@ namespace Radios
             _ => this,
         };
 
+        /// <summary>One bit a role: whose chord the operator chose. Part of the set's equality, so choosing the default again is a change to save.</summary>
+        private int ChosenBits { get; init; }
+
+        /// <summary>
+        /// Whether the operator chose this role's chord, our default included
+        /// (#1598). A default nobody chose is left to a program that already
+        /// has it; one they chose is theirs.
+        /// </summary>
+        public bool IsChosen(SystemWideRole role) => (ChosenBits & (1 << (int)role)) != 0;
+
+        /// <summary><see cref="With"/>, as the operator's own choice. No chord at all is nothing to keep.</summary>
+        public SystemWideKeySet Choose(SystemWideRole role, Keys chord) => With(role, chord).MarkChosen(role, chord != Keys.None);
+
+        /// <summary>The set with this role's chord marked as chosen, or as not.</summary>
+        public SystemWideKeySet MarkChosen(SystemWideRole role, bool chosen) => this with
+        {
+            ChosenBits = chosen ? ChosenBits | (1 << (int)role) : ChosenBits & ~(1 << (int)role),
+        };
+
         /// <summary>The role this chord is assigned to, if any.</summary>
         public SystemWideRole? RoleOf(Keys chord)
         {

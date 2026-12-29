@@ -310,8 +310,8 @@ namespace JJFlexWpf
         /// At start, once: a key still at its default that another program has
         /// already reserved with Windows is left to that program for this run
         /// (#1578; an operator's JAWS start key). A key the operator chose is
-        /// theirs, because the check at choosing told them, so it is not asked
-        /// about. When Windows cannot say, nothing changes. A second copy of
+        /// theirs, our default included (#1598), because the check at choosing
+        /// told them, so it is not asked about. When Windows cannot say, nothing changes. A second copy of
         /// this program takes its keys with a hook, which Windows does not
         /// report, so it never looks like another program here.
         /// </summary>
@@ -322,7 +322,7 @@ namespace JJFlexWpf
             foreach (var role in SystemWideKeySet.AllRoles)
             {
                 var chord = set.For(role);
-                if (chord == WinFormsKeys.None || !set.IsOn(role) || chord != SystemWideKeySet.Defaults.For(role)) continue;
+                if (chord == WinFormsKeys.None || !set.IsOn(role) || !IsUnchosenDefault(set, role)) continue;
 
                 HotkeyOwnershipProbe.Verdict verdict;
                 int error = 0;
@@ -346,14 +346,27 @@ namespace JJFlexWpf
             return WithoutKeysLeftAtStart(set);
         }
 
+        /// <summary>Still at its default, and nobody chose that default on purpose.</summary>
+        private static bool IsUnchosenDefault(SystemWideKeySet set, SystemWideRole role) =>
+            set.For(role) == SystemWideKeySet.Defaults.For(role) && !set.IsChosen(role);
+
+        /// <summary>
+        /// Whether <paramref name="set"/>, put in force now, would leave this
+        /// role's key to the other program that had it at start. Its row and the
+        /// saved sentence then must not say that it works (#1598).
+        /// </summary>
+        internal static bool StaysLeft(SystemWideKeySet set, SystemWideRole role) =>
+            Array.IndexOf(_leftAtStart, role) >= 0 && IsUnchosenDefault(set, role);
+
         /// <summary>
         /// <paramref name="set"/> less any key left at start and still at its
-        /// default: changing another key in Settings must not take it back.
+        /// default: changing another key in Settings must not take it back. One
+        /// the operator has chosen since is theirs.
         /// </summary>
         internal static SystemWideKeySet WithoutKeysLeftAtStart(SystemWideKeySet set)
         {
             foreach (var role in _leftAtStart)
-                if (set.For(role) == SystemWideKeySet.Defaults.For(role))
+                if (StaysLeft(set, role))
                     set = set.With(role, WinFormsKeys.None);
             return set;
         }
@@ -365,7 +378,7 @@ namespace JJFlexWpf
         /// </summary>
         internal static void ApplyChosen(SystemWideKeySet set)
         {
-            _leftToTell = Array.FindAll(_leftToTell, role => set.IsOn(role) && set.For(role) == SystemWideKeySet.Defaults.For(role));
+            _leftToTell = Array.FindAll(_leftToTell, role => set.IsOn(role) && StaysLeft(set, role));
             Apply(WithoutKeysLeftAtStart(set));
         }
 
