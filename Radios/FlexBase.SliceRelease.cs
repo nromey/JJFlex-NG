@@ -13,8 +13,10 @@ public enum SliceReleaseAnswer
     Asked,
     /// <summary>Refused: it would take the transmit slice away in, or just before, an over. Nothing was changed.</summary>
     WhileTransmitting,
-    /// <summary>Refused for another reason. At the press, you are where you were, and so is transmit. Told afterwards, the slice is still there and you are on the one you moved to.</summary>
+    /// <summary>Refused for another reason. Nothing was sent, and the slice is still there.</summary>
     Refused,
+    /// <summary>The removal was sent, and three seconds later the slice was still there. You are on the one you moved to. Told afterwards only.</summary>
+    StillThere,
     /// <summary>
     /// The slice has gone, by our removal: it was sent, and the slice left our
     /// list. The radio's own answer to it is not heard, so this is not that.
@@ -27,6 +29,19 @@ public enum SliceReleaseAnswer
     /// said whenever a slice goes, so a door says nothing. Told afterwards only.
     /// </summary>
     GoneBefore,
+}
+
+/// <summary>What came of asking for a new slice (#1617).</summary>
+public enum SliceCreateAnswer
+{
+    /// <summary>The radio is being asked. Nothing is there yet.</summary>
+    Asked,
+    /// <summary>The radio has all the slices it can have. Only ever at the press.</summary>
+    Full,
+    /// <summary>It could not be asked, or three seconds after it was asked no slice had come.</summary>
+    Failed,
+    /// <summary>The slice is there. Only ever told afterwards, never at the press.</summary>
+    Created,
 }
 
 /// <summary>
@@ -82,8 +97,9 @@ public partial class FlexBase
     /// it, with the slice's letter (#1597). <see cref="SliceReleaseAnswer.Released"/>
     /// when our removal was sent and the slice has left our list,
     /// <see cref="SliceReleaseAnswer.GoneBefore"/> when it went by itself before
-    /// that; otherwise it was refused as the queue ran it, or was still there
-    /// three seconds later. It runs on the command queue's thread, so nothing
+    /// that; otherwise it was refused as the queue ran it, and you are back on
+    /// it unless transmit had moved already (#1617), or it was still there three
+    /// seconds later. It runs on the command queue's thread, so nothing
     /// waits for it. Never told once the connection it was asked on has ended,
     /// even when the same radio is connected again by then.
     /// </param>
@@ -94,7 +110,8 @@ public partial class FlexBase
         lock (mySlices)
         {
             leaving = VFOToSlice(RXVFO);
-            to = mySlices.FirstOrDefault(s => !ReferenceEquals(s, leaving));
+            // Not one that is itself on its way out: quick releases one after another (#1617).
+            to = mySlices.FirstOrDefault(s => !ReferenceEquals(s, leaving) && !_slicesGoing.Contains(s));
         }
         if (leaving == null) return SliceReleaseAnswer.Refused;
         letter = leaving.Letter;
@@ -114,17 +131,105 @@ public partial class FlexBase
         RXVFO = SliceToVFO(to);
         string asked = letter;
         Func<bool> stillUp = ConnectionStillUp();
-        Action<SliceReleaseAnswer>? tell = ended == null ? null : came =>
-        {
-            if (stillUp()) ended(came, asked);
-        };
-        if (RemoveSlice(leaving, move, tell)) return SliceReleaseAnswer.Asked;
+        if (RemoveSlice(leaving, move, Tell)) return SliceReleaseAnswer.Asked;
 
         // Refused after all: you are back where you were, and so is transmit.
         if (!StillOurs(leaving)) return SliceReleaseAnswer.Refused;   // nothing to go back to
         RXVFO = SliceToVFO(leaving);
         if (move != null) TXVFO = SliceToVFO(leaving);
         return SliceReleaseAnswer.Refused;
+
+        void Tell(SliceReleaseAnswer came)
+        {
+            if (!stillUp()) return;
+            // Refused as it ran, so nothing was sent: back to the slice you were
+            // on, unless you have moved since, or transmit had moved to the new
+            // one, where you stay with it.
+            if (came is SliceReleaseAnswer.Refused or SliceReleaseAnswer.WhileTransmitting
+                && move is null or { Refused: true }
+                && StillOurs(leaving) && ReferenceEquals(VFOToSlice(RXVFO), to))
+                RXVFO = SliceToVFO(leaving);
+            ended?.Invoke(came, asked);
+        }
+    }
+
+    /// <summary>
+    /// Ask for a new slice, for the doors an operator uses (#1617). After
+    /// <see cref="SliceCreateAnswer.Asked"/>, <paramref name="ended"/> is told
+    /// once whether it came, on the command queue's thread, so nothing waits for
+    /// it; never once the connection it was asked on has ended.
+    /// </summary>
+    public SliceCreateAnswer CreateSlice(Action<SliceCreateAnswer> ended)
+    {
+        if (theRadio != null && SlicesAreFull) return SliceCreateAnswer.Full;
+        Func<bool> stillUp = ConnectionStillUp();
+        return NewSlice(null, DiagnosticSlicePurpose.None, came =>
+        {
+            if (stillUp()) ended(came ? SliceCreateAnswer.Created : SliceCreateAnswer.Failed);
+        }) ? SliceCreateAnswer.Asked : SliceCreateAnswer.Failed;
+    }
+
+    /// <summary>
+    /// Release every slice of ours but the one you are on, which you stay on.
+    /// If another one transmits, transmit moves to yours first. Refused, with
+    /// nothing changed, when that would take the transmit slice away in or just
+    /// before an over (<see cref="ReleasingExtrasWouldHitTransmit"/>).
+    /// </summary>
+    /// <param name="ended">
+    /// Only if true was returned: told once, when every one of them has been
+    /// answered for (#1617), how many went by our removal and what came of the
+    /// rest: <see cref="SliceReleaseAnswer.Released"/> when there is no rest to
+    /// speak of. On the command queue's thread, so nothing waits for it; never
+    /// once the connection it was asked on has ended.
+    /// </param>
+    /// <returns>Whether any is being released, by this or by a release before it.</returns>
+    public bool ReleaseAllExtraSlices(Action<int, SliceReleaseAnswer>? ended = null)
+    {
+        if (theRadio == null) return false;
+        if (MyNumSlices <= 1) return false;
+
+        // Identity, not position (QB Track J): positions shift as removals
+        // land, so every step below works on Slice objects.
+        Slice? keep = VFOToSlice(RXVFO);
+        if (keep == null) return false;
+
+        // Never in, or just before, an over (#1431): nothing is changed then.
+        if (ReleasingExtrasWouldHitTransmit) return false;
+        Slice? transmits = CanTransmit ? VFOToSlice(TXVFO) : null;
+        TransmitMoveForRelease? move = null;
+        if (CanTransmit && transmits != keep)
+        {
+            if (transmits == null) TXVFO = SliceToVFO(keep);
+            else move = MoveTransmitForRelease(transmits, keep);
+        }
+
+        // One that is going already is answered for by the release that asked.
+        Slice[] extras;
+        lock (mySlices) extras = mySlices.Where(s => s != keep && !_slicesGoing.Contains(s)).ToArray();
+
+        Func<bool> stillUp = ConnectionStillUp();
+        var count = new object();
+        int waiting = extras.Length, gone = 0;
+        var rest = SliceReleaseAnswer.Released;
+        bool asked = false;
+        foreach (Slice s in extras)
+        {
+            if (RemoveSlice(s, s == transmits ? move : null, Count)) asked = true;
+            else Count(SliceReleaseAnswer.Refused);
+        }
+        return asked || extras.Length == 0;
+
+        void Count(SliceReleaseAnswer came)
+        {
+            lock (count)
+            {
+                if (came == SliceReleaseAnswer.Released) gone++;
+                // Of several reasons the transmission is the one said.
+                else if (came != SliceReleaseAnswer.GoneBefore && rest != SliceReleaseAnswer.WhileTransmitting) rest = came;
+                if (--waiting > 0) return;
+            }
+            if (stillUp()) ended?.Invoke(gone, rest);
+        }
     }
 
     /// <summary>
@@ -186,31 +291,25 @@ public partial class FlexBase
     }
 
     /// <summary>
-    /// The queued removal: the same question once more. The door that asked is
-    /// told why, and says it (#1597). Releasing the extras has no such door, and
-    /// has said "released" by now, so there it is said here. A slice that has
-    /// gone already is not one we released.
+    /// The queued removal: the same question once more, and why not, or null
+    /// when it may go. The door that asked is told, and says it (#1597). A slice
+    /// that has gone already is not one we released.
     /// </summary>
-    private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move, Action<SliceReleaseAnswer>? ended)
+    private SliceReleaseAnswer? RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move)
     {
         if (!StillOurs(slice))
         {
             Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " has gone already, nothing sent", System.Diagnostics.TraceLevel.Info);
-            ended?.Invoke(SliceReleaseAnswer.GoneBefore);
-            return true;
+            return SliceReleaseAnswer.GoneBefore;
         }
         if (move is { Refused: true, Keyed: false })
         {
             Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, transmit could not be moved off it", System.Diagnostics.TraceLevel.Info);
-            if (ended != null) ended(SliceReleaseAnswer.Refused);
-            else ScreenReaderOutput.Speak(Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, subject: Speech.SpeechSubject.Split);
-            return true;
+            return SliceReleaseAnswer.Refused;
         }
-        if (move?.Refused != true && !(move != null && TransmittingOrAboutTo) && !ReleaseWouldHitTransmit(slice)) return false;
+        if (move?.Refused != true && !(move != null && TransmittingOrAboutTo) && !ReleaseWouldHitTransmit(slice)) return null;
         Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " was not removed, the radio is transmitting or about to", System.Diagnostics.TraceLevel.Info);
-        if (ended != null) ended(SliceReleaseAnswer.WhileTransmitting);
-        else SayReleaseRefusedWhileTransmitting();
-        return true;
+        return SliceReleaseAnswer.WhileTransmitting;
     }
 
     /// <summary>WORDING PLACEHOLDER: why a slice was not released (#1431).</summary>

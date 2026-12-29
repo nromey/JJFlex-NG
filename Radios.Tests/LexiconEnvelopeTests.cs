@@ -1168,6 +1168,7 @@ namespace Radios.Tests
                 "settings.systemwide_keys.saved_some_left",
                 "settings.systemwide_keys.save_failed_some_left",
                 "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
+                "settings.slice.could_not_create",                   // Junk box batch 40, #1617: a placeholder too
 
                 // #726, the capability gate, 2026-10-17. Classified rather
                 // than frozen because they were written here, not inherited
@@ -5272,7 +5273,10 @@ namespace Radios.Tests
             // cannot_release_only and release_failed, audio.fields.slice_released_one
             // and _many, and audio.fields.release_slice_name with the second pair of
             // slice rows and the button's wrong slice. No user is left.
-            Assert.Equal(2925, unclassified);
+            // Three fewer (2925 to 2922): #1617 retired audio.fields.only_one_slice,
+            // released_extra_one and _many, word for word the settings.slice ones,
+            // when the doors to "Release all extra slices" became one.
+            Assert.Equal(2922, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

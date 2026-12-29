@@ -1463,27 +1463,11 @@ public partial class NativeMenuBar : IDisposable
     private void MenuReleaseExtraSlices()
     {
         if (Rig == null) { SpeakNoRadio(); return; }
-        int before = Rig.MyNumSlices;
-        if (before <= 1) { SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.only_one_active")); return; }
-        if (Rig.ReleasingExtrasWouldHitTransmit)
-        {
-            SpeakAfterMenuClose(Radios.FlexBase.ReleaseWhileTransmittingRefusal, Radios.VerbosityLevel.Critical,
-                subject: Radios.Speech.SpeechSubject.Split);
-            return;
-        }
-        bool wasSplit = Rig.IsSplit;
-        if (Rig.ReleaseAllExtraSlices())
-        {
-            EarconPlayer.MuteAllOnTone();
-            int removed = before - 1;
-            string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
-            SpeakAfterMenuClose(SliceSentence.Released(Rig, removed == 1
-                ? Radios.Lexicon.Get("settings.slice.released_extras_one",
-                    ("removed", removed), ("keptLetter", keptLetter))
-                : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                    ("removed", removed), ("keptLetter", keptLetter)), wasSplit));
-        }
+        SliceDoors.ReleaseExtras(Rig, SaySliceDoorAfterMenuClose);
     }
+
+    private void SaySliceDoorAfterMenuClose(SliceDoors.Answer said) =>
+        SpeakAfterMenuClose(said.Text, said.Level, said.Later, said.Subject);
 
     private void MenuTogglePcAudio()
     {
@@ -2644,12 +2628,9 @@ public partial class NativeMenuBar : IDisposable
             AddWired(selSub, "New Slice", () =>
             {
                 if (Rig == null) { SpeakNoRadio(); return; }
-                int countBefore = Rig.MyNumSlices;
-                if (Rig.NewSlice())
-                    SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.created",
-                        ("count", countBefore + 1)));
-                else
-                    SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.cannot_create_maximum"));
+                SliceDoors.Create(Rig, SaySliceDoorAfterMenuClose,
+                    created: n => Radios.Lexicon.Get("settings.slice.created", ("count", n)),
+                    full: Radios.Lexicon.Get("settings.slice.cannot_create_maximum"), Radios.VerbosityLevel.Terse);
             });
 
             // Release Slice (only when WE have more than one slice — another

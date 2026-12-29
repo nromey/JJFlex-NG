@@ -519,7 +519,6 @@ audio.fields.noise_profiles_name	4b6b91d069838b82
 audio.fields.nr_filter	94e327d4b1bb6bfe
 audio.fields.nr_filter_spoken	48e1a3bb11007c4e
 audio.fields.nr_level	491a77dcce79c6b9
-audio.fields.only_one_slice	7ea22620122c5978
 audio.fields.pan	ed2c66591c58d48e
 audio.fields.pc_neural_nr	5f5ae23e17115fd7
 audio.fields.pc_neural_nr_off	b6ca02efd5dce741
@@ -545,8 +544,6 @@ audio.fields.processor_normal	9a27adafe8f638c8
 audio.fields.release_all_button	9e6a14a2275d2557
 audio.fields.release_all_help	45cb4da8e6e0d935
 audio.fields.release_slice_button	0576e0e0aed2c8f0
-audio.fields.released_extra_many	35d060ef9a2fef5c
-audio.fields.released_extra_one	d6d6cfb73d65ec03
 audio.fields.rf_gain	07b07b96d880354c
 audio.fields.rx_antenna	77cd67ddb7c171d1
 audio.fields.rx_filter_width_name	21f94a0320b0c116

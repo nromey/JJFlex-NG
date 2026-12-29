@@ -1423,6 +1423,8 @@
   "settings.slice.census_chatty_one": "{used} slice out of {total} used",
   "settings.slice.census_terse_many": "{used} out of {total} slices",
   "settings.slice.census_terse_one": "{used} out of {total} slice",
+  "_note_1617_could_not_create": "WORDING PLACEHOLDER (junk box #1617). Said at every door that creates a slice (Home's Create Slice button, New Slice on the Slice menu, the period key) when the radio could not be asked, or when three seconds after it was asked no new slice had come. There is no slice, so no letter to name. A radio with no slice left has its own sentences, max_reached and cannot_create_maximum. For Codex to word.",
+  "settings.slice.could_not_create": {"text": "WORDING PLACEHOLDER: Could not create a slice", "delivery": null},
   "settings.slice.created": "Slice created, {count} active",
   "settings.slice.freq_suffix": ", {freq} {mode}",
   "settings.slice.in_use_by_another": "Slice {letter} is in use by another station.",
