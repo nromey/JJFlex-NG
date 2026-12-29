@@ -70,8 +70,12 @@ one group takes much longer than the rest, split it in two.
 ## What it holds a run to
 
 - Every test method has results for exactly as many tests as the assembly lists
-  for it. The rows of a theory that are found only while it runs are one listed
-  test.
+  for it, and no more results than that. A theory whose rows hold objects or
+  code is listed as one test however many rows it has, so a missing row would
+  pass unseen: with more than one result it is refused. Let each row be a plain
+  value, such as a name, and have the test look its data up by that. When the
+  code that makes a theory's rows fails, the theory is listed as one test and
+  that test fails.
 - The results file itself says that the run was finished, and its total is the
   number of results in it.
 - No result is there twice.

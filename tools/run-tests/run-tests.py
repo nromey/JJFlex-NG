@@ -361,6 +361,7 @@ class Outcome:
         self.passed = self.ran = self.answered = 0  # listed tests that ran; that ran or were skipped
         self.skipped = []  # names
         self.executions = []  # (execution id, name) of each result
+        self.results = collections.Counter()  # how many of them each method has
         self.seconds = 0.0
         self.times = {}  # seconds in each test
 
@@ -378,6 +379,7 @@ def read_results(path, outcome):
         name, verdict = r.get("testName"), r.get("outcome")
         answered.add(r.get("testId"))
         outcome.executions.append((r.get("executionId"), name))
+        outcome.results[methods.get(r.get("testId"))] += 1
         if verdict != "NotExecuted":
             ran.add(r.get("testId"))
             outcome.times[name] = max(outcome.times.get(name, 0), seconds(r.get("duration")))
@@ -390,8 +392,8 @@ def read_results(path, outcome):
             stack = r.find("%sOutput/%sErrorInfo/%sStackTrace" % (ns, ns, ns))
             outcome.failures.append((name, (message.text or "") if message is not None else verdict,
                                      (stack.text or "") if stack is not None else ""))
-    # A theory whose rows cannot be listed is one listed test with several
-    # results under one id, so ids are what the listing can be held to.
+    # A theory whose rows cannot be listed is one listed test with several results
+    # under one id. So the ids are held to the listing, and the results as well.
     outcome.ran, outcome.answered = len(ran), len(answered)
     summary = root.find(ns + "ResultSummary")
     counters = summary.find(ns + "Counters") if summary is not None else None
@@ -448,6 +450,10 @@ def run_group(group, dll, counts, results, minutes, may_skip):
     for m in sorted(set(listed) | set(answered)):
         if answered[m] != listed.get(m, 0):
             outcome.problems.append("%s: %s listed, %d with a result" % (m, plural(listed.get(m, 0), "test"), answered[m]))
+        elif outcome.results[m] > answered[m]:
+            outcome.problems.append("%s: %s listed, and %d results. Its rows are found only while it runs, so nobody would "
+                                    "notice a missing one. Let each row be a plain value, such as a name the test looks "
+                                    "its data up by" % (m, plural(listed[m], "test"), outcome.results[m]))
     if code != 0 and not outcome.failures and not outcome.problems:
         outcome.problems.append("every test in it passed but its process ended with code %d" % code)
     return outcome

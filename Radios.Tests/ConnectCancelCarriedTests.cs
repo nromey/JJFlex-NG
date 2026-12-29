@@ -396,14 +396,17 @@ namespace Radios.Tests
             Assert.Single(_spoken);
         }
 
-        public static IEnumerable<object[]> NotHomesFloor() => new[]
+        /// <summary>By name, so that every row is listed before a run: a floor cannot be.</summary>
+        private static Dictionary<string, CarriedLanding.Floor> OtherFloors() => new()
         {
-            new object[] { HomesFloor with { HomeWelcomed = false } },
-            new object[] { HomesFloor with { FlowOpen = true } },
-            new object[] { HomesFloor with { NoticeUp = true } },
-            new object[] { HomesFloor with { Foreground = CarriedLanding.Front.AnotherOwnWindow } },
-            new object[] { HomesFloor with { Foreground = CarriedLanding.Front.Elsewhere } },
+            { "Home not welcomed yet", HomesFloor with { HomeWelcomed = false } },
+            { "the connect flow open", HomesFloor with { FlowOpen = true } },
+            { "a notice up", HomesFloor with { NoticeUp = true } },
+            { "another window of ours in front", HomesFloor with { Foreground = CarriedLanding.Front.AnotherOwnWindow } },
+            { "another program in front", HomesFloor with { Foreground = CarriedLanding.Front.Elsewhere } },
         };
+
+        public static IEnumerable<object[]> NotHomesFloor() => OtherFloors().Keys.Select(who => new object[] { who });
 
         /// <summary>Codex's recheck of 6b6098303: after a late Escape on a slow
         /// Start, the operator Alt+Tabs to another program while the attempt
@@ -803,8 +806,9 @@ namespace Radios.Tests
 
         [Theory]
         [MemberData(nameof(NotHomesFloor))]
-        public void It_waits_while_anything_else_has_the_floor_and_moves_no_focus(CarriedLanding.Floor floor)
+        public void It_waits_while_anything_else_has_the_floor_and_moves_no_focus(string who)
         {
+            CarriedLanding.Floor floor = OtherFloors()[who];
             var b = New();
             CancelledAndGone(b);
             bool moved = false;

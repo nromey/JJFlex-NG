@@ -97,21 +97,17 @@ namespace Radios.Tests
             public void Dispose() { _rig.theRadio = null; _rig.Dispose(); }
         }
 
-        public static IEnumerable<object[]> Dials() => new[]
-        {
-            // A forwarded radio under Tier 1: the forwarded ports.
-            new object[] { SmartLinkConnectionMode.ManualPortForwardOnly, RadioConnectionPreference.Auto,
-                new AdvertisedPorts(4994, 4993, false, -1, -1, false), SmartLinkMethod.ManualPorts },
-            // Hole punch always under Tier 3: a punch.
-            new object[] { SmartLinkConnectionMode.AutomaticHolePunch, RadioConnectionPreference.HolePunch,
-                new AdvertisedPorts(4994, 4993, false, -1, -1, false), SmartLinkMethod.HolePunch },
-        };
-
+        // The ports the radio advertises are written here and not in the rows: a row
+        // holding them could not be listed before a run.
         [Theory]
-        [MemberData(nameof(Dials))]
+        // A forwarded radio under Tier 1: the forwarded ports.
+        [InlineData(SmartLinkConnectionMode.ManualPortForwardOnly, RadioConnectionPreference.Auto, SmartLinkMethod.ManualPorts)]
+        // Hole punch always under Tier 3: a punch.
+        [InlineData(SmartLinkConnectionMode.AutomaticHolePunch, RadioConnectionPreference.HolePunch, SmartLinkMethod.HolePunch)]
         public void A_handle_followed_by_a_failed_open_is_never_described_as_opened_or_in_use(
-            SmartLinkConnectionMode tier, RadioConnectionPreference choice, AdvertisedPorts advertised, SmartLinkMethod expected)
+            SmartLinkConnectionMode tier, RadioConnectionPreference choice, SmartLinkMethod expected)
         {
+            var advertised = new AdvertisedPorts(4994, 4993, false, -1, -1, false);
             var (rig, wan, owner) = Setup(tier);
             string serial = Serial();
             var radio = WanRadio(serial, advertised);
