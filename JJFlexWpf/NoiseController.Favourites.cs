@@ -536,7 +536,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var list = StepList();
-            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _stepIndex = -1; return; } // taken out: the next press goes on from the arrows' engine
+            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _stepIndex = gone.From is { } stay ? PlaceOf(stay, list) : -1; return; } // taken out: the next press goes on from where it was
             if (list.Count == 0) return;
             DropWaitingPress(DenoiseDirection.Receive);
             if (Favourites.Count == 0 && !_toldNoFavourites)

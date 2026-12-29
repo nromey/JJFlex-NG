@@ -1046,7 +1046,7 @@ namespace JJFlexWpf
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             using var oneUtterance = OneUtterance();
             var list = TransmitStepList();
-            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _txStepIndex = -1; return; }
+            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _txStepIndex = gone.From is { } stay ? PlaceOf(stay, list) : -1; return; }
             if (list.Count == 0 || _txChain() is not { } chain) return;
             DropWaitingPress(DenoiseDirection.Transmit);
             if (Favourites.Count == 0 && !_toldNoFavourites)

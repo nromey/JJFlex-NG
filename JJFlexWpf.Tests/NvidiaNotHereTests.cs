@@ -634,6 +634,35 @@ public sealed class NvidiaNotHereTests : IDisposable
         Assert.Equal((true, "nnr"), (h.R.On(transmit), h.R.Chosen(transmit)));
     }
 
+    /// <summary>Two favourites of one engine: the press after a dropped one goes on from the one in use, not from that engine's first.</summary>
+    [Theory]
+    [InlineData(false, +1)]
+    [InlineData(true, +1)]
+    [InlineData(false, -1)]
+    [InlineData(true, -1)]
+    public void After_a_dropped_step_the_next_goes_on_from_the_model_in_use(bool transmit, int way)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        var noise = h.R.F.Noise;
+        var direction = transmit ? DenoiseDirection.Transmit : DenoiseDirection.Receive;
+        void Go() { if (transmit) noise.TransmitStep(way, "home"); else noise.Step(way, "home"); }
+        var ids = way > 0 ? new[] { ("nnr", "standard"), ("nnr", "premium"), (Id, null), (Before, null) }
+            : new (string, string?)[] { (Before, null), ("nnr", "standard"), (Id, null), ("nnr", "premium") };
+        foreach (var (id, model) in ids) h.R.F.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = id, Model = model });
+        noise.BeginSession();
+        if (transmit) noise.SwitchLayerDirection();
+        if (way > 0) Go();
+        Go();
+        Assert.Equal("premium", noise.CurrentModel("nnr", direction));
+        Go();
+        h.R.F.Config.NoiseFavourites.RemoveAt(2);
+        h.LookEnds();
+        Assert.Equal(("nnr", "premium"), (h.R.Chosen(transmit), noise.CurrentModel("nnr", direction)));
+        Go();
+        if (way > 0) Assert.Equal(Before, h.R.Chosen(transmit));
+        else Assert.Equal(("nnr", "standard"), (h.R.Chosen(transmit), noise.CurrentModel("nnr", direction)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
