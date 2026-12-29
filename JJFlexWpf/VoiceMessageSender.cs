@@ -358,6 +358,7 @@ internal static class VoiceMessageSender
         // by hand. Resolved per call — the controller is recreated on operator
         // switch and nulled on power-off.
         PttSafetyController? ptt = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke();
+        if (RefuseOverAnotherStation(rig, ptt)) return;   // #1590
         // Repair round 1: with no controller the radio's judge is asked itself, never skipped.
         if (ZeroPowerDoors.TransmitRulesRefusalAt(ptt, rig) is { } rulesRefusal)
         {
@@ -590,6 +591,12 @@ internal static class VoiceMessageSender
         if (TuneDoors.Up(rig))
         {
             RefuseUnderTune(info);
+            return;
+        }
+        // Another station came up during the decode or the notice (#1590).
+        if (RefuseOverAnotherStation(rig, Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke()))
+        {
+            KeepPausedPlace(info);
             return;
         }
         if (ZeroPowerDoors.RefuseKeyWhileCheckHolds(rig, "a send"))
@@ -901,6 +908,40 @@ internal static class VoiceMessageSender
             joinInstead: () => _ = RecorderControls.StartSliceOnAirAsync(rig, target));
     }
 
+    /// <summary>
+    /// A recorded message while ANOTHER STATION on this radio is transmitting
+    /// (#1590, ruled by Noel 2026-12-28, night question J34): refused, with the
+    /// sentence and tone push to talk has there. True when refused. The one
+    /// place every road that starts a recording on the air asks: a message key,
+    /// a computer recording, a slice recording under the box, and any of them
+    /// carrying on after a pause. Each asks at its door, before anything is
+    /// changed on the radio, and again at its last step before the key.
+    /// </summary>
+    /// <remarks>
+    /// The radio's transmit report follows ANY station's interlock, so without
+    /// this the send took their transmission for one the operator holds and
+    /// joined it: the recording ran, reached nobody, and was said as sent.
+    /// The radio names the other station a moment after its interlock moves; a
+    /// press inside that gap is not caught here.
+    /// </remarks>
+    private static bool RefuseOverAnotherStation(FlexBase rig, PttSafetyController? ptt)
+    {
+        if (ptt != null) return ptt.RefuseWhileAnotherStationTransmits("a recorded message");
+        // No controller, so nobody to say it for us: asked all the same, never skipped.
+        try { if (!rig.ReadTuneStanding().AnotherStationTransmitting) return false; }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("VoiceMessageSender: another station's transmission: " + ex.Message, TraceLevel.Warning);
+            return false;   // unread is never a refusal, as for push to talk
+        }
+        Tracing.TraceLine("VoiceMessageSender: a recorded message refused: another station is transmitting on this radio",
+            TraceLevel.Warning);
+        EarconPlayer.Warning2Beep();
+        ScreenReaderOutput.Speak(Lexicon.Get("audio.ptt.another_station_transmitting"),
+            SpeechIntent.Interrupt, VerbosityLevel.Critical, subject: SpeechSubject.MessageKey);
+        return true;
+    }
+
     /// <summary>The licence lockout and the hold after a reflected-power cut, for a send that may key.</summary>
     private static bool Admitted(FlexBase rig, PttSafetyController? ptt, SendInfo info, SendRoute route)
     {
@@ -911,6 +952,8 @@ internal static class VoiceMessageSender
             TuneDoors.RefuseSend();
             return false;
         }
+        // Whatever the route: another station's transmission is not one to join (#1590).
+        if (RefuseOverAnotherStation(rig, ptt)) return false;
         // Repair round 1: with no controller the radio's judge is asked itself, never skipped.
         if (ZeroPowerDoors.TransmitRulesRefusalAt(ptt, rig) is { } rulesRefusal)
         {
@@ -1087,6 +1130,14 @@ internal static class VoiceMessageSender
             // A tune came up while we waited: nothing to join (#860).
             pause.Dispose();
             RefuseUnderTune(info);
+            return false;
+        }
+        // Another station came up while we waited (#1590): not the operator's
+        // transmission, so nothing to join either.
+        if (RefuseOverAnotherStation(rig, ptt))
+        {
+            pause.Dispose();
+            KeepPausedPlace(info);
             return false;
         }
         if (OperatorHolds(rig, ptt) || rig.Transmit)
@@ -1494,6 +1545,9 @@ internal static class VoiceMessageSender
             TuneDoors.RefuseSend();
             return;
         }
+        PttSafetyController? ptt = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke();
+        // The same while another station transmits (#1590): it stays paused.
+        if (RefuseOverAnotherStation(rig, ptt)) return;
 
         SendRoute route = RouteFor(rig);
         ResumeWay way = SendSession.ResumeAs(info.Kind == SendKind.VoiceMessage, route);
@@ -1505,7 +1559,6 @@ internal static class VoiceMessageSender
             return;
         }
 
-        PttSafetyController? ptt = Dialogs.AudioWorkshopDialog.PttControllerSource?.Invoke();
         // Repair round 1: with no controller the radio's judge is asked itself, never skipped.
         if (ZeroPowerDoors.TransmitRulesRefusalAt(ptt, rig) is { } rulesRefusal)
         {
