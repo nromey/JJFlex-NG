@@ -326,7 +326,7 @@ namespace JJFlexWpf
                 Math.Clamp(level, FlexBase.EqLevelMin, FlexBase.EqLevelMax), source);
         }
 
-        private void PlaceRadioEqualizerBand(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings before, int band, int next, string source)
+        private void PlaceRadioEqualizerBand(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings before, int band, int next, string source, string? which = null)
         {
             int was = FlexBase.GetEqBand(before, band);
             var want = CopyRadioEq(before);
@@ -334,7 +334,7 @@ namespace JJFlexWpf
             if (!WriteRadioEq(r, side, before, want, source)) return;
             NoiseSettingsJournal.Record(NoiseJournalKind.Lever, RadioEqJournalSource(side, source), "radio-equalizer",
                 FlexBase.EqBandHz[band].ToString(CultureInfo.InvariantCulture), was.ToString(CultureInfo.InvariantCulture), next.ToString(CultureInfo.InvariantCulture));
-            Say(RadioBandSentence(want, band), RadioEqSubject(side));
+            Say(WithWhich(RadioBandSentence(want, band), which), RadioEqSubject(side));
         }
 
         /// <summary>The add-band and remove-band keys while the radio's equaliser is under the arrows: its bands are fixed.</summary>

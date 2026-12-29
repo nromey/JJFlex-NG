@@ -712,16 +712,9 @@ public partial class ScreenFieldsPanel : UserControl
         _createSliceButton.Click += (s, e) =>
         {
             if (_rig == null) return;
-            bool ok = _rig.NewSlice();
-            if (ok)
-            {
-                int n = _rig.MyNumSlices;
-                ScreenReaderOutput.Speak(Lexicon.Get(
-                    n == 1 ? "audio.fields.slice_created_one" : "audio.fields.slice_created_many",
-                    ("n", n)), VerbosityLevel.Terse);
-            }
-            else
-                ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.max_slices"), VerbosityLevel.Terse);
+            SliceDoors.Create(_rig, said => ScreenReaderOutput.Speak(said.Text, said.Level),
+                created: n => Lexicon.Get(n == 1 ? "audio.fields.slice_created_one" : "audio.fields.slice_created_many", ("n", n)),
+                full: Lexicon.Get("audio.fields.max_slices"), VerbosityLevel.Terse);
         };
         AudioContent.Children.Add(_createSliceButton);
 
@@ -803,29 +796,7 @@ public partial class ScreenFieldsPanel : UserControl
         releaseAllButton.Click += (s, e) =>
         {
             if (_rig == null) return;
-            int before = _rig.MyNumSlices;
-            if (before <= 1)
-            {
-                ScreenReaderOutput.Speak(Lexicon.Get("audio.fields.only_one_slice"), VerbosityLevel.Terse);
-                return;
-            }
-            if (_rig.ReleasingExtrasWouldHitTransmit)
-            {
-                FlexBase.SayReleaseRefusedWhileTransmitting();
-                return;
-            }
-            bool wasSplit = _rig.IsSplit;
-            if (_rig.ReleaseAllExtraSlices())
-            {
-                EarconPlayer.MuteAllOnTone();
-                int removed = before - 1;
-                string keptLetter = _rig.VFOToLetter(_rig.RXVFO);
-                ScreenReaderOutput.Speak(
-                    SliceSentence.Released(_rig, Lexicon.Get(
-                        removed == 1 ? "audio.fields.released_extra_one" : "audio.fields.released_extra_many",
-                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
-                    VerbosityLevel.Terse);
-            }
+            SliceDoors.ReleaseExtras(_rig, said => ScreenReaderOutput.Speak(said.Text, said.Level, subject: said.Subject));
         };
         AudioContent.Children.Add(releaseAllButton);
 

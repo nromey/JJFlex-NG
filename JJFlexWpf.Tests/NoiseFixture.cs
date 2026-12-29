@@ -96,17 +96,19 @@ internal sealed class NoiseFixture : IDisposable
         public void Clear() { Said.Clear(); SaidAfter.Clear(); }
     }
 
+    /// <summary>Its own lock: the first look at the computer's cards asks from a thread of its own, as the shipped timers may be asked.</summary>
     internal sealed class Scheduler : INoiseScheduler
     {
         private readonly List<(Action Action, Handle Handle)> _queue = new();
         private sealed class Handle : IDisposable { public bool Cancelled; public void Dispose() => Cancelled = true; }
-        public IDisposable After(TimeSpan delay, Action action) { var h = new Handle(); _queue.Add((action, h)); Delays.Add(delay); return h; }
+        public IDisposable After(TimeSpan delay, Action action) { var h = new Handle(); lock (_queue) { _queue.Add((action, h)); Delays.Add(delay); } return h; }
         /// <summary>Every delay asked for, in order: the hand-cranked queue runs at <see cref="RunAll"/> whatever the delay, so a test that cares about one reads it here.</summary>
         public List<TimeSpan> Delays { get; } = new();
-        public int Pending => _queue.Count(q => !q.Handle.Cancelled);
+        public int Pending { get { lock (_queue) return _queue.Count(q => !q.Handle.Cancelled); } }
         public void RunAll()
         {
-            var now = _queue.ToList(); _queue.Clear();
+            (Action Action, Handle Handle)[] now;
+            lock (_queue) { now = _queue.ToArray(); _queue.Clear(); }
             foreach (var (action, handle) in now) if (!handle.Cancelled) action();
         }
     }
@@ -226,6 +228,8 @@ internal sealed class NoiseFixture : IDisposable
         // picture now holds the transmit gate, and another test class changing
         // TxAudioConditioning's statics must not make a receive Escape see a change).
         Noise.TransmitGate = new TransmitNoiseSurfaceTests.FakeGate();
+        // The operator's own defaults stay in this fixture's settings, never the file.
+        Noise.KeepOwnDefault = change => { change(Config); return true; };
     }
 
     /// <summary>

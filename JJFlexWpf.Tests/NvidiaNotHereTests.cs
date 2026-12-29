@@ -544,6 +544,20 @@ public sealed class NvidiaNotHereTests : IDisposable
         Assert.DoesNotContain(r.Said, s => s.StartsWith(Name(transmit), StringComparison.Ordinal) && s != Lexicon.Get("audio.noise_surface.off", ("engine", Name(transmit))));
     }
 
+    /// <summary>The look asks the pretend clock from its own thread while the test runs it: nothing asked for may be lost or half there.</summary>
+    [Fact]
+    public void The_pretend_clock_loses_nothing_asked_for_from_another_thread()
+    {
+        const int asked = 200_000;
+        var clock = new NoiseFixture.Scheduler();
+        int ran = 0;
+        var other = new Thread(() => { for (int i = 0; i < asked; i++) clock.After(TimeSpan.Zero, () => ran++); });
+        other.Start();
+        while (!other.Join(0)) clock.RunAll();
+        clock.RunAll();
+        Assert.Equal(asked, ran);
+    }
+
     /// <summary>A press in the other direction is another matter, and so is one that points the arrows somewhere else.</summary>
     [Theory]
     [InlineData(false)]

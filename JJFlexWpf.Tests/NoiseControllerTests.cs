@@ -1629,15 +1629,18 @@ public sealed class NoiseControllerTests
     }
 
     /// <summary>
-    /// Codex's probe, kept: the RNNoise starting point says DeepFilterNet3 cannot
-    /// run here. That is a fact it states, so once DeepFilterNet3 can run (its
+    /// Codex's probe, kept: the RNNoise starting point says NNR and DeepFilterNet3
+    /// cannot run here. That is a fact it states, so once either can run (its
     /// files repaired) the sentence is retired and not rescued.
     /// </summary>
-    [Fact]
-    public void The_RNNoise_fallback_sentence_records_the_engine_it_says_cannot_run()
+    [Theory]
+    [InlineData("nnr")]
+    [InlineData("deepfilternet3")]
+    public void The_RNNoise_fallback_sentence_records_the_engines_it_says_cannot_run(string repaired)
     {
         using var f = new NoiseFixture();
         f.Radio.Mode = "CW"; f.Noise.Attach("CW"); f.Noise.Toggle("rnnoise", "test");
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
         f.Unavailable["deepfilternet3"] = Unavailability.LibraryMissing;
         var speaker = new SilentArbiterSpeaker();
         typeof(NoiseController).GetField("_speaker", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(f.Noise, speaker);
@@ -1645,11 +1648,11 @@ public sealed class NoiseControllerTests
         {
             speaker.ModeWord("USB"); Mode(f, "USB");
             string old = speaker.Calls.Last().Text;
-            Assert.Contains("DeepFilterNet3 cannot run here", old);
-            f.Unavailable.Remove("deepfilternet3");                 // its files repaired; no slot setting changed
+            Assert.Contains("NNR and DeepFilterNet3 cannot run here", old);
+            f.Unavailable.Remove(repaired);                 // its files repaired; no slot setting changed
             f.Noise.Toggle("radio_nrl", "test");
             bool rescued = System.Threading.SpinWait.SpinUntil(() => speaker.Calls.Any(c => c.Text == old && c.Salvaged), 2500);
-            Assert.False(rescued, "the fallback still says DeepFilterNet3 cannot run after it can: " + old);
+            Assert.False(rescued, "the fallback still says an engine cannot run after it can: " + old);
         }
         finally { speaker.Dispose(); }
     }
@@ -1864,7 +1867,7 @@ public sealed class NoiseControllerTests
     // ── Repair round 1, B2 (Codex's probes, kept): a queued mode sentence is retired when anything it states becomes false ──
 
     /// <summary>
-    /// The first voice visit's sentence names DeepFilterNet3's limit. Changing the
+    /// The first voice visit's sentence names NNR's depth (#1604). Changing the
     /// limit before it was heard retired only on a model change, so the old
     /// "limit at 9 decibels" was rescued after the new value. Now any fact it
     /// states that changes retires it, before the change's own answer.
@@ -1877,12 +1880,12 @@ public sealed class NoiseControllerTests
         f.Noise.Toggle("rnnoise", "test");
         Mode(f, "USB");
         string old = f.Spoken.Last;
-        Assert.Contains("limit at", old);
-        var limit = f.Noise.Levers("deepfilternet3", true).Single(l => l.Key == "attenuation_limit_db");
-        double before = f.Pipeline.NeuralSlot.GetSetting("deepfilternet3", "attenuation_limit_db").Number;
+        Assert.Contains("depth at", old);
+        var limit = f.Noise.Levers("nnr", true).Single(l => l.Key == "mask_floor_db");
+        double before = f.Pipeline.NeuralSlot.GetSetting("nnr", "mask_floor_db").Number;
         int answer = f.Spoken.Said.Count;
         f.Noise.Adjust(limit, 1, "test");
-        Assert.NotEqual(before, f.Pipeline.NeuralSlot.GetSetting("deepfilternet3", "attenuation_limit_db").Number);
+        Assert.NotEqual(before, f.Pipeline.NeuralSlot.GetSetting("nnr", "mask_floor_db").Number);
         Assert.True(f.Spoken.Said.Count > answer);
         Assert.Contains(f.Spoken.Retired.Select((r, i) => (r, i)), x => x.r.Subject == SpeechSubject.NoiseModeStart && f.Spoken.RetiredAt[x.i] == answer);
     }
@@ -1899,8 +1902,8 @@ public sealed class NoiseControllerTests
         {
             speaker.ModeWord("USB"); Mode(f, "USB");
             string old = speaker.Calls.Last().Text;
-            Assert.Contains("limit at", old);
-            var limit = f.Noise.Levers("deepfilternet3", true).Single(l => l.Key == "attenuation_limit_db");
+            Assert.Contains("depth at", old);
+            var limit = f.Noise.Levers("nnr", true).Single(l => l.Key == "mask_floor_db");
             f.Noise.Adjust(limit, 1, "test");
             bool rescued = System.Threading.SpinWait.SpinUntil(() => speaker.Calls.Any(c => c.Text == old && c.Salvaged), 2500);
             Assert.False(rescued, "the old starting point was rescued after the limit changed: " + old);

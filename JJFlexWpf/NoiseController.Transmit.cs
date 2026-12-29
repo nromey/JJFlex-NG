@@ -747,7 +747,7 @@ namespace JJFlexWpf
         //  Levers (the lever carries its direction; Levers.cs routes here)
         // ────────────────────────────────────────────────────────────────
 
-        private void MoveTransmit(NoiseLever lever, DenoiseEngineEntry e, string source, Func<EngineSettingValue, EngineSettingValue?> to, int direction)
+        private void MoveTransmit(NoiseLever lever, DenoiseEngineEntry e, string source, Func<EngineSettingValue, EngineSettingValue?> to, int direction, string? which)
         {
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             if (!OffersTransmit(e) || _txChain() is null)
@@ -771,7 +771,7 @@ namespace JJFlexWpf
             }
             // A value held for the unkey is not yet what the getters read: say the
             // value asked for, then that it waits (repair round 1, part 2).
-            SpeakTransmitLever(lever, e, result.Timing == TxChangeTiming.AtUnkey ? HeldValueText(lever, after.Value) : null);
+            SpeakTransmitLever(lever, e, result.Timing == TxChangeTiming.AtUnkey ? HeldValueText(lever, after.Value) : null, which);
             SayAtUnkey(result);
         }
 
@@ -818,7 +818,7 @@ namespace JJFlexWpf
             }
         }
 
-        private void SpeakTransmitLever(NoiseLever lever, DenoiseEngineEntry e, string? heldValue = null)
+        private void SpeakTransmitLever(NoiseLever lever, DenoiseEngineEntry e, string? heldValue = null, string? which = null)
         {
             string name = TxName(e.Id), leverName = LeverName(lever), value = heldValue ?? ValueText(lever);
             bool on = TransmitIsOn(e.Id);
@@ -834,7 +834,7 @@ namespace JJFlexWpf
             if (lever.Key == "model") key = on ? "audio.noise_surface.tx.lever_model" : "audio.noise_surface.lever_choice_off";
             else if (lever.Descriptor is { Kind: EngineSettingKind.Choice }) key = on ? "audio.noise_surface.lever_choice" : "audio.noise_surface.lever_choice_off";
             else key = on ? "audio.noise_surface.lever" : "audio.noise_surface.lever_off";
-            Say(L(key, ("engine", name), ("lever", leverName), ("lever_lower", LeverAfterEngine(Lexicon.Get(e.LabelKey), leverName)), ("value", value)), SpeechSubject.TransmitNoiseLevel);
+            Say(WithWhich(L(key, ("engine", name), ("lever", leverName), ("lever_lower", LeverAfterEngine(Lexicon.Get(e.LabelKey), leverName)), ("value", value)), which), SpeechSubject.TransmitNoiseLevel);
         }
 
         /// <summary>Whether an engine's Advanced levers are revealed in a direction (remembered per engine and direction).</summary>

@@ -539,6 +539,45 @@ public sealed class ClaritySuggestTests
         return directory;
     }
 
+    /// <summary>
+    /// One band is set already, within a point of its offer, and the other is
+    /// still offered: the guard has rendered the pair that Keep writes, the
+    /// operator's own band beside the offered one (#1566). This render goes
+    /// over full scale for that pair alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_guard_judges_the_pair_that_Keep_writes(bool fullnessIsSet)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, presenceDb: -20, fullnessDb: -8, pcChain: PcChain("off"));
+            var voice = Voice();
+            var off = ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false));
+            float[] Solve(ClaritySettings s) => Tones(48000, 2, (800, 0.1), (2000, 0.01 + 0.4 * ClarityLiftModel.Weight(s.High)), (2500, 0.01 + 0.4 * ClarityLiftModel.Weight(s.High)));
+            var first = ClaritySuggest.FromTake(take, new ClaritySuggestInput(off, voice, 48000, Render: _ => new[] { 0.2f }) { SolveRender = Solve });
+            Assert.True(first.TryGetGuardedOffer(out var initial));
+            Assert.True(initial.ProposesBrightness && initial.ProposesFullness);
+            var now = fullnessIsSet
+                ? off.WithLow(initial.Proposed.Low.WithMix(initial.Proposed.Low.MixPercent - 0.5f))
+                : off.WithHigh(initial.Proposed.High.WithMix(initial.Proposed.High.MixPercent - 0.5f));
+            float[] Render(ClaritySettings s) => new[] { (fullnessIsSet
+                ? s.High.Enabled && s.High.MixPercent > 0 && s.Low.MixPercent <= now.Low.MixPercent
+                : s.Low.Enabled && s.Low.MixPercent > 0 && s.High.MixPercent <= now.High.MixPercent) ? 1.2f : 0.2f };
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, voice, 48000, Render: Render) { SolveRender = Solve });
+            var judged = result.Guard.Proposal;
+            Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, fullnessIsSet ? judged.Fullness : judged.Brightness);
+            Assert.Equal(ClarityJudgement.WithdrawnByPeakGuard, fullnessIsSet ? judged.Brightness : judged.Fullness);
+            Assert.False(result.CanKeep);   // every such pair went over, so there is none to keep
+            Assert.True(result.Guard.Withdrawn && result.Guard.Reduced);
+            if (fullnessIsSet) Assert.Equal((0.0, ClarityLiftLimit.PeakGuard), (result.Prediction.PredictedLiftDb, result.Prediction.Limit));   // and the prediction is of that pair too
+            Assert.Equal((0L, 0), ((long)result.Guard.OverFullScaleAfter, (int)ClarityPeakGuard.CountOver(Render(judged.Proposed))));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static string Root() => Path.Combine(Path.GetTempPath(), "jjf-clarity-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
@@ -627,9 +666,12 @@ public sealed class ClaritySuggestTests
                 new ClarityBand(true, 120, 9, 30, ClarityHarmonics.Both));
             var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000,
                 Render: _ => new[] { 0.2f }, StageEnabled: stageOn));
-            Assert.True(result.TryGetGuardedOffer(out var offer));
-            Assert.True(offer.ProposesBrightness);
-            Assert.True(offer.ProposesFullness);
+            // What was solved, and what the guard left of it; with it on, today's brightness already is that much (#1566).
+            var offer = result.Guard.Proposal;
+            Assert.True(result.Solved.ProposesBrightness);
+            Assert.Equal(stageOn ? ClarityJudgement.AlreadySetSinceTheTake : ClarityJudgement.Proposed, offer.Brightness);
+            Assert.True(result.Solved.ProposesFullness);
+            Assert.Equal(stageOn ? ClarityJudgement.AlreadySetSinceTheTake : ClarityJudgement.Proposed, offer.Fullness);
             var rule = ClarityProposalRule.Propose(result.Spectrum, new ClaritySuggestInput(now, StageEnabled: false).EffectiveCurrent);
             Assert.NotEqual(highTune, rule.Proposed.High.TuneHz);             // control: the rule would move both
             Assert.NotEqual(120f, rule.Proposed.Low.TuneHz);
@@ -688,12 +730,20 @@ public sealed class ClaritySuggestTests
                 new ClarityBand(true, 220, 8, mix, ClarityHarmonics.Even));
             var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000,
                 Render: _ => new[] { 0.2f }));
-            Assert.True(result.TryGetGuardedOffer(out var offer));
+            Assert.Equal(mix == 5, result.TryGetGuardedOffer(out var offer));
+            if (mix != 5)
+            {
+                // Today's amounts already cover the gap: nothing to keep, and no longer an offer of what is set (#1566).
+                Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, result.Guard.Proposal.Brightness);
+                Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, result.Guard.Proposal.Fullness);
+                Assert.Equal(now, result.Guard.Proposal.Proposed);
+                return;
+            }
             Assert.Equal(now.High.WithMix(offer.Proposed.High.MixPercent), offer.Proposed.High);
             Assert.Equal(now.Low.WithMix(offer.Proposed.Low.MixPercent), offer.Proposed.Low);
             Assert.True(offer.Proposed.High.MixPercent >= mix);
             Assert.True(offer.Proposed.Low.MixPercent >= mix);
-            if (mix == 5) Assert.InRange(offer.Proposed.Low.MixPercent, 35, 39);
+            Assert.InRange(offer.Proposed.Low.MixPercent, 35, 39);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
@@ -702,7 +752,7 @@ public sealed class ClaritySuggestTests
     [InlineData("off", -10.0)]
     [InlineData("off", -5.0)]
     [InlineData("high band tune 1600 Hz, drive 20 dB, mix 15 percent, even harmonics; low band off", -5.0)]
-    public void Suggest_Keep_Suggest_on_one_take_gives_the_same_figures_twice(string madeWith, double presenceDb)
+    public void Suggest_Keep_Suggest_on_one_take_finds_the_same_figures_and_nothing_more_to_keep(string madeWith, double presenceDb)
     {
         string root = Root();
         try
@@ -715,15 +765,16 @@ public sealed class ClaritySuggestTests
             Assert.True(offer!.ProposesBrightness);
             Assert.True(offer.ProposesFullness);
             // Keep: the offer is what is in force now, and JJ Clarity is on. Then the same take again, and once more.
-            var again = first;
             for (int i = 0; i < 2; i++)
             {
-                Assert.True(again.TryGetGuardedOffer(out var kept));
-                again = ClaritySuggest.FromTake(take, new ClaritySuggestInput(kept!.Proposed, voice, 48000), reuseRender: true);
-                Assert.True(again.TryGetGuardedOffer(out var next));
-                _out.WriteLine($"{kept.Proposed}  then  {next!.Proposed}");
-                Assert.Equal(offer.Proposed, next.Proposed);
+                var again = ClaritySuggest.FromTake(take, new ClaritySuggestInput(offer.Proposed, voice, 48000), reuseRender: true);
+                Assert.Equal(offer.Proposed, again.Solved!.Proposed);
                 Assert.Equal(first.Prediction!.PredictedLiftDb, again.Prediction!.PredictedLiftDb, 6);
+                // It is set already, so there is nothing to keep (#1566).
+                Assert.False(again.TryGetGuardedOffer(out _));
+                Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, again.Guard!.Proposal.Brightness);
+                Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, again.Guard.Proposal.Fullness);
+                Assert.Equal(offer.Proposed, again.Guard.Proposal.Proposed);
             }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
@@ -731,8 +782,8 @@ public sealed class ClaritySuggestTests
 
     [Theory]
     [InlineData(true)]    // JJ Clarity on now
-    [InlineData(false)]   // off now, with brightness stored on: Keep switches JJ Clarity on, and must not switch brightness off
-    public void Keeping_a_suggestion_leaves_the_band_it_does_not_propose_exactly_as_the_operator_has_it(bool stageOn)
+    [InlineData(false)]   // off now, with brightness stored on: Keep switches JJ Clarity on, and brightness stays off (ruled 2026-12-28)
+    public void Keeping_a_suggestion_leaves_the_band_it_does_not_propose_as_it_acts_now(bool stageOn)
     {
         string root = Root();
         try
@@ -743,7 +794,7 @@ public sealed class ClaritySuggestTests
             Assert.True(r.TryGetGuardedOffer(out var offer));
             Assert.Equal(ClarityJudgement.AlreadyEnough, offer!.Brightness);   // "JJ Clarity suggests keeping your brightness setting."
             Assert.True(offer.ProposesFullness);
-            Assert.Equal(now.High, offer.Proposed.High);
+            Assert.Equal(now.High.WithEnabled(stageOn), offer.Proposed.High);   // its figures kept
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

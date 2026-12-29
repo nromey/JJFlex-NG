@@ -37,7 +37,7 @@ public sealed class DisconnectHomeTests
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static void Run(Action<Layout> body) => MetersReconnectTests.Run(h =>
+    internal static void Run(Action<Layout> body) => MetersReconnectTests.Run(h =>
     {
         h.RescuePage.Children.Add(h.ConnectButton);
         h.RadioControls.Children.Add(h.FreqOut);
@@ -79,7 +79,7 @@ public sealed class DisconnectHomeTests
     }
 
     /// <summary>Radio, Disconnect: the menu row's own handler, to its end.</summary>
-    private static void PressDisconnect(Layout h, Action? during = null)
+    internal static void PressDisconnect(Layout h, Action? during = null)
     {
         var menu = (NativeMenuBar)RuntimeHelpers.GetUninitializedObject(typeof(NativeMenuBar));
         typeof(NativeMenuBar).GetField("_window", Any)!.SetValue(menu, h.Main);
@@ -95,9 +95,9 @@ public sealed class DisconnectHomeTests
         }
     }
 
-    private static object? Get(Layout h, string field) => typeof(MainWindow).GetField(field, Any)!.GetValue(h.Main);
-    private static void Put(Layout h, string field, object? value) => typeof(MainWindow).GetField(field, Any)!.SetValue(h.Main, value);
-    private static void Call(Layout h, string method, params object[] args) => typeof(MainWindow).GetMethod(method, Any)!.Invoke(h.Main, args);
+    internal static object? Get(Layout h, string field) => typeof(MainWindow).GetField(field, Any)!.GetValue(h.Main);
+    internal static void Put(Layout h, string field, object? value) => typeof(MainWindow).GetField(field, Any)!.SetValue(h.Main, value);
+    internal static void Call(Layout h, string method, params object[] args) => typeof(MainWindow).GetMethod(method, Any)!.Invoke(h.Main, args);
     private static bool PowerOn(Layout h) => (bool)Get(h, "_radioPowerOn")!;
     private static void RadioIs(Layout h, bool connected) => typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(h.Rig, connected);
 
@@ -431,9 +431,12 @@ public sealed class DisconnectHomeTests
     /// reports reach the rig as FlexLib delivers them. Nothing below closes the
     /// radio, so it stays assigned, as after a real drop.
     /// </summary>
-    private static void RunOnTheAir(Action<Layout, ReportingRadio.FakeTransport> body) => Run(h =>
+    internal static void RunOnTheAir(Action<Layout, ReportingRadio.FakeTransport> body) => Run(h =>
     {
         using var station = new TuningDoorTargetTests.Station(split: false);
+        // A connect looks for a recovery record by the radio's serial number, and
+        // without one it raises a real box to say that it could not look.
+        typeof(Flex.Smoothlake.FlexLib.Radio).GetField("_serial", Any)!.SetValue(station.R.Radio, "9999-0000-1619-0001");
         typeof(Layout).GetField("_fakeRig", Any)!.SetValue(h, station.Rig);
         h.Main.RigControl = station.Rig;
         GiveCaps(h, true);
@@ -452,7 +455,7 @@ public sealed class DisconnectHomeTests
     });
 
     /// <summary>The radio's own power-on notice, as far as this unbuilt window carries it.</summary>
-    private static void PowersOn(Layout h)
+    internal static void PowersOn(Layout h)
     {
         var notice = (Delegate)typeof(FlexBase).GetField("PowerStatus", Any)!.GetValue(h.Rig)!;
         try { notice.DynamicInvoke(h.Rig, true); }
@@ -460,7 +463,7 @@ public sealed class DisconnectHomeTests
         Assert.True(PowerOn(h));
     }
 
-    private static void Falls(ReportingRadio.FakeTransport transport)
+    internal static void Falls(ReportingRadio.FakeTransport transport)
     {
         transport.Fall();
         Layout.Drain();
@@ -664,7 +667,7 @@ public sealed class DisconnectHomeTests
     /// The radio's own power-on notice, to its end: this Home has what the whole
     /// of that road touches, and nothing thrown on the way is let pass.
     /// </summary>
-    private static void PowersOnToTheEnd(Layout h)
+    internal static void PowersOnToTheEnd(Layout h)
     {
         foreach (string field in new[] { "StatusPower", "StatusMemory" })
             Put(h, field, new System.Windows.Controls.TextBlock());
@@ -676,7 +679,7 @@ public sealed class DisconnectHomeTests
     private static string Status(Layout h) => ((System.Windows.Controls.TextBlock)Get(h, "StatusText")!).Text;
 
     /// <summary>The briefing is the process's own: each test opens the flight of its connect, and leaves none open.</summary>
-    private static void DuringAConnect(Action body)
+    internal static void DuringAConnect(Action body)
     {
         Assert.False(ConnectBriefing.Current.InFlight);
         ConnectBriefing.Current.RadioChosen();

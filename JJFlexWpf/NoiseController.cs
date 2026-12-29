@@ -644,7 +644,10 @@ namespace JJFlexWpf
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive); }
+            if (modeNoticeToo)
+            {
+                RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive);
+            }
         }
 
         /// <summary>
@@ -696,8 +699,8 @@ namespace JJFlexWpf
 
         /// <summary>
         /// The engines the running action said could not run, with the reason as
-        /// it was said (<see cref="SpeakUnavailable"/>, and DeepFilterNet3 when a
-        /// voice starting point falls back to RNNoise because of it).
+        /// it was said (<see cref="SpeakUnavailable"/>, and NNR or DeepFilterNet3
+        /// when a voice starting point falls back because of it).
         /// </summary>
         private List<(string EngineId, Unavailability Reason)>? _utteranceRefused;
 
@@ -1060,6 +1063,7 @@ namespace JJFlexWpf
             var slot = SlotFor(e);
             if (slot == null) { NoRadio(); return; }
             RetireHelperNotice("a computer noise engine turned off", slot: e.Family);
+            OperatorChangedSlot(slot);
             slot.Enabled = false;
             NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, e.Id, "", "on", "off");
             RememberModeState();
@@ -1089,6 +1093,7 @@ namespace JJFlexWpf
             if (RefuseNotHere(e, DenoiseDirection.Receive, speak)) return null;
             string? replaced = slot.Enabled && slot.ChosenEngineId != e.Id && slot.ChosenEngineId.Length > 0 ? slot.ChosenEngineId : null;
             RetireHelperNotice("a computer noise engine was chosen", slot: e.Family);
+            if (!byApp) OperatorChangedSlot(slot);
             if (model != null) SetModelQuietly(e, slot, model, source);
             // The CW model the mode's rule chose is said AFTER the switch, in the
             // same utterance (#1110): the answer to the press comes first.
@@ -1306,6 +1311,7 @@ namespace JJFlexWpf
             // remembers it too (repair round 1, B5): a choice made with the
             // slot off is still this group's choice, and leaving and coming
             // back must not put the older engine back.
+            OperatorChangedSlot(slot);
             slot.Select(id, out _);
             RememberModeState();
             _persist();
@@ -1327,7 +1333,7 @@ namespace JJFlexWpf
             if (p.NeuralSlot.Enabled) on.Add((DenoiseFamily.Neural, p.NeuralSlot.ChosenEngineId));
             if (on.Count > 0)
             {
-                foreach (var (family, id) in on) { SlotOf(family)!.Enabled = false; NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, id, "", "on", "off"); }
+                foreach (var (family, id) in on) { OperatorChangedSlot(SlotOf(family)!); SlotOf(family)!.Enabled = false; NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, id, "", "on", "off"); }
                 _zeroRestore = on;
                 RememberModeState(); _persist();
                 Say(L("audio.noise_surface.zero_off", ("engines", JoinNames(on.Select(x => x.Item2)))), SpeechSubject.NoiseEngineSwitch);
@@ -1338,6 +1344,7 @@ namespace JJFlexWpf
                 foreach (var (family, id) in back)
                 {
                     var slot = SlotOf(family)!;
+                    OperatorChangedSlot(slot);
                     if (slot.ChosenEngineId != id || slot.RunningGaveUp) slot.Select(id, out _);
                     slot.Enabled = true;
                     NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, id, "", "off", "on");
@@ -1373,15 +1380,22 @@ namespace JJFlexWpf
         public void OnSelectionResult(DenoiseSelectionResult result)
         {
             if (result.Direction == DenoiseDirection.Transmit) { OnTransmitSelectionResult(result); return; }
+            // On its way here the slot was asked for something else, or its pipeline was
+            // replaced: this is the result of nothing that stands (#1604). A stand-in that
+            // is heard stays true while its engine is tried again.
+            if (result.Choice != null && result.StandIn == null && SlotOf(result.Family)?.IsForChoiceNow(result) != true) return;
             // A selection that now processes makes an earlier failure untrue (repair round 2).
             // A selection that now processes keeps a mode sentence that named its
             // engine on, and retires one whose refusal it made false (repair round 1, B2).
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
             if (result.Processing) PublishSharedDelays();
+            // CW's NNR runs on another model: no proof that voice's can (#1604).
+            if (result.Processing && result.EngineId == _voiceStart && CurrentGroup == NoiseModeGroup.Voice) SetVoiceStart(null);
             if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
             if (result.EngineId == NvidiaRuntime.EngineId && SayWhyNvidiaStopped(_nvRx)) return;
+            if (VoiceStartFellBack(result)) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,

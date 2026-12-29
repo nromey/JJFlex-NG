@@ -42,7 +42,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
 
     /// <summary>Slice A on 14.100, B on 21.200 and, when asked for, C on 7.150; the panel's button in hand.</summary>
     /// <param name="goes">Which slices leave our list once the radio is told to remove them; all of them when null.</param>
-    private static void On(int slices, int rx, int tx, Action<TuningDoorTargetTests.Station, Button> body, Func<Slice, bool>? goes = null) => FrequencyRowRig.OnSta(() =>
+    internal static void On(int slices, int rx, int tx, Action<TuningDoorTargetTests.Station, Button> body, Func<Slice, bool>? goes = null) => FrequencyRowRig.OnSta(() =>
     {
         using var s = new TuningDoorTargetTests.Station(split: slices > 1);
         typeof(FlexBase).GetProperty(nameof(FlexBase.CanTransmit))!.GetSetMethod(true)!.Invoke(s.Rig, new object[] { true });
@@ -60,11 +60,11 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         body(s, Get<Button>(panel, "_releaseSliceButton"));
     });
 
-    private static List<string> Press(Button button) =>
+    internal static List<string> Press(Button button) =>
         FrequencyRowRig.Said(() => button.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent)));
 
     /// <summary>The slices the radio was told to remove.</summary>
-    private static int[] Removed(TuningDoorTargetTests.Station s)
+    internal static int[] Removed(TuningDoorTargetTests.Station s)
     {
         s.RunQueue();
         lock (s.R.Transport.Written)
@@ -73,7 +73,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
     }
 
     /// <summary>What is said once the radio is asked, which is when the queue runs: never at the press (#1597).</summary>
-    private static List<string> ThenSaid(TuningDoorTargetTests.Station s) => FrequencyRowRig.Said(s.RunQueue);
+    internal static List<string> ThenSaid(TuningDoorTargetTests.Station s) => FrequencyRowRig.Said(s.RunQueue);
 
     [Theory]
     [InlineData(0, "B", "Slice A released, 2 active")]   // on A: A goes, not C
@@ -128,6 +128,85 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         Assert.Equal(new[] { "Slice A released, 2 active", Lexicon.Get("audio.fields.could_not_release_slice") },
             ThenSaid(s).Select(said => said.Split('.')[0]));
     }, goes: slice => slice.Letter == "A");
+
+    // â”€â”€ where you are when it did not go, and when several go at once (#1617) â”€â”€
+
+    /// <summary>Quick releases one after another never put you on a slice that is itself on its way out.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_second_release_does_not_land_on_the_slice_the_first_one_lets_go(int door) => On(3, rx: 0, tx: 2, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        Assert.Equal("B", s.Rig.VFOToLetter(s.Rig.RXVFO));
+        Doors(s, button)[door].Press();
+        Assert.Equal("C", s.Rig.VFOToLetter(s.Rig.RXVFO));
+        Assert.Equal(new[] { 0, 1 }, Removed(s));
+        Assert.Equal(("C", 1), (s.Rig.VFOToLetter(s.Rig.RXVFO), s.Rig.MyNumSlices));
+    });
+
+    /// <summary>With two slices the second quick release has nowhere to go: refused at once, and one slice stays.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_second_release_does_not_let_the_last_slice_go(int door) => On(2, rx: 0, tx: 1, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        Assert.Equal(new[] { Doors(s, button)[door].Failed }, Doors(s, button)[door].Press());
+        Assert.Equal(new[] { 0 }, Removed(s));
+        Assert.Equal(1, s.Rig.MyNumSlices);
+    });
+
+    /// <summary>A slice that did not go in its three seconds may be landed on again.</summary>
+    [Fact]
+    public void A_slice_that_stayed_can_be_moved_to_again() => On(2, rx: 0, tx: 1, (s, button) =>
+    {
+        Press(button);
+        ThenSaid(s);
+        Assert.Empty(Press(button));
+        Assert.Equal("A", s.Rig.VFOToLetter(s.Rig.RXVFO));
+    }, goes: _ => false);
+
+    /// <summary>A key came before the radio was told anything: the slice stays, and you are on it, as before the press.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Refused_as_the_queue_runs_it_you_are_back_on_the_slice(int door) => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        Keyed(s, "the radio transmits");
+        Assert.Equal(new[] { Lexicon.Get(WhileTransmitting) }, ThenSaid(s));
+        Assert.Equal((0, 0, 3), (s.Rig.RXVFO, s.Rig.TXVFO, s.Rig.MyNumSlices));
+    });
+
+    /// <summary>But not when you have gone elsewhere since, nor when transmit had moved already: you stay with it.</summary>
+    [Fact]
+    public void You_are_not_moved_back_from_where_you_went_since() => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Press(button);
+        s.Rig.RXVFO = 2;
+        Keyed(s, "the radio transmits");
+        ThenSaid(s);
+        Assert.Equal(2, s.Rig.RXVFO);
+    });
+
+    [Fact]
+    public void Nor_away_from_the_transmit_slice_that_had_moved() => On(3, rx: 0, tx: 0, (s, button) =>
+    {
+        Press(button);
+        s.R.Transport.AfterWrite = wire => { if (wire.Contains(" tx=1", StringComparison.Ordinal)) Keyed(s, "the radio transmits"); };
+        Assert.Equal(new[] { Lexicon.Get(WhileTransmitting) }, ThenSaid(s));
+        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>The removal was sent, and the slice may still go: you are not put back on it.</summary>
+    [Fact]
+    public void Nor_onto_a_slice_whose_removal_was_sent() => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Press(button);
+        ThenSaid(s);
+        Assert.Equal(1, s.Rig.RXVFO);
+    }, goes: _ => false);
 
     /// <summary>An Audio Check takes the transmitter, on this very slice, between the press and the radio.</summary>
     [Theory]
@@ -272,7 +351,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
 
     private const string WhileTransmitting = "settings.slice.release_while_transmitting";
 
-    private static void Keyed(TuningDoorTargetTests.Station s, string how)
+    internal static void Keyed(TuningDoorTargetTests.Station s, string how)
     {
         switch (how)
         {
@@ -298,7 +377,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         lock (s.R.Transport.Written) return s.R.Transport.Written.ToArray();
     }
 
-    private static List<string> Comma(TuningDoorTargetTests.Station s, string door) =>
+    internal static List<string> Comma(TuningDoorTargetTests.Station s, string door) =>
         FrequencyRowRig.Said(() => typeof(FreqOutHandlers).GetMethod(door, Any)!.Invoke(s.Tuning, null));
 
     [Theory]

@@ -104,8 +104,8 @@ public sealed record ClaritySuggestInput(
     /// kept exactly (phase 1's repair 2, the orchestrator's ruling, applied to
     /// the whole switch as it is to a band's own): so a proposal made with
     /// the stage off proposes each band on from zero, never below a stored
-    /// drive. A band it does not propose is left as <see cref="Current"/> has
-    /// it, not as it reads here (#1539; <see cref="ClarityProposal.LeftAs"/>).
+    /// drive. A band it does not propose is left as it reads here (#1566;
+    /// <see cref="ClarityProposal.LeftAs"/>).
     /// </summary>
     public ClaritySettings EffectiveCurrent
     {
@@ -152,6 +152,14 @@ public sealed record ClaritySuggestResult(
 
     /// <summary>What the brightness offer is predicted to lift, and why it may fall short (2026-11-26). Null when nothing was solved: no recording, no brightness shortfall, or the recording held no speech to build the model from; also null when the band was at the rule's most from the tune first tried and no useful lower stop was refused by the peak guard (with one refused, it carries that refusal: repair 3, 2026-12-07).</summary>
     public ClarityLiftPrediction Prediction { get; init; }
+
+    /// <summary>
+    /// The starting frequency first tried did not close the brightness
+    /// shortfall, and no lower one was tried because the operator has changed
+    /// theirs since the take (#1566). Said, so that "the most" is not heard as
+    /// the most at any starting frequency.
+    /// </summary>
+    public bool LowerTunesNotTried { get; init; }
 
     public bool GuardRan => Guard != null;
 
@@ -220,6 +228,7 @@ public static class ClaritySuggest
         ClarityGuardResult guard = null;
         ClarityProposal solved = null;
         ClarityLiftPrediction prediction = null;
+        bool lowerNotTried = false;
         if (input.RetainedAudio != null && input.RetainedAudio.Length > 0 && (input.RetainedRate > 0 || input.Render != null))
         {
             int rate = input.RetainedRate > 0 ? input.RetainedRate : (int)ClarityDesign.DesignRate;
@@ -227,21 +236,39 @@ public static class ClaritySuggest
             var audio = input.RetainedAudio;
             var solveRender = input.SolveRender ?? input.Render ?? (s => ClarityPeakGuard.RenderClarityOnly(audio, rate, s, low, high));
             var live = input.EffectiveCurrent;
-            ClarityGuardResult GuardOf(ClarityProposal p) => ClarityPeakGuard.Apply(
-                p with { Current = live }, audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
+            // The guard judges the very pair Keep writes: a fullness that is set
+            // already is the operator's own before it is rendered. A brightness
+            // that is set already is known only after its solve, and is put right below.
+            ClarityGuardResult GuardOf(ClarityProposal p)
+            {
+                p = p with { Current = live };
+                var kept = p.WithoutWhatIsSetAlready(live);
+                return ClarityPeakGuard.Apply(kept.ProposesBrightness == p.ProposesBrightness ? kept : p,
+                    audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
+            }
 
             var (context, first) = SolveBrightness(proposal, live.High, solveRender, rate, low, high);
             solved = first.Proposal;
             guard = GuardOf(solved);
             prediction = first.Predict(guard);
-            if (context != null && (proposal.Current.High.AddsNothing || proposal.Current.High.TuneHz == now.High.TuneHz)
-                && !(first.Offered && prediction is { ClosesTheShortfall: true }))
-                (solved, guard, prediction) = TryLowerTunes(context, first, solved, guard, prediction, GuardOf);
+            if (context != null && !(first.Offered && prediction is { ClosesTheShortfall: true }))
+            {
+                // A take records whole hertz, so half a hertz apart is the same starting frequency.
+                if (proposal.Current.High.AddsNothing || Math.Abs(proposal.Current.High.TuneHz - now.High.TuneHz) <= 0.5f)
+                    (solved, guard, prediction) = TryLowerTunes(context, first, solved, guard, prediction, GuardOf);
+                else lowerNotTried = context.LowerStops().Any();
+            }
+            var offer = guard.Proposal.WithoutWhatIsSetAlready(live);
+            // Judged again when the fullness stays, beside a brightness a little
+            // under the one judged. Nothing was reduced then: a brightness once
+            // reduced is never that near the one in use.
+            guard = offer.IsNothing || offer.Proposed.Equals(guard.Proposal.Proposed) ? guard with { Proposal = offer } : GuardOf(offer);
         }
         return new ClaritySuggestResult(true, ClaritySuggestRefusal.None, source, radio, spectrum, proposal, guard)
         {
             Solved = solved,
             Prediction = prediction,
+            LowerTunesNotTried = lowerNotTried,
         };
     }
 

@@ -3049,25 +3049,24 @@ public class FreqOutHandlers
     /// all the extras." Speaks a no-op announcement when only one slice is
     /// active. Reuses the multi-slice tri-tone earcon per user request.
     /// </summary>
+    private void ReleaseAllExtraSlicesAndAnnounce()
+    {
+        if (Rig != null) SliceDoors.ReleaseExtras(Rig, SaySliceDoor);
+    }
+
+    internal static void SaySliceDoor(SliceDoors.Answer said) =>
+        Radios.ScreenReaderOutput.Speak(said.Text, said.Level, said.CutsIn, said.Subject);
+
     /// <summary>
-    /// Create a slice and say so, or say the radio has no more. The body the
+    /// Create a slice and say so once it is there, or say why not. The body the
     /// Slice field's period ran before it became a universal Home key.
     /// </summary>
     private void CreateSliceAndAnnounce()
     {
         if (Rig == null) return;
-        int countBefore = Rig.MyNumSlices;
-        if (Rig.NewSlice())
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.created", ("count", countBefore + 1)),
-                VerbosityLevel.Terse, true);
-        }
-        else
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.max_reached"), VerbosityLevel.Critical, true);
-        }
+        SliceDoors.Create(Rig, SaySliceDoor,
+            created: n => Lexicon.Get("settings.slice.created", ("count", n)),
+            full: Lexicon.Get("settings.slice.max_reached"), VerbosityLevel.Critical);
     }
 
     /// <summary>
@@ -3106,33 +3105,6 @@ public class FreqOutHandlers
             else
                 Radios.ScreenReaderOutput.Speak(
                     Lexicon.Get("settings.slice.cannot_release"), VerbosityLevel.Critical, atThePress);
-        }
-    }
-
-    private void ReleaseAllExtraSlicesAndAnnounce()
-    {
-        if (Rig == null) return;
-        int before = Rig.MyNumSlices;
-        if (before <= 1)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.slice.only_one_active"), VerbosityLevel.Terse, interrupt: true);
-            return;
-        }
-        if (Rig.ReleasingExtrasWouldHitTransmit) { FlexBase.SayReleaseRefusedWhileTransmitting(); return; }
-        bool wasSplit = Rig.IsSplit;
-        if (Rig.ReleaseAllExtraSlices())
-        {
-            EarconPlayer.MuteAllOnTone();
-            int removed = before - 1;
-            string keptLetter = Rig.VFOToLetter(Rig.RXVFO);
-            Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Released(Rig, removed == 1
-                    ? Lexicon.Get("settings.slice.released_extras_one",
-                        ("removed", removed), ("keptLetter", keptLetter))
-                    : Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
-                VerbosityLevel.Terse, interrupt: true);
         }
     }
 

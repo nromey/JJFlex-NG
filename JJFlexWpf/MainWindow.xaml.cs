@@ -1077,7 +1077,24 @@ public partial class MainWindow : UserControl
     /// side's <c>Power</c> (#1364), which nothing had set since February:
     /// a second copy is exactly what broke, so the VB side reads this one.
     /// </summary>
-    public bool RadioPowerOn => _radioPowerOn;
+    public bool RadioPowerOn => RadioIsOnHome;
+
+    /// <summary>
+    /// The radio is powered on and its connection has not fallen: the question
+    /// for anything that would ask the radio to do something. After a drop the
+    /// flag alone stays set, because nobody has closed the radio, and a second
+    /// power-on would be read as a new connect. What ends a transmission asks the flag,
+    /// or nothing at all.
+    /// </summary>
+    private bool RadioIsOnHome => _radioPowerOn && !HomeRadioFell;
+
+    /// <summary>
+    /// A key that would start a transmission has no radio to start one on: the
+    /// connection fell and nothing is being sent. Letting a key go, and ending
+    /// a transmission still up, are not this.
+    /// </summary>
+    private bool NothingToKeyAfterDrop =>
+        HomeRadioFell && _pttController?.State is null or PttSafetyController.PttState.Idle;
 
     /// <summary>
     /// PTT safety controller — manages TX hold, lock, timeout warnings, hard kill.
@@ -1607,7 +1624,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void ApplyPanadapterVisibility()
     {
-        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter)
+        PanadapterPanel.Visibility = PanadapterShown(RadioIsOnHome, CurrentAudioConfig?.ShowPanadapter)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1795,10 +1812,13 @@ public partial class MainWindow : UserControl
     /// time — a control added to Home next year inherits the rule for free,
     /// because it is not on this page at all.</para>
     ///
-    /// <para>SCOPE: startup only. A radio lost mid-session does NOT bring this
-    /// page back. That case is a window transition during live operation, with
-    /// every screen-reader flush lesson applying, and it wants its own design
-    /// rather than a reuse of this one.</para>
+    /// <para>It is up when the program has started with no radio
+    /// (<see cref="EnterRescueModeIfNoRadio"/>), at once after the operator's
+    /// own Disconnect (<see cref="DisconnectForOperator"/>), when he asks for it
+    /// (<see cref="EnterRescueMode"/>), and three minutes after any other loss of
+    /// the radio, a dropped connection included
+    /// (<see cref="BeginRescueCountdown"/>). A radio that arrives, or comes
+    /// back, takes it down (<see cref="ExitRescueMode"/>).</para>
     /// </summary>
     private bool _rescueMode;
 
@@ -1811,8 +1831,8 @@ public partial class MainWindow : UserControl
     /// answer is knowable: the connect flow runs synchronously during startup,
     /// so before it returns, "no radio" only means "not yet".
     ///
-    /// <para>Idempotent, and one-way within a session — once a radio has
-    /// arrived, <see cref="ExitRescueMode"/> retires the page for good.</para>
+    /// <para>Idempotent. Later in the session the page has roads of its own:
+    /// see <see cref="_rescueMode"/>.</para>
     /// </summary>
     public void EnterRescueModeIfNoRadio()
     {
@@ -2200,6 +2220,13 @@ public partial class MainWindow : UserControl
     private bool NoRadioHomeHeld => _disconnectShellUp && RigControl?.IsConnected != true;
 
     /// <summary>
+    /// The field panel stays away until a radio is there: the no-radio Home, or
+    /// the page that offers a connection. <see cref="FieldsPanelUserVisible"/>
+    /// keeps the operator's choice for it.
+    /// </summary>
+    internal bool FieldPanelWaitsForARadio => NoRadioHomeHeld || _rescueMode;
+
+    /// <summary>
     /// The connection fell with nobody closing the radio (#1596): Home becomes
     /// the no-radio Home every close makes, and the wait for the page starts.
     /// Layout only. The radio is not closed, and nothing that releases a key or
@@ -2224,6 +2251,12 @@ public partial class MainWindow : UserControl
         ExitRescueMode();
         ConfigureVariableControls();
         if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
+        if (ReferenceEquals(_connectOwedTo, rig)) RadioArrived(wasOff: true);
+        else if (ReferenceEquals(_recoveryOfferOwedTo, rig))
+        {
+            _recoveryOfferOwedTo = null;
+            OfferRecoverySoon(rig);
+        }
     }
 
     /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
@@ -3349,7 +3382,7 @@ public partial class MainWindow : UserControl
         SetTextAreasVisible(true);
         LoggingPanel.Visibility = Visibility.Collapsed;
 
-        if (RigControl != null && _radioPowerOn && !HomeRadioFell)
+        if (RigControl != null && RadioIsOnHome)
             SetupFreqout();
     }
 
@@ -3661,7 +3694,14 @@ public partial class MainWindow : UserControl
                     e.Handled = true;
                     return;
                 }
-                _freqOutHandlers.HandleFilterHotkey(e);
+                // After a drop there is no filter to change (the radio is still
+                // assigned): on Home the key says so, elsewhere it is not ours.
+                if (HomeRadioFell && FreqOut.IsKeyboardFocusWithin)
+                {
+                    if (!e.IsRepeat) SayNoRadioForKey();
+                    e.Handled = true;
+                }
+                else if (!HomeRadioFell) _freqOutHandlers.HandleFilterHotkey(e);
                 if (e.Handled) return;
             }
         }
@@ -3698,6 +3738,14 @@ public partial class MainWindow : UserControl
         if (_pttController != null && _radioPowerOn &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin))
         {
+            if (rawKey == Key.Space && Keyboard.Modifiers is ModifierKeys.Shift or ModifierKeys.Control
+                && NothingToKeyAfterDrop)
+            {
+                if (!e.IsRepeat) SayNoRadioForKey();
+                e.Handled = true;
+                return;
+            }
+
             if (rawKey == Key.Space && Keyboard.Modifiers == ModifierKeys.Shift)
             {
                 LockKeyDown(e.IsRepeat);
@@ -4136,11 +4184,15 @@ public partial class MainWindow : UserControl
         return swallow;
     }
 
+    /// <summary>A key asked for a radio whose connection has fallen: the sentence the Home keys have for no radio.</summary>
+    private static void SayNoRadioForKey() =>
+        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.command_needs_radio"), VerbosityLevel.Critical, true);
+
     /// <summary>The system-wide transmit lock: what Shift+Space does inside the window.</summary>
     internal void HandleSystemWideLockToggle()
     {
         if (ToggleHeldThroughDrop()) return;
-        if (_pttController == null || !_radioPowerOn)
+        if (_pttController == null || !_radioPowerOn || NothingToKeyAfterDrop)
         {
             Radios.ScreenReaderOutput.SpeakNoRadioConnected();
             return;
@@ -4269,7 +4321,7 @@ public partial class MainWindow : UserControl
         // #596, before the gate: a key held through a dropped connection says
         // nothing and keys nothing, radio or no radio.
         if (PttHeldThroughDrop(down)) return;
-        if (_pttController == null || !_radioPowerOn)
+        if (_pttController == null || !_radioPowerOn || (down && NothingToKeyAfterDrop))
         {
             if (down) Radios.ScreenReaderOutput.SpeakNoRadioConnected();
             return;
@@ -5556,7 +5608,7 @@ public partial class MainWindow : UserControl
         };
         ModeControl.UpdateRigFunction = (v) =>
         {
-            if (!_radioPowerOn)
+            if (!RadioIsOnHome)
             {
                 Tracing.TraceLine("mode: no power", TraceLevel.Error);
                 return;
@@ -6919,11 +6971,6 @@ public partial class MainWindow : UserControl
         _powerOffCauses.Boundary();   // #564: the radio is back on; no earlier cause applies
         _radioWasOnHome = true;
         Tracing.TraceLine($"MainWindow PowerNowOn wasOff={wasOff}", TraceLevel.Info);
-        if (wasOff && RigControl != null)
-        {
-            var recoveryRig = RigControl;
-            Dispatcher.BeginInvoke(new Action(async () => await Dialogs.ListenbackRecoveryPrompt.OfferOnConnectAsync(recoveryRig)));
-        }
 
         // Sprint 42 Track D (#395): tell the quiet scope a radio really
         // arrived, so its finish knows the connect narration owns the
@@ -7004,7 +7051,7 @@ public partial class MainWindow : UserControl
             // #901: never two controllers; a live one with the key in use is kept.
             _pttController = PttControllerAtPowerOn(() => new PttSafetyController(
                 () => RigControl,
-                () => _radioPowerOn,
+                () => RadioIsOnHome,
                 CurrentPttConfig,
                 text => StatusTx.Text = text));
 
@@ -7174,15 +7221,9 @@ public partial class MainWindow : UserControl
             // identical elements, audible gap). Letting the audio pipeline
             // settle first eliminates the split. Fire-and-forget — no need
             // to block PowerOn waiting for the prosign to finish.
-            if (Radios.ScreenReaderOutput.CwNotificationsEnabled)
-            {
-                _ = System.Threading.Tasks.Task.Run(async () =>
-                {
-                    await System.Threading.Tasks.Task.Delay(1000);
-                    var bt = Radios.ScreenReaderOutput.PlayCwBT;
-                    if (bt != null) await bt.Invoke();
-                });
-            }
+            // Not for a radio that has gone meanwhile: it says "connected".
+            if (Radios.ScreenReaderOutput.CwNotificationsEnabled && RigControl is { IsConnected: true } arriving)
+                _ = PlayConnectedSignSoon(arriving);
 
             // MultiFlex client connect/disconnect earcons. These bypass the
             // EarconCategory gates (direct chirps), so the #171 transcript
@@ -7224,12 +7265,109 @@ public partial class MainWindow : UserControl
             }
         }
 
+        // The connect tone and the per-radio connect settings: below the config
+        // block, where the alert device and the verbosity they use are set.
+        RadioArrived(wasOff);
+
+        // Initialize band tracking from current frequency so first tune doesn't
+        // trigger a false "Entering extra phone" boundary notification
+        if (_freqOutHandlers != null && RigControl != null)
+        {
+            ulong freq = RigControl.VirtualRXFrequency;
+            if (freq > 0) _freqOutHandlers.InitializeBandTracking(freq);
+        }
+
+        // VB-side tasks (knob setup, tracing)
+        PowerOnCallback?.Invoke();
+
+        // Sprint 22 Phase 8: Announce radio status after connect.
+        //
+        // #359 — the sentence this schedules and the slice census were saying
+        // one thing twice, 60 to 94 ms apart, in two vocabularies. The full
+        // sentence is the one the operator should hear, so the census's
+        // spoken half defers to it: armed here, immediately before the
+        // sentence is scheduled, consumed by the first slice-settle. If the
+        // sentence falls back to connection-only (slices not yet populated at
+        // its 1.5 s mark), SpeakConnectStatus releases the census — it is
+        // then the only slice announcement there will be.
+        if (RigControl is { IsConnected: false }) BriefingEndsWithoutRadio();
+        else
+        {
+            RigControl?.SuppressFirstSpokenCensusForConnect();
+            SpeakConnectStatus();
+        }
+
+        // Sprint 42 Track D (#395): the connect churn is done being ISSUED —
+        // request the quiet scope's end. The finish is posted at Background
+        // priority, so the coalesced menu rebuild, the activation restores
+        // and every focus event this method caused all land inside the scope,
+        // and only then does the one deliberate landing run. If the flow came
+        // through a door (menu, rescue button), that door's own end request
+        // simply no-ops after this one wins — or vice versa; the finish runs
+        // once either way.
+        EndConnectFlowQuiet("power-on complete");
+    }
+
+    /// <summary>The connected sign, a second from now; asked again then whether that radio is still the one here and connected (#1619).</summary>
+    private System.Threading.Tasks.Task PlayConnectedSignSoon(FlexBase rig) => System.Threading.Tasks.Task.Run(async () =>
+    {
+        await System.Threading.Tasks.Task.Delay(1000);
+        if (!ReferenceEquals(RigControl, rig) || !rig.IsConnected) return;
+        var bt = Radios.ScreenReaderOutput.PlayCwBT;
+        if (bt != null) await bt.Invoke();
+    });
+
+    /// <summary>The radio that fell between its arrival and the offer to put back what a listen-back left: offered when it is back.</summary>
+    private FlexBase? _recoveryOfferOwedTo;
+
+    /// <summary>For tests: in place of the offer, which opens a window.</summary>
+    private Func<FlexBase, System.Threading.Tasks.Task>? _offerRecovery = null;
+
+    /// <summary>Offer it once the window is free, if that radio is still the one here and connected then (#1619).</summary>
+    private void OfferRecoverySoon(FlexBase rig) => Dispatcher.BeginInvoke(new Action(async () =>
+    {
+        if (!ReferenceEquals(RigControl, rig)) return;
+        if (!rig.IsConnected)
+        {
+            RadioFellFromHome(rig);
+            _recoveryOfferOwedTo = rig;
+            return;
+        }
+        await (_offerRecovery ?? Dialogs.ListenbackRecoveryPrompt.OfferOnConnectAsync)(rig);
+    }));
+
+    /// <summary>The radio whose first power-on came after its connection had fallen, and which has had none of <see cref="RadioArrived"/> yet.</summary>
+    private FlexBase? _connectOwedTo;
+
+    /// <summary>
+    /// What a radio's arrival does beyond setting Home up: the offer to put back
+    /// what a listen-back left, the connect tone, and the settings this radio
+    /// has for a connect. On a session's first power-on only. A radio whose
+    /// connection has already fallen, whether Home has heard of it yet or not,
+    /// has not arrived: all of it waits for <see cref="FallenRadioBack"/>.
+    /// </summary>
+    /// <param name="wasOff">The power was off until now: a repeated power-on notice arrives nothing.</param>
+    private void RadioArrived(bool wasOff)
+    {
+        if (wasOff) _connectOwedTo = _recoveryOfferOwedTo = null;
+        if (wasOff && RigControl is { IsConnected: false } fallen)
+        {
+            // Its own notice of the fall may still be on its way here, and the
+            // radio be back before it comes: Home marks the fall now.
+            RadioFellFromHome(fallen);
+            _connectOwedTo = fallen;
+            Tracing.TraceLine("MainWindow PowerNowOn: the connection had already fallen; the connect tone and the radio's connect settings wait for it to come back", TraceLevel.Info);
+            return;
+        }
+
+        if (wasOff && RigControl is { } arrived) OfferRecoverySoon(arrived);
+
         // Signature connect double-beep — every successful connect path
         // (picker local, picker remote, auto-connect, reconnect) converges on
         // this power transition, so this is the one hook that covers them all
         // (QB Track A stretch, 2026-08-07). Guarded on the off→on transition
-        // so a re-raised power event can't double-fire it — wasOff, captured
-        // at the top of this method before anything could disturb the flag.
+        // so a re-raised power event can't double-fire it: PowerNowOn's wasOff,
+        // captured there before anything could disturb the flag.
         //
         // MOVED below the audio-config block on purpose (Sprint 42 Track D,
         // #395). It used to fire ~65 lines EARLIER, and a few milliseconds
@@ -7286,44 +7424,6 @@ public partial class MainWindow : UserControl
                 Tracing.TraceLine($"PowerNowOn: REM ON on-connect policy failed: {ex.Message}", TraceLevel.Error);
             }
         }
-
-        // Initialize band tracking from current frequency so first tune doesn't
-        // trigger a false "Entering extra phone" boundary notification
-        if (_freqOutHandlers != null && RigControl != null)
-        {
-            ulong freq = RigControl.VirtualRXFrequency;
-            if (freq > 0) _freqOutHandlers.InitializeBandTracking(freq);
-        }
-
-        // VB-side tasks (knob setup, tracing)
-        PowerOnCallback?.Invoke();
-
-        // Sprint 22 Phase 8: Announce radio status after connect.
-        //
-        // #359 — the sentence this schedules and the slice census were saying
-        // one thing twice, 60 to 94 ms apart, in two vocabularies. The full
-        // sentence is the one the operator should hear, so the census's
-        // spoken half defers to it: armed here, immediately before the
-        // sentence is scheduled, consumed by the first slice-settle. If the
-        // sentence falls back to connection-only (slices not yet populated at
-        // its 1.5 s mark), SpeakConnectStatus releases the census — it is
-        // then the only slice announcement there will be.
-        if (RigControl is { IsConnected: false }) BriefingEndsWithoutRadio();
-        else
-        {
-            RigControl?.SuppressFirstSpokenCensusForConnect();
-            SpeakConnectStatus();
-        }
-
-        // Sprint 42 Track D (#395): the connect churn is done being ISSUED —
-        // request the quiet scope's end. The finish is posted at Background
-        // priority, so the coalesced menu rebuild, the activation restores
-        // and every focus event this method caused all land inside the scope,
-        // and only then does the one deliberate landing run. If the flow came
-        // through a door (menu, rescue button), that door's own end request
-        // simply no-ops after this one wins — or vice versa; the finish runs
-        // once either way.
-        EndConnectFlowQuiet("power-on complete");
     }
 
     /// <summary>
@@ -7591,7 +7691,7 @@ public partial class MainWindow : UserControl
                 // re-enabling is instant — but we skip auto-showing the panel and
                 // suppress the braille push so we don't spam a braille display the user
                 // isn't looking at.
-                bool showPan = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter);
+                bool showPan = PanadapterShown(RadioIsOnHome, CurrentAudioConfig?.ShowPanadapter);
                 if (showPan && PanadapterPanel.Visibility != Visibility.Visible)
                     PanadapterPanel.Visibility = Visibility.Visible;
 
@@ -7724,7 +7824,7 @@ public partial class MainWindow : UserControl
         // a reader that sends pairs clicks once a pair: a key held through a
         // dropped connection toggles nothing (#596, Codex's check, B3).
         if (ToggleHeldThroughDrop()) return;
-        if (!_radioPowerOn || RigControl == null)
+        if (!_radioPowerOn || RigControl == null || NothingToKeyAfterDrop)
         {
             Tracing.TraceLine("toggleTransmit: no power", TraceLevel.Error);
             return;
@@ -9452,7 +9552,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void ShowActionToolbar()
     {
-        if (RigControl == null || !_radioPowerOn)
+        if (RigControl == null || !RadioIsOnHome)
         {
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.home.no_radio"),
                 VerbosityLevel.Critical, true);
@@ -9759,7 +9859,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     public void SpeakFrequency()
     {
-        if (RigControl == null || !_radioPowerOn || OpenParms?.FormatFreq == null)
+        if (RigControl == null || !RadioIsOnHome || OpenParms?.FormatFreq == null)
         {
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.home.no_radio"),
                 VerbosityLevel.Critical, true);
@@ -9818,6 +9918,7 @@ public partial class MainWindow : UserControl
     public void SixtyMeterChannelNavigate(int direction)
     {
         if (RigControl == null || !_radioPowerOn) return;
+        if (HomeRadioFell) { SayNoRadioForKey(); return; }
 
         string country = _freqOutHandlers?.License?.Country ?? "US";
         var alloc = SixtyMeterChannels.GetAllocation(country);
@@ -9919,6 +10020,7 @@ public partial class MainWindow : UserControl
     public string? CycleModeQuietly(int direction, Action<string>? sayRefusal = null)
     {
         if (RigControl == null || !_radioPowerOn) return null;
+        if (HomeRadioFell) { Refuse(Radios.Lexicon.Get("connect.command_needs_radio")); return null; }
         if (NoModeToSay(RigControl) is { } noMode) { Refuse(noMode); return null; }
 
         var saved = Radios.ModeCycle.FromSaved(Radios.AccessibilityConfig.Current.ModeCycleModes);
@@ -10070,6 +10172,7 @@ public partial class MainWindow : UserControl
     public void SetMode(string mode)
     {
         if (RigControl == null || !_radioPowerOn) return;
+        if (HomeRadioFell) { SayNoRadioForKey(); return; }
 
         if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(RigControl.RadioModeList), mode))
         {
@@ -10362,7 +10465,7 @@ public partial class MainWindow : UserControl
     /// <summary>Show the MultiFlex client management dialog.</summary>
     public void ShowMultiFlexDialog()
     {
-        if (RigControl == null || !_radioPowerOn)
+        if (RigControl == null || !RadioIsOnHome)
         {
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.home.multiflex_needs_radio"), VerbosityLevel.Critical, true);
             return;

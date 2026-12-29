@@ -187,10 +187,6 @@ namespace JJFlexWpf
             _ => Math.Round(d.SensitivityDb),
         };
 
-        /// <summary>Backspace on a de-esser setting (#1553): back to what a new setup has.</summary>
-        public void ReturnDeEsserToDefault(DeEsserLever lever, string source) =>
-            SetDeEsser(lever, DeEsserNumber(lever, new TxDeEsserSetup()), source);
-
         public string DeEsserValueText(DeEsserLever lever, double value) =>
             WithUnit(Math.Round(value).ToString("0", CultureInfo.InvariantCulture), lever.UnitKey);
 
@@ -216,7 +212,10 @@ namespace JJFlexWpf
         }
 
         /// <summary>Set a de-esser lever (live, S15) and say it; the frequency also says when the band is clamped below the transmit filter.</summary>
-        public void SetDeEsser(DeEsserLever lever, double value, string source)
+        public void SetDeEsser(DeEsserLever lever, double value, string source) => PutDeEsser(lever, value, source, null);
+
+        /// <param name="which">Which default this is (#1608), said after the value.</param>
+        private void PutDeEsser(DeEsserLever lever, double value, string source, string? which)
         {
             using var owned = OwnTx(source);
             using var oneUtterance = OneUtterance();
@@ -230,7 +229,7 @@ namespace JJFlexWpf
             }
             NoiseSettingsJournal.Record(NoiseJournalKind.Lever, TxSource(source), "deesser", lever.Key,
                 was.ToString(CultureInfo.InvariantCulture), asked.ToString(CultureInfo.InvariantCulture));
-            Say(L("audio.noise_surface.tx.gate_lever", ("lever", DeEsserLeverName(lever)), ("value", DeEsserValueText(lever, asked))), SpeechSubject.TransmitDeEsser);
+            Say(WithWhich(L("audio.noise_surface.tx.gate_lever", ("lever", DeEsserLeverName(lever)), ("value", DeEsserValueText(lever, asked))), which), SpeechSubject.TransmitDeEsser);
             if (lever.Key == DeEsserLever.Frequency && TxAudioConditioning.DeEsserBand is { Clamped: true } band)
                 Say(L("audio.noise_surface.tx.deesser_clamped", ("frequency", band.AppliedHz.ToString("0", CultureInfo.InvariantCulture))), SpeechSubject.TransmitDeEsser);
             SayAtUnkey(timing);

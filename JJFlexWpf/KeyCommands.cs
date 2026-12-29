@@ -1733,31 +1733,7 @@ public partial class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.command_needs_radio"), Radios.VerbosityLevel.Critical, true);
             return;
         }
-        int before = rig.MyNumSlices;
-        if (before <= 1)
-        {
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
-            return;
-        }
-        if (rig.ReleasingExtrasWouldHitTransmit)
-        {
-            FlexBase.SayReleaseRefusedWhileTransmitting();
-            return;
-        }
-        bool wasSplit = rig.IsSplit;
-        if (rig.ReleaseAllExtraSlices())
-        {
-            EarconPlayer.MuteAllOnTone();
-            int removed = before - 1;
-            string keptLetter = rig.VFOToLetter(rig.RXVFO);
-            Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Released(rig, removed == 1
-                    ? Radios.Lexicon.Get("settings.slice.released_extras_one",
-                        ("removed", removed), ("keptLetter", keptLetter))
-                    : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
-                Radios.VerbosityLevel.Terse, true);
-        }
+        SliceDoors.ReleaseExtras(rig, FreqOutHandlers.SaySliceDoor);
     }
 
     private void ShowStatusDialogHandler()
@@ -6600,7 +6576,10 @@ public partial class KeyCommands
             WrongAxisHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey),
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
-            HostKeys = k => LayerSliceJump(k) || keys.Handle(k),
+            // A held key saves a default once: its repeats would clear it and save it again.
+            HostKeys = k => LayerSliceJump(k)
+                || (k == NoiseLayerKeys.SaveDefaultKey && _context.GetMainWindow()?.RegistryKeyIsRepeat == true)
+                || keys.Handle(k),
             AltKeys = keys.HandleShiftAlt,
             StatedNameNow = keys.StatedName,
             MeansSomethingOutside = MeansSomethingOutsideTheLayer,

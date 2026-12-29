@@ -156,7 +156,8 @@ namespace Radios.Tests
             // transmit model twin and the transmit no-engine hint (86).
             // Sprint 49 merged into main (2026-12-19): main's change and Sprint 49's,
             // summed from the common base (47, main +1, Sprint 49 +66).
-            Assert.Equal(114, ladders);
+            // 115 with the voice starting point on NNR (#1604).
+            Assert.Equal(115, ladders);
             Assert.True(tiers >= 27, "only " + tiers + " ladder tiers were seen");
         }
 
@@ -1167,7 +1168,9 @@ namespace Radios.Tests
                 "settings.systemwide_keys.role_label_left",         // Junk box batch 39, #1598: placeholders for Codex to word
                 "settings.systemwide_keys.saved_some_left",
                 "settings.systemwide_keys.save_failed_some_left",
+                "settings.systemwide_keys.row_switched_off",         // Junk box batch 40, #1618: placeholder for Codex to word
                 "settings.slice.release_while_transmitting",         // Junk box batch 38, #1431: a placeholder too
+                "settings.slice.could_not_create",                   // Junk box batch 40, #1617: a placeholder too
 
                 // #726, the capability gate, 2026-10-17. Classified rather
                 // than frozen because they were written here, not inherited
@@ -2945,8 +2948,17 @@ namespace Radios.Tests
                 "audio.noise_surface.mode_restore",
                 "audio.noise_surface.start_voice",
                 "audio.noise_surface.start_voice_rnnoise",
+                "audio.noise_surface.start_voice_nnr",
+                "audio.noise_surface.start_voice_until_ready",
+                "audio.noise_surface.start_voice_fell_back",
                 "audio.noise_surface.start_cw_fast",
                 "audio.noise_surface.start_cw_slow",
+                "audio.noise_surface.start_cw_none",
+                "audio.noise_surface.default_own",
+                "audio.noise_surface.default_built_in",
+                "audio.noise_surface.default_saved",
+                "audio.noise_surface.default_cleared",
+                "audio.noise_surface.default_none_kept",
                 "audio.noise_surface.start_cw_unmeasured",
                 "audio.noise_surface.start_digital",
                 "audio.noise_surface.cw_model",
@@ -4871,8 +4883,16 @@ namespace Radios.Tests
                 "audio.clarity_suggest.can_keep_switches_on_without_playback",
                 // #1539: a band left as it is set starts adding when Keep switches
                 // JJ Clarity on. WORDING PLACEHOLDERS, read in the report, never spoken alone.
-                "audio.clarity_suggest.brightness.comes_on_with_keep",
-                "audio.clarity_suggest.fullness.comes_on_with_keep",
+                "audio.clarity_suggest.brightness.stays_off_with_keep",
+                "audio.clarity_suggest.fullness.stays_off_with_keep",
+                "audio.clarity_suggest.take_set_differently",
+                "audio.clarity_suggest.brightness.already_enough_off",
+                "audio.clarity_suggest.fullness.already_enough_off",
+                "audio.clarity_suggest.brightness.already_set",
+                "audio.clarity_suggest.fullness.already_set",
+                "audio.clarity_suggest.brightness.at_most_in_take",
+                "audio.clarity_suggest.fullness.at_most_in_take",
+                "audio.clarity_suggest.brightness.lower_not_tried",
                 "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
                 "audio.clarity_suggest.brightness.tune_lowered_without_playback",
                 // #1430 sweep (2026-12-17): the tuning modes went, so the
@@ -5041,6 +5061,8 @@ namespace Radios.Tests
                 "leader.help.name.noise_favourite",
                 "leader.help.name.noise_defaults",
                 "leader.help.name.noise_level_default",
+                "leader.help.name.noise_level_default_save",
+                "leader.help.name.noise_level_default_built_in",
                 "leader.help.name.type_number",
                 "leader.help.name.noise_say",
                 "leader.help.name.tune_coarse",
@@ -5296,7 +5318,10 @@ namespace Radios.Tests
             // cannot_release_only and release_failed, audio.fields.slice_released_one
             // and _many, and audio.fields.release_slice_name with the second pair of
             // slice rows and the button's wrong slice. No user is left.
-            Assert.Equal(2925, unclassified);
+            // Three fewer (2925 to 2922): #1617 retired audio.fields.only_one_slice,
+            // released_extra_one and _many, word for word the settings.slice ones,
+            // when the doors to "Release all extra slices" became one.
+            Assert.Equal(2922, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

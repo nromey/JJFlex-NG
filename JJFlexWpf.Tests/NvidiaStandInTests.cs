@@ -32,6 +32,7 @@ public sealed class NvidiaStandInTests
         public readonly List<DenoiseSelectionResult> Results = new();
 
         /// <summary>A press's look, in place of the runtime's own.</summary>
+        public bool HoldResults { get; set; }
         public Action<Action?>? Look { get; set; }
 
         public Rig()
@@ -72,7 +73,7 @@ public sealed class NvidiaStandInTests
                 _writer.Settle();
                 List<DenoiseSelectionResult> now;
                 lock (_results) { now = _results.ToList(); _results.Clear(); }
-                foreach (var r in now) { Results.Add(r); F.Noise.OnSelectionResult(r); }
+                foreach (var r in now) { Results.Add(r); if (!HoldResults) F.Noise.OnSelectionResult(r); }
                 F.Clock.RunAll();
             }
         }
@@ -126,6 +127,33 @@ public sealed class NvidiaStandInTests
         public void Dispose() { F.Dispose(); _writer.Dispose(); }
     }
 
+    /// <summary>The card reports its return, and still does not work, before the stand-in could be told of (found by Codex, #1604).</summary>
+    [Fact]
+    public void A_stand_in_still_heard_is_said_though_its_engine_was_tried_again_meanwhile()
+    {
+        using var r = new Rig();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntilHeard(Id);
+        r.PlayOn();
+        r.F.Spoken.Clear();
+        r.Results.Clear();
+        r.HoldResults = true;
+        r.TakeTheCardOut();
+        r.PlayUntilHeard(First);
+        r.PlayOn();
+        var old = Assert.Single(r.Results);
+        Assert.True(old.Processing);
+        Assert.Equal(First, old.StandIn);
+        Assert.Empty(r.Said);
+        // A report of return starts a new choice, but the card still will not work.
+        r.Slot.HardwareChanged(Id, Unavailability.None);
+        Assert.False(r.Slot.IsForChoiceNow(old));
+        r.F.Noise.OnSelectionResult(old);
+        r.HoldResults = false;
+        r.PlayOn();
+        Assert.Equal(First, r.Slot.ProcessingEngineId);
+        Assert.Contains(Started(First), r.Said);
+    }
     private static string Name(string id) => Lexicon.Get(new DenoiseEngineCatalog().Find(id)!.LabelKey);
     private static string Started(string other) => Lexicon.Get("audio.noise_surface.stand_in_started", ("engine", Name(Id)), ("other", Name(other)));
     private static string Ended(string other) => Lexicon.Get("audio.noise_surface.stand_in_ended", ("engine", Name(Id)), ("other", Name(other)));

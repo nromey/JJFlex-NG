@@ -3496,13 +3496,14 @@ namespace Radios.Tests
 
             // 2. The system-wide lock: main's handler, body and all.
             // CHANGED ON PURPOSE (#596, B3): the guard is asked first; the rest
-            // is main's handler.
+            // is main's handler. And (#1619) a radio whose connection fell is no
+            // radio to key.
             const string systemWideLockAsOnMain =
                 "    /// <summary>The system-wide transmit lock: what Shift+Space does inside the window.</summary>\n" +
                 "    internal void HandleSystemWideLockToggle()\n" +
                 "    {\n" +
                 "        if (ToggleHeldThroughDrop()) return;\n" +
-                "        if (_pttController == null || !_radioPowerOn)\n" +
+                "        if (_pttController == null || !_radioPowerOn || NothingToKeyAfterDrop)\n" +
                 "        {\n" +
                 "            Radios.ScreenReaderOutput.SpeakNoRadioConnected();\n" +
                 "            return;\n" +

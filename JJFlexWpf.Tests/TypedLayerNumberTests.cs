@@ -296,9 +296,44 @@ public sealed class TypedLayerNumberTests : IDisposable
         Type(commands, Keys.D3, Keys.D0, Keys.Return);
         Assert.Equal(Range("-24", "24"), Said);
 
-        // Q, from the keypad: its 0 can begin a number, the main row's 0 is the layer's own key.
+        // Q, from the keypad.
         Type(commands, Keys.Tab, Keys.NumPad0, Keys.Decimal, Keys.NumPad7, Keys.Return);
         Assert.Contains(ParametricEqEditorModel.QText(0.7), _noise.Spoken.Last);
+    }
+
+    /// <summary>
+    /// #1605, ruled by Noel 2026-12-28 10:40: typing 0.7 for Q turned the computer's
+    /// noise engines off at the 0. A leading 0 begins a number where the value has
+    /// decimals, and does what it always did everywhere else.
+    /// </summary>
+    [Fact]
+    public void A_leading_nought_begins_a_number_where_the_value_has_decimals_and_nowhere_else()
+    {
+        _noise.Noise.Toggle("rnnoise", "test");
+        var commands = Noise(NoiseLayerKeys.AddBandKey);
+        Type(commands, Keys.Tab, Keys.Tab, Keys.Tab);  // frequency, gain, Q
+        Type(commands, Keys.D0);
+        Assert.True(commands.LiveValueLayer!.IsTypingANumber);
+        Assert.Equal("0", Said);
+        Type(commands, Keys.OemPeriod, Keys.D7, Keys.Return);
+        Assert.Contains(ParametricEqEditorModel.QText(0.7), _noise.Spoken.Last);
+        Assert.True(_noise.Noise.IsOn("rnnoise"));
+
+        // Nothing after the 0: Enter answers it as any number, and another key drops it. No engine is switched.
+        Type(commands, Keys.D0, Keys.Return);
+        Assert.Equal(Range(Text(JJPortaudio.BiquadCoefficients.MinQ), Text(JJPortaudio.BiquadCoefficients.MaxQ)), Said);
+        Type(commands, Keys.D0, Keys.Escape);
+        Assert.Equal(Lexicon.Get("audio.field.cancelled"), Said);
+        Type(commands, Keys.D0, Keys.Up);
+        Assert.False(commands.LiveValueLayer!.IsTypingANumber);
+        Assert.True(_noise.Noise.IsOn("rnnoise"));
+
+        // Frequency has no decimals: 0 is the layer's own key there, off and back.
+        Type(commands, Keys.Tab | Keys.Shift, Keys.Tab | Keys.Shift, Keys.D0);
+        Assert.False(commands.LiveValueLayer!.IsTypingANumber);
+        Assert.False(_noise.Noise.IsOn("rnnoise"));
+        Type(commands, Keys.D0);
+        Assert.True(_noise.Noise.IsOn("rnnoise"));
     }
 
     [Fact]

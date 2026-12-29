@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using JJTrace;
@@ -9,6 +10,9 @@ using WinFormsKeys = System.Windows.Forms.Keys;
 
 namespace JJFlexWpf
 {
+    /// <summary>What a system-wide key does now, as the lists of keys say it (#1618).</summary>
+    internal enum SystemWideKeyState { InUse, NoKey, SwitchedOff, LeftToAnotherProgram }
+
     /// <summary>
     /// The keys that work while JJ Flexible does NOT have focus (#307): the
     /// JJ key, push to talk and the transmit lock, reached from a contest
@@ -299,7 +303,13 @@ namespace JJFlexWpf
         /// <summary>Asks Windows about one chord. The shipped one is <see cref="HotkeyOwnershipProbe.Probe"/>.</summary>
         internal delegate HotkeyOwnershipProbe.Verdict AskOwner(WinFormsKeys chord, out int win32Error);
 
-        /// <summary>The keys left to another program at this start, for this run only. Never saved.</summary>
+        /// <summary>How the host asks Windows, from the start on. Null while no host has asked: then nothing is.</summary>
+        private static volatile AskOwner? _ask;
+
+        /// <summary>The operator's own set, before any key is left to another program. Null until a host has one.</summary>
+        private static volatile SystemWideKeySet? _wanted;
+
+        /// <summary>The keys left to another program at this start, or when put back to the default since, for this run only. Never saved.</summary>
         private static volatile SystemWideRole[] _leftAtStart = Array.Empty<SystemWideRole>();
 
         /// <summary>The same keys, less any the operator has changed or switched off since: what there is to tell.</summary>
@@ -318,32 +328,33 @@ namespace JJFlexWpf
         /// <returns>The set to put in force. The operator's file is not touched.</returns>
         internal static SystemWideKeySet LeaveTakenKeys(SystemWideKeySet set, AskOwner ask)
         {
-            var left = new List<SystemWideRole>();
-            foreach (var role in SystemWideKeySet.AllRoles)
-            {
-                var chord = set.For(role);
-                if (chord == WinFormsKeys.None || !set.IsOn(role) || !IsUnchosenDefault(set, role)) continue;
-
-                HotkeyOwnershipProbe.Verdict verdict;
-                int error = 0;
-                try { verdict = ask(chord, out error); }
-                catch (Exception ex)
-                {
-                    verdict = HotkeyOwnershipProbe.Verdict.CouldNotCheck;
-                    Tracing.TraceLine("SystemWideKeys: asking about " + Describe(chord) + " failed: " + ex.Message, TraceLevel.Warning);
-                }
-                bool taken = verdict == HotkeyOwnershipProbe.Verdict.OwnedByAnotherProgram;
-                Tracing.TraceLine("SystemWideKeys: at start Windows says " + verdict + " for " + Describe(chord)
-                    + " (" + role + (error != 0 ? ", error " + error : "") + ")"
-                    + (taken ? "; left to the other program for this run" : ""), TraceLevel.Info);
-                if (!taken) continue;
-
-                left.Add(role);
-            }
-
-            _leftAtStart = _leftToTell = left.ToArray();
+            _ask = ask;
+            _wanted = set;
+            var left = Array.FindAll(SystemWideKeySet.AllRoles, role => IsAskedAbout(set, role) && IsTaken(set.For(role), role, ask, "at start"));
+            _leftAtStart = _leftToTell = left;
             System.Threading.Volatile.Write(ref _leftNoticeTaken, 0);
             return WithoutKeysLeftAtStart(set);
+        }
+
+        /// <summary>On, and at a default nobody chose: a key this program may only have if no other has it.</summary>
+        private static bool IsAskedAbout(SystemWideKeySet set, SystemWideRole role) => set.IsOn(role) && IsUnchosenDefault(set, role);
+
+        /// <summary>Whether Windows says that another program has reserved this key. When it cannot say, no.</summary>
+        private static bool IsTaken(WinFormsKeys chord, SystemWideRole role, AskOwner ask, string when)
+        {
+            HotkeyOwnershipProbe.Verdict verdict;
+            int error = 0;
+            try { verdict = ask(chord, out error); }
+            catch (Exception ex)
+            {
+                verdict = HotkeyOwnershipProbe.Verdict.CouldNotCheck;
+                Tracing.TraceLine("SystemWideKeys: asking about " + Describe(chord) + " failed: " + ex.Message, TraceLevel.Warning);
+            }
+            bool taken = verdict == HotkeyOwnershipProbe.Verdict.OwnedByAnotherProgram;
+            Tracing.TraceLine("SystemWideKeys: " + when + " Windows says " + verdict + " for " + Describe(chord)
+                + " (" + role + (error != 0 ? ", error " + error : "") + ")"
+                + (taken ? "; left to the other program for this run" : ""), TraceLevel.Info);
+            return taken;
         }
 
         /// <summary>Still at its default, and nobody chose that default on purpose.</summary>
@@ -374,12 +385,38 @@ namespace JJFlexWpf
         /// <summary>
         /// Put the operator's own choice in force, from Settings: a key left at
         /// start and still at its default stays left, and one they have changed
-        /// or switched off is no longer told of.
+        /// or switched off is no longer told of. One that comes back to its
+        /// default here, or is switched on there, was not asked about at start,
+        /// so it is now, and left if another program has it (#1618).
         /// </summary>
         internal static void ApplyChosen(SystemWideKeySet set)
         {
+            var before = _wanted;
+            _wanted = set;
+            if (_ask is { } ask)
+                _leftAtStart = _leftAtStart.Concat(SystemWideKeySet.AllRoles.Where(role =>
+                    IsAskedAbout(set, role) && !(before != null && IsAskedAbout(before, role)) && Array.IndexOf(_leftAtStart, role) < 0
+                    && IsTaken(set.For(role), role, ask, "for Settings"))).ToArray();
             _leftToTell = Array.FindAll(_leftToTell, role => set.IsOn(role) && StaysLeft(set, role));
             Apply(WithoutKeysLeftAtStart(set));
+        }
+
+        /// <summary>
+        /// The key for a role and whether it works, for the lists that name it
+        /// (#1618). Before any host has a set, as in a tool that only reads the
+        /// lists, the default.
+        /// </summary>
+        internal static (WinFormsKeys Chord, SystemWideKeyState State) StateOf(SystemWideRole role)
+        {
+            if (_wanted is not { } wanted) return (SystemWideKeySet.Defaults.For(role), SystemWideKeyState.InUse);
+            var inForce = _current;
+            var chord = inForce.For(role);
+            if (chord == WinFormsKeys.None && StaysLeft(wanted, role))
+                (chord, inForce) = (wanted.For(role), wanted);
+            else if (chord != WinFormsKeys.None && inForce.IsOn(role))
+                return (chord, SystemWideKeyState.InUse);
+            if (chord == WinFormsKeys.None) return (chord, SystemWideKeyState.NoKey);
+            return (chord, inForce.IsOn(role) ? SystemWideKeyState.LeftToAnotherProgram : SystemWideKeyState.SwitchedOff);
         }
 
         /// <summary>What to tell the operator about the keys left at start, as it stands now. Null when there is nothing.</summary>

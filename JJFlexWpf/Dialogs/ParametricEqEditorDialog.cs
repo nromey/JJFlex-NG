@@ -228,14 +228,37 @@ namespace JJFlexWpf
             return Write(s, Lexicon.Get("audio.eq.field_value", ("field", FieldName(field)), ("value", FieldValue(b, field))));
         }
 
-        /// <summary>The field the cursor is on, back to what an added band has.</summary>
-        public string ReturnFieldToDefault() => Current switch
+        /// <summary>What an added band has in a field: the built-in default. A kind is its name, the rest are numbers.</summary>
+        internal static EngineSettingValue AddedBandValue(Field f) => f switch
         {
-            Field.Kind => Set(Field.Kind, ParametricEqKinds.All.ToList().IndexOf(ParametricEqKinds.Peaking)),
-            Field.Frequency => Set(Field.Frequency, 1000),
-            Field.Gain => Set(Field.Gain, 0),
-            _ => Set(Field.Q, 1),
+            Field.Kind => new(0, ParametricEqKinds.Peaking),
+            Field.Frequency => new(1000),
+            Field.Gain => new(0),
+            _ => new(1),
         };
+
+        /// <summary>The field the cursor is on and its value in words; null, and why in words, with no band or for a gain this kind does not use.</summary>
+        internal EngineSettingValue? FieldNow(out string text)
+        {
+            var b = CurrentBand(_read());
+            if (b == null) { text = Lexicon.Get("audio.eq.no_bands"); return null; }
+            text = FieldValue(b, Current);
+            return Current switch
+            {
+                Field.Kind => new(0, b.Kind),
+                Field.Frequency => new(b.FrequencyHz),
+                Field.Gain => ParametricEqKinds.UsesGain(b.Kind) ? new(b.GainDb) : null,
+                _ => new(b.Q),
+            };
+        }
+
+        /// <summary>Put the field the cursor is on to a default, and say it with <paramref name="which"/> default that was (#1608).</summary>
+        internal string PutField(EngineSettingValue value, string which)
+        {
+            if (FieldNow(out string why) == null) return why;
+            string said = Set(Current, value.Choice is { } kind ? ParametricEqKinds.All.ToList().IndexOf(kind) : value.Number);
+            return LastTiming == null || LastTiming.Timing == TxChangeTiming.Refused ? said : said + ". " + which;
+        }
 
         /// <summary>Add a band after the current one: a bell at 1 kHz, 0 dB, Q 1, which changes nothing until it is moved.</summary>
         public string AddBand()

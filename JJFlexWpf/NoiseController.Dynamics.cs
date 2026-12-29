@@ -275,12 +275,11 @@ namespace JJFlexWpf
             SetDynamics(lever, next, source);
         }
 
-        /// <summary>Backspace on a compressor or limiter setting (#1553): back to what a new setup has.</summary>
-        public void ReturnDynamicsToDefault(DynamicsLever lever, string source) =>
-            SetDynamics(lever, TxDynamicsEditorModel.ValueOf(lever, new TxCompressorSetup(), new TxLimiterSetup()), source);
-
         /// <summary>Set a lever and say it: a continuous lever is live (S15); a switch waits for the unkey and says so.</summary>
-        public void SetDynamics(DynamicsLever lever, double value, string source, bool speak = true)
+        public void SetDynamics(DynamicsLever lever, double value, string source, bool speak = true) => PutDynamics(lever, value, source, speak, null);
+
+        /// <param name="which">Which default this is (#1608), said after the value.</param>
+        private void PutDynamics(DynamicsLever lever, double value, string source, bool speak, string? which)
         {
             using var owned = OwnTx(source);
             using var oneUtterance = OneUtterance();
@@ -299,7 +298,7 @@ namespace JJFlexWpf
             NoiseSettingsJournal.Record(NoiseJournalKind.Lever, TxSource(source), lever.Stage, lever.Key,
                 was.ToString(CultureInfo.InvariantCulture), asked.ToString(CultureInfo.InvariantCulture));
             if (speak)
-                Say(L("audio.noise_surface.tx.gate_lever", ("lever", DynamicsLeverName(lever)), ("value", DynamicsValueText(lever, asked))), DynamicsSubject(lever.Stage));
+                Say(WithWhich(L("audio.noise_surface.tx.gate_lever", ("lever", DynamicsLeverName(lever)), ("value", DynamicsValueText(lever, asked))), which), DynamicsSubject(lever.Stage));
             SayAtUnkey(timing);
         }
 
@@ -393,23 +392,10 @@ namespace JJFlexWpf
                 _persist();
                 return;
             }
-            try
-            {
-                string root = RadioConfig.AppDataRoot;
-                if (!string.IsNullOrEmpty(root))
-                {
-                    var file = AudioOutputConfig.Load(root);
-                    file.RadioProcessorOffWithCompressor = on;
-                    AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-                    file.Save(root);
-                }
-                else AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine("NoiseController: the processor handoff setting could not be saved: " + ex.Message);
-                AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-            }
+            // Said after this action's own words, as every other audio choice's refused save is (#1599).
+            AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
+            if (!AudioOutputConfig.UpdateSaved(RadioConfig.AppDataRoot, c => c.RadioProcessorOffWithCompressor = on))
+                AudioOutputConfig.SayChoiceNotSaved();
         }
 
         // ────────────────────────────────────────────────────────────────
