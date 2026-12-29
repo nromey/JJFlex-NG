@@ -1299,6 +1299,7 @@ namespace JJFlexWpf
             rootConfig.SaveOnly(changed);
             if (!rootConfig.Save(rootConfigDir)) return false;
             chosen.NoteHeldBy(rootConfig);
+            chosen._handedTo?.NoteHeldBy(rootConfig, changed);   // saved now, so no change of theirs to save either
             return true;
         }
 
@@ -1699,6 +1700,7 @@ namespace JJFlexWpf
                 MeterToneEngine.ApplyPreset(MeterPreset ?? "RX Monitor");
 
             NoteEngineApplied();
+            NoteShownValuesApplied();
         }
 
         /// <summary>
@@ -1773,7 +1775,7 @@ namespace JJFlexWpf
             EarconLevelTrims = liveTrims;
             // #1369: the slider applies only live.
             PcOutputVolumeDb = Radios.FlexBase.PcOutputVolumeDbSetting;
-            LeaveUnchangedLiveValues();
+            LeaveUnchangedLiveValues(EditedLive);
         }
 
         /// <summary>
@@ -1991,7 +1993,7 @@ namespace JJFlexWpf
             // migrated, which is a lie about the file's own contents.
             MeterConfigVersion = MeterConfigMigration.CurrentVersion;
             CountdownDefaultsVersion = Radios.CountdownSettings.CurrentDefaultsVersion;
-            LeaveUnchangedLiveValues();
+            LeaveUnchangedLiveValues([.. EditedLive, .. MetersPanelSettings]);
         }
     }
 

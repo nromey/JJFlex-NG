@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using JJFlexWpf.Controls;
+using JJFlexWpf.Dialogs;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
 using Xunit;
@@ -26,6 +27,9 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
     private readonly int _volume = FlexBase.PcOutputVolumeDbSetting;
     private readonly MeterSlot[] _slots = MeterToneEngine.Slots.ToArray();
     private readonly TxNoiseSetup _transmit = TransmitNoiseConfig.CaptureLive();
+    private readonly bool _peakWatcher = MeterToneEngine.PeakWatcherEnabled;
+    private readonly (VerbosityLevel Level, bool Callsign, bool Offer) _shown =
+        (ScreenReaderOutput.CurrentVerbosity, FlexBase.CallsignCheckOn, StationSaveOffer.AccountValue);
 
     public AudioSettingsSavedAloneTests()
     {
@@ -39,6 +43,8 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
     public void Dispose()
     {
         FlexBase.PcOutputVolumeDbSetting = _volume;
+        (ScreenReaderOutput.CurrentVerbosity, FlexBase.CallsignCheckOn, StationSaveOffer.AccountValue) = _shown;
+        MeterToneEngine.PeakWatcherEnabled = _peakWatcher;
         MeterToneEngine.Slots.Clear();
         MeterToneEngine.Slots.AddRange(_slots);
         TxAudioConditioning.ApplySetup(_transmit);
@@ -202,6 +208,154 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
         Assert.Equal((31, 720), (inUse.CwSpeedWpm, inUse.CwSidetoneHz));
         Assert.True(AudioOutputConfig.PersistUserScope(settings, _dir));
         Assert.Equal((31, 720), (OnDisk().CwSpeedWpm, OnDisk().CwSidetoneHz));
+
+        // Saved, it is no change of the settings in use any more.
+        AnotherCopy(c => c.CwSpeedWpm = 18);
+        inUse.BrailleEnabled = !inUse.BrailleEnabled;
+        Assert.True(inUse.Save(_dir));
+        Assert.Equal((18, inUse.BrailleEnabled), (OnDisk().CwSpeedWpm, OnDisk().BrailleEnabled));
+    }
+
+    [Fact]
+    public void A_choice_handed_over_whose_save_was_refused_is_saved_with_the_settings_in_use()
+    {
+        var settings = OnDisk();
+        var inUse = OnDisk();
+        settings.CwSpeedWpm = 31;
+        inUse.TakeChangesOf(settings);
+        Assert.False(WhileLocked(() => AudioOutputConfig.PersistUserScope(settings, _dir)));
+
+        AnotherCopy(c => c.CwSidetoneHz = 720);
+        Assert.True(inUse.Save(_dir));
+        Assert.Equal((31, 720), (OnDisk().CwSpeedWpm, OnDisk().CwSidetoneHz));
+    }
+
+    /// <summary>What the settings in use changed for themselves is not settled by a window's save of something else.</summary>
+    [Fact]
+    public void A_windows_save_settles_only_what_it_wrote()
+    {
+        var settings = OnDisk();                             // still has the tone the other copy replaces
+        AnotherCopy(c => c.CwSidetoneHz = 720);
+        var inUse = OnDisk();
+        inUse.CwSidetoneHz = settings.CwSidetoneHz;          // chosen in the settings in use, and not saved yet
+        settings.CwSpeedWpm = 31;
+        inUse.TakeChangesOf(settings);
+        Assert.True(AudioOutputConfig.PersistUserScope(settings, _dir));
+
+        Assert.True(inUse.Save(_dir));
+        Assert.Equal((31, 610), (OnDisk().CwSpeedWpm, OnDisk().CwSidetoneHz));
+    }
+
+    // ---- what Settings shows, and keeps as it is live when nobody touched it ----
+
+    private static (int, bool, bool) Shown(AudioOutputConfig c) => (c.SpeechVerbosity, c.RequireCallsignToTransmit, c.OfferStationSaveOnDisconnect);
+
+    /// <summary>The file holds Terse, no check and no offer; this program has them in use; then the other copy
+    /// saves the opposite of each.</summary>
+    private void AnotherCopyChoosesTheOtherOfEach()
+    {
+        AnotherCopy(c => (c.SpeechVerbosity, c.RequireCallsignToTransmit, c.OfferStationSaveOnDisconnect) = (1, false, false));
+        var start = OnDisk();
+        (ScreenReaderOutput.CurrentVerbosity, FlexBase.CallsignCheckOn, StationSaveOffer.AccountValue) = (VerbosityLevel.Terse, false, false);
+        start.NoteShownValuesApplied();
+        AnotherCopy(c => (c.SpeechVerbosity, c.RequireCallsignToTransmit, c.OfferStationSaveOnDisconnect) = (2, true, true));
+    }
+
+    /// <summary>Settings' commit of the three: put in these settings, then in use, as its save does.</summary>
+    private static void Commit(AudioOutputConfig settings, bool chosen, int level, bool check, bool offer)
+    {
+        SettingsDialog.PutVerbosity(settings, chosen, level, ScreenReaderOutput.CurrentVerbosity);
+        SettingsDialog.PutCallsignCheck(settings, loaded: chosen != check, ticked: check, liveNow: FlexBase.CallsignCheckOn);
+        SettingsDialog.PutStationSaveOffer(settings, shown: chosen != offer, ticked: offer);
+        (ScreenReaderOutput.CurrentVerbosity, FlexBase.CallsignCheckOn, StationSaveOffer.AccountValue) =
+            ((VerbosityLevel)settings.SpeechVerbosity, settings.RequireCallsignToTransmit, settings.OfferStationSaveOnDisconnect);
+        settings.NoteShownValuesApplied();
+    }
+
+    private bool SaveIt(AudioOutputConfig settings, bool withARadio)
+    {
+        if (!withARadio) return AudioOutputConfig.PersistUserScope(settings, _dir);
+        AudioOutputConfig.EngineHoldsSavedConfig = false;    // reads back the verbosity alone; the engine is not ours here
+        settings.CaptureFromEngine();
+        return settings.Save(_dir);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Settings_OK_leaves_the_verbosity_the_callsign_check_and_the_offer_nobody_touched(bool withARadio, bool openedBefore)
+    {
+        AudioOutputConfig? settings = null;
+        if (openedBefore)
+        {
+            AnotherCopy(c => (c.SpeechVerbosity, c.RequireCallsignToTransmit, c.OfferStationSaveOnDisconnect) = (1, false, false));
+            settings = OnDisk();
+        }
+        AnotherCopyChoosesTheOtherOfEach();
+        settings ??= OnDisk();
+
+        Commit(settings, chosen: false, level: 0, check: true, offer: true);
+        Assert.Equal((1, false, false), Shown(settings));    // what is live stays live
+        settings.CwSpeedWpm = 31;
+        Assert.True(SaveIt(settings, withARadio));
+        Assert.Equal((2, true, true), Shown(OnDisk()));
+        Assert.Equal(31, OnDisk().CwSpeedWpm);
+    }
+
+    /// <summary>Also when the choice is what this program already used.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settings_OK_writes_the_verbosity_the_callsign_check_and_the_offer_chosen_there(bool withARadio)
+    {
+        AnotherCopyChoosesTheOtherOfEach();
+        var settings = OnDisk();
+        Commit(settings, chosen: true, level: 1, check: false, offer: false);
+        Assert.True(SaveIt(settings, withARadio));
+        Assert.Equal((1, false, false), Shown(OnDisk()));
+
+        // After an Apply that touched none of them, too.
+        AnotherCopy(c => c.SpeechVerbosity = 2);
+        Commit(settings, chosen: false, level: 0, check: true, offer: true);
+        Assert.True(SaveIt(settings, withARadio));
+        Assert.Equal(2, OnDisk().SpeechVerbosity);
+        Commit(settings, chosen: true, level: 1, check: false, offer: false);
+        Assert.True(SaveIt(settings, withARadio));
+        Assert.Equal(1, OnDisk().SpeechVerbosity);
+    }
+
+    /// <summary>A level chosen with its key whose save was refused is live and not in the file. Settings' OK saves it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Settings_OK_saves_a_live_verbosity_whose_own_save_was_refused(bool withARadio)
+    {
+        AnotherCopyChoosesTheOtherOfEach();
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;
+        Assert.False(WhileLocked(() => AudioOutputConfig.UpdateSaved(_dir, c => c.SpeechVerbosity = 0)));
+
+        var settings = OnDisk();
+        Commit(settings, chosen: false, level: 2, check: true, offer: true);
+        Assert.True(SaveIt(settings, withARadio));
+        Assert.Equal((0, true, true), Shown(OnDisk()));
+    }
+
+    /// <summary>Settings has the meter peak watcher too, filled from the file: turned back to what is live, it is a choice.</summary>
+    [Fact]
+    public void Reading_back_the_live_volume_does_not_drop_a_meter_choice_made_in_Settings()
+    {
+        var start = OnDisk();
+        MeterToneEngine.PeakWatcherEnabled = start.PeakWatcherEnabled;
+        start.NoteEngineApplied();
+        AnotherCopy(c => c.PeakWatcherEnabled = !start.PeakWatcherEnabled);
+
+        var settings = OnDisk();
+        settings.PeakWatcherEnabled = start.PeakWatcherEnabled;
+        settings.CaptureValuesEditedLive();
+        Assert.True(AudioOutputConfig.PersistUserScope(settings, _dir));
+        Assert.Equal(start.PeakWatcherEnabled, OnDisk().PeakWatcherEnabled);
     }
 
     /// <summary>Settings puts its choices in use and then saves them; the save can be refused.</summary>

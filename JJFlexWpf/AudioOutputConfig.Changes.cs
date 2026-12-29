@@ -33,7 +33,7 @@ namespace JJFlexWpf
 
         /// <summary>
         /// The settings that are changed live and read back into a config at a save, as the file held
-        /// them when they were last put in use or saved. Only those of the two lists below. A live value
+        /// them when they were last put in use or saved. Only those of the three lists below. A live value
         /// that still reads the same is not a choice anybody made since. Under <see cref="SavedFileGate"/>.
         /// </summary>
         private static AsSaved? _liveAsSaved;
@@ -41,6 +41,13 @@ namespace JJFlexWpf
         /// <summary>What <see cref="CaptureValuesEditedLive"/> reads back.</summary>
         private static readonly string[] EditedLive =
             { nameof(RxDuckEnabled), nameof(RxDuckDepthDb), nameof(RxDuckTiming), nameof(EarconLevelTrims), nameof(PcOutputVolumeDb) };
+
+        /// <summary>
+        /// What Settings shows and, where the operator did not touch it, keeps as it is live: another road
+        /// of this program can have changed it while Settings was open.
+        /// </summary>
+        private static readonly string[] ShownLive =
+            { nameof(SpeechVerbosity), nameof(RequireCallsignToTransmit), nameof(OfferStationSaveOnDisconnect) };
 
         /// <summary>What the meters panel saves together (<see cref="Controls.MetersPanel.PanelChoicesNow"/>).</summary>
         private static readonly string[] MetersPanelSettings =
@@ -109,11 +116,12 @@ namespace JJFlexWpf
         /// Where these settings hold what <paramref name="other"/> knows to be in the same file, that is no
         /// change to save: it was just copied from there, or just written there.
         /// </summary>
-        private void NoteHeldBy(AudioOutputConfig other)
+        /// <param name="only">The settings to look at; null for all.</param>
+        private void NoteHeldBy(AudioOutputConfig other, HashSet<string>? only = null)
         {
             if (_asSaved is not { } mine || other._asSaved is not { } theirs || !mine.IsFor(theirs.Folder)) return;
             var now = SettingsIn(Written(this));
-            foreach (string name in now.Keys.Union(mine.Settings.Keys).ToList())
+            foreach (string name in now.Keys.Union(mine.Settings.Keys).Where(n => only?.Contains(n) != false).ToList())
                 if (In(now, name) == In(theirs.Settings, name)) Set(mine.Settings, name, In(now, name));
         }
 
@@ -124,10 +132,15 @@ namespace JJFlexWpf
         /// </summary>
         internal void TakeChangesOf(AudioOutputConfig committed)
         {
+            committed._handedTo = this;
             var changed = committed._asSaved is { } was ? committed.ChangesSince(was.Folder) : null;
             foreach (var setting in SavedSettings.Where(p => changed == null || changed.Contains(p.Name)))
                 setting.SetValue(this, setting.GetValue(committed));
         }
+
+        /// <summary>The settings in use that took this window's changes (<see cref="TakeChangesOf"/>). They stay
+        /// unsaved there until this window's own save has landed.</summary>
+        private AudioOutputConfig? _handedTo;
 
         /// <summary>Every saved setting, except the shared favourites, which have their own writer.</summary>
         private static IEnumerable<PropertyInfo> SavedSettings =>
@@ -157,15 +170,35 @@ namespace JJFlexWpf
         /// A live value just read into these settings that nobody has changed since it was put in use is no
         /// change to save, whatever the file holds by now: another copy of the program may have written it.
         /// </summary>
-        private void LeaveUnchangedLiveValues()
+        private void LeaveUnchangedLiveValues(params string[] names)
         {
             lock (SavedFileGate)
             {
                 if (_asSaved is not { } was || _liveAsSaved is not { } live || !live.IsFor(was.Folder)) return;
                 var now = SettingsIn(Written(this));
-                foreach (var (name, value) in live.Settings)
-                    if (In(now, name) == value) was.Settings[name] = value;
+                foreach (string name in names)
+                    if (In(live.Settings, name) is { } value && In(now, name) == value) was.Settings[name] = value;
             }
+        }
+
+        /// <summary>The live values of <see cref="ShownLive"/> are the ones of these settings: at the start of the
+        /// program and at each <see cref="Apply"/>.</summary>
+        internal void NoteShownValuesApplied() => NoteLiveAsSaved(ShownLive, live =>
+        {
+            live.SpeechVerbosity = (int)Radios.ScreenReaderOutput.CurrentVerbosity;
+            live.RequireCallsignToTransmit = Radios.FlexBase.CallsignCheckOn;
+            live.OfferStationSaveOnDisconnect = Radios.StationSaveOffer.AccountValue;
+        });
+
+        /// <summary>
+        /// Settings' commit has set <paramref name="name"/> here, one of <see cref="ShownLive"/>. Chosen there, it
+        /// is saved, also when this program already used that value: the file can hold another. Not touched there,
+        /// it is the live value, and a change only if it was changed since it was put in use or saved.
+        /// </summary>
+        internal void NoteCommitted(string name, bool chosen)
+        {
+            if (chosen) _asSaved?.Settings.Remove(name);
+            else LeaveUnchangedLiveValues(name);
         }
 
         /// <summary>
@@ -204,7 +237,7 @@ namespace JJFlexWpf
             var now = SettingsIn(mine);
             _asSaved = new AsSaved(folder, now);
             if (_liveAsSaved is not { } live || !live.IsFor(folder)) return;
-            foreach (string name in (written ?? now.Keys).Where(n => EditedLive.Contains(n) || MetersPanelSettings.Contains(n)))
+            foreach (string name in (written ?? now.Keys).Where(n => EditedLive.Contains(n) || MetersPanelSettings.Contains(n) || ShownLive.Contains(n)))
                 Set(live.Settings, name, In(now, name));
         }
     }

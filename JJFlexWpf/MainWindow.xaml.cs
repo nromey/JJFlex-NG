@@ -455,6 +455,7 @@ public partial class MainWindow : UserControl
                 Radios.HertzSpeech.SpeakUnits = userConfig.FilterWidthUnits;
                 // #1306: the callsign check, before any radio can be opened.
                 Radios.FlexBase.CallsignCheckOn = userConfig.RequireCallsignToTransmit;
+                userConfig.NoteShownValuesApplied();
                 // #1339 repair 1: the statics Settings and its Audio Devices
                 // picker show and edit live (the trims, the duck, the PC output
                 // volume, the transmit sample rate). Left at their defaults
