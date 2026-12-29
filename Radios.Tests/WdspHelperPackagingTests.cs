@@ -223,8 +223,11 @@ namespace Radios.Tests
             File.WriteAllText(Path.Combine(repo, ".gitattributes"), "*.cmd text eol=crlf\n");
             string pinned = Commit();
             File.WriteAllText(Path.Combine(repo, "src", "main.c"), "later\n");
-            Commit();
+            string later = Commit();
             PinTo(pinned);
+            // git answers with the later commit when asked for the pinned one, unless it is told not to.
+            Assert.Equal(0, Run("git", repo, "replace", pinned, later).Exit);
+            Assert.Equal("later", Run("git", repo, "show", pinned + ":src/main.c").Output.Trim());
             var good = Source();
             Assert.True(good.Exit == 0, good.Output);
             using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))

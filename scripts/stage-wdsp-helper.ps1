@@ -152,7 +152,8 @@ if (-not $HelperRepo) { $HelperRepo = Join-Path (Split-Path -Parent $root) 'jjfl
 # Windows PowerShell turns a native program's stderr into an error under 'Stop'.
 function Invoke-HelperGit {
   $ErrorActionPreference = 'Continue'
-  $out = & git -C $HelperRepo @args 2>$null
+  # A replacement ref would let another commit answer to the pinned one's name.
+  $out = & git --no-replace-objects -C $HelperRepo @args 2>$null
   return [pscustomobject]@{ Code = $LASTEXITCODE; Text = (@($out) -join "`n").Trim() }
 }
 
