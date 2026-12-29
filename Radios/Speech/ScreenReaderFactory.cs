@@ -8,9 +8,10 @@ namespace Radios.Speech
     /// Brings the speech backend up. Prism, or nothing.
     ///
     /// Prism handles the no-screen-reader case itself by acquiring SAPI, so a
-    /// failure here means prism.dll is missing or broken — a deployment fault
-    /// rather than an environment one. It is traced loudly and reported on
-    /// every launch by <see cref="ScreenReaderOutput.TraceBackend"/>.
+    /// failure here means prism.dll is missing or broken, or that no screen
+    /// reader runs and Windows has no voice that starts, as with no working
+    /// sound. Which one is traced loudly and reported on every launch by
+    /// <see cref="ScreenReaderOutput.TraceBackend"/>.
     /// </summary>
     public static class ScreenReaderFactory
     {
@@ -26,17 +27,13 @@ namespace Radios.Speech
                 return prism;
             }
 
+            var why = prism.WhyNot;
             prism.Dispose();
 
             // Traced at Error deliberately. This is not a degraded mode, it is
             // an application that cannot talk to the person using it.
-            Tracing.TraceLine(
-                "Speech backend: NONE. Prism could not initialise, so the application "
-                + "has no speech and no braille. prism.dll is expected at "
-                + "runtimes\\win-x64\\native\\prism.dll — check it shipped and "
-                + "that the process is 64-bit.",
-                TraceLevel.Error);
-            return new NullScreenReader();
+            Tracing.TraceLine(SpeechFailureAlert.CauseLine(why), TraceLevel.Error);
+            return new NullScreenReader(why);
         }
     }
 }

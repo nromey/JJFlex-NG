@@ -1577,6 +1577,18 @@ namespace Radios
         }
 
         /// <summary>
+        /// Why the application has no speech; None while it has. For the box that tells the operator
+        /// so at start (<see cref="Speech.SpeechFailureAlert"/>) and for the trace.
+        /// </summary>
+        public static Speech.NoSpeechCause WhyNoSpeech =>
+            IsAvailable ? Speech.NoSpeechCause.None : _backend switch
+            {
+                Speech.NullScreenReader nothing => nothing.Why,
+                null => Speech.NoSpeechCause.LibraryFailed,        // Initialize threw
+                _ => Speech.NoSpeechCause.NothingToSpeakWith,      // it is up, and lost what it spoke with
+            };
+
+        /// <summary>
         /// Re-state which speech backend is live, for the trace file.
         ///
         /// Initialize() runs from ApplicationEvents before GetConfigInfo turns
@@ -1758,6 +1770,9 @@ namespace Radios
                     + $"tier={Tier}, "
                     + $"speech={_available}, braille={_backend?.HasBraille == true}",
                     TraceLevel.Info);
+                // The factory said why, before there was a file to say it in.
+                if (WhyNoSpeech is not Speech.NoSpeechCause.None and var why)
+                    Tracing.TraceLine(Speech.SpeechFailureAlert.CauseLine(why), TraceLevel.Error);
 
                 bool healthy = ScreenReaderPresence.ProbeWorks();
                 string seen = ScreenReaderPresence.Detect() ?? "none";

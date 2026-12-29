@@ -73,6 +73,12 @@ namespace Radios.Speech
         /// </summary>
         public event Action<SpeechTier, string?>? ChannelChanged;
 
+        /// <summary>
+        /// Why <see cref="Initialize"/> returned false. Until it has got as far as asking for something to
+        /// speak with, a failure is the library's own; None once it is up.
+        /// </summary>
+        internal NoSpeechCause WhyNot { get; private set; } = NoSpeechCause.LibraryFailed;
+
         public string BackendName => "Prism";
         public string? DetectedReader { get; private set; }
         public bool HasSpeech => _backend != IntPtr.Zero && (_supportsOutput || _supportsSpeak);
@@ -175,6 +181,7 @@ namespace Radios.Speech
                 }
 
                 _backend = SelectBackend(out var tier);
+                WhyNot = NoSpeechCause.NothingToSpeakWith;
                 if (_backend == IntPtr.Zero)
                 {
                     Tracing.TraceLine("Prism: no screen reader or TTS backend available.", TraceLevel.Warning);
@@ -195,11 +202,14 @@ namespace Radios.Speech
                     + $"braille={_supportsBraille}, stop={_supportsStop}, "
                     + $"isSpeaking={_supportsIsSpeaking}).",
                     TraceLevel.Info);
+                WhyNot = NoSpeechCause.None;
                 return true;
             }
-            catch (DllNotFoundException ex)
+            catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
             {
-                Tracing.TraceLine($"Prism: prism.dll not found ({ex.Message}).", TraceLevel.Warning);
+                Tracing.TraceLine($"Prism: prism.dll could not be loaded ({ex.Message}).", TraceLevel.Warning);
+                WhyNot = NoSpeechCause.LibraryNotLoaded;
+                Cleanup();
                 return false;
             }
             catch (Exception ex)
