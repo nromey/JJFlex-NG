@@ -333,7 +333,7 @@ namespace JJFlexWpf
         /// <summary>Point the cursor at an engine in a direction (an operator's action, now).</summary>
         private void Point(string? id, DenoiseDirection direction)
         {
-            if (NotInThisVersion(id)) return;   // never the cursor, and its direction is not taken either (bench round 2)
+            if (NeverTheCursor(id)) return;   // never the cursor, and its direction is not taken either (bench round 2)
             Current = id;
             _currentDirection = direction;
         }
@@ -341,7 +341,7 @@ namespace JJFlexWpf
         /// <summary>Point the cursor from work scheduled at <paramref name="epoch"/>, only if nothing has moved the cursor's ownership since.</summary>
         private void PointLater(string id, DenoiseDirection direction, long epoch)
         {
-            if (epoch != _cursorEpoch || NotInThisVersion(id)) return;
+            if (epoch != _cursorEpoch || NeverTheCursor(id)) return;
             Point(id, direction);
             CurrentLeverIndex = 0;
         }
@@ -427,8 +427,7 @@ namespace JJFlexWpf
             if (e == null) return id;
             string? marker = e.Factory == null ? Lexicon.Get("audio.noise_surface.marker.not_in_version")
                 : TransmitAvailability(e) is var reason && reason != Unavailability.None ? Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)) : null;
-            string name = NameOf(id);
-            return string.IsNullOrEmpty(marker) ? name : name + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(NameOf(id), marker);
         }
 
         /// <summary>Whether an engine can run on transmit, judged on the model its TRANSMIT slot holds (an RNNoise model is per direction).</summary>
@@ -467,12 +466,13 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.tx.receive_only", ("engine", NameOf(id))), SpeechSubject.TransmitNoiseUnavailable);
                 return;
             }
+            if (!TransmitIsOn(id) && WaitsForFirstLook(e, DenoiseDirection.Transmit, () => TransmitToggle(id, source))) return;
             // An engine this version cannot run is refused and never becomes the
             // arrows' engine (bench round, item 9): its levers and favourite would
             // then act on something that is not there.
-            if (e.Factory != null) { Point(id, DenoiseDirection.Transmit); CurrentLeverIndex = 0; }
+            if (!NeverTheCursor(id)) { Point(id, DenoiseDirection.Transmit); CurrentLeverIndex = 0; }
             if (TransmitIsOn(id)) TxTurnOff(e, source, speak: true);
-            else TxTurnOn(e, source, speak: true, model: null, out _);
+            else TxTurnOn(e, source, speak: true, model: null, out _, mayOffer: true);
         }
 
         /// <summary>Turn a transmit engine on or off outright (a check item, Home's On box when its engine is chosen).</summary>
@@ -482,6 +482,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             if (TransmitIsOn(id) == on)
             {
+                if (id == NvidiaRuntime.EngineId || (on && _catalog.Find(id)?.Family == DenoiseFamily.Neural)) DropWaitingPress(DenoiseDirection.Transmit);
                 Point(id, DenoiseDirection.Transmit);
                 Say(L(on ? "audio.noise_surface.on" : "audio.noise_surface.off", ("engine", TxName(id))), SpeechSubject.TransmitNoiseEngineSwitch);
                 return;
@@ -523,14 +524,15 @@ namespace JJFlexWpf
                 return;
             }
             if (chain.WantsEnabled(family) && e != null) { Say(L("audio.noise_surface.on", ("engine", TxName(id))), SpeechSubject.TransmitNoiseEngineSwitch); return; }
-            if (e == null) return;
+            if (e == null || WaitsForFirstLook(e, DenoiseDirection.Transmit, () => TransmitSetSlotOn(family, on, source))) return;
             Point(id, DenoiseDirection.Transmit);
-            TxTurnOn(e, source, speak: true, model: null, out _);
+            TxTurnOn(e, source, speak: true, model: null, out _, mayOffer: true);
         }
 
         /// <summary>A newer action on a slot wins over an engine field's unsettled choice for it: the settle is cancelled and the pending choice forgotten.</summary>
         private void CancelTransmitSettle(DenoiseFamily family)
         {
+            if (family == DenoiseFamily.Neural) DropWaitingPress(DenoiseDirection.Transmit);
             if (_txSettling.TryGetValue(family, out var pending)) { pending.Dispose(); _txSettling.Remove(family); }
             _txPendingChoice.Remove(family);
         }
@@ -539,6 +541,7 @@ namespace JJFlexWpf
         {
             if (_txChain() is not { } chain) return TxChangeResult.Now;
             CancelTransmitSettle(e.Family!.Value);
+            ForgetNvidiaPress(e.Family, DenoiseDirection.Transmit);
             var result = chain.SetEnabled(e.Family!.Value, false);
             NoiseSettingsJournal.Record(NoiseJournalKind.Switch, TxSource(source), e.Id, "", "on", "off");
             if (!speak) return result;
@@ -553,12 +556,12 @@ namespace JJFlexWpf
         /// <paramref name="timing"/> what the chain answered (repair round 1,
         /// item 4: a caller that speaks for itself aggregates this, never the
         /// key state). An engine that cannot run is still chosen, as an intent,
-        /// and says why.
+        /// and says why; one this computer cannot run at all is refused.
         /// </summary>
-        private string? TxTurnOn(DenoiseEngineEntry e, string source, bool speak, string? model, out TxChangeResult timing)
+        private string? TxTurnOn(DenoiseEngineEntry e, string source, bool speak, string? model, out TxChangeResult timing, bool mayOffer = false)
         {
             timing = TxChangeResult.Now;
-            if (_txChain() is not { } chain) return null;
+            if (_txChain() is not { } chain || RefuseNotHere(e, DenoiseDirection.Transmit, speak)) return null;
             var family = e.Family!.Value;
             CancelTransmitSettle(family);
             if (e.Factory == null)
@@ -569,6 +572,8 @@ namespace JJFlexWpf
             string chosen = chain.ChosenEngineId(family);
             string? replaced = chain.WantsEnabled(family) && chosen != e.Id && chosen.Length > 0 ? chosen : null;
             if (model != null) timing = Later(timing, chain.SetSetting(e.Id, "model", new EngineSettingValue(0, model)));
+            if (replaced != null) ForgetNvidiaPress(family, DenoiseDirection.Transmit);
+            bool answerWaits = LookAgainFor(e, speak, replaced, mayOffer, DenoiseDirection.Transmit);
             var choose = chain.ChooseEngine(family, e.Id);
             if (choose.Timing == TxChangeTiming.Refused)
             {
@@ -585,21 +590,25 @@ namespace JJFlexWpf
                     new NoiseJournalChange(e.Id, "", "off", "on"),
                     new NoiseJournalChange(replaced, "", "on", "off"),
                 }));
-            if (speak)
-            {
-                var reason = e.Factory == null ? Unavailability.InitFailed : TransmitAvailability(e);
-                if (reason != Unavailability.None) SpeakUnavailable(e, reason, kept: true, replaced: replaced, direction: DenoiseDirection.Transmit);
-                else
-                {
-                    string sentence = replaced == null
-                        ? L("audio.noise_surface.on", ("engine", TxName(e.Id)))
-                        : L("audio.noise_surface.on_replacing", ("engine", TxName(e.Id)), ("other", TxName(replaced)));
-                    if (TransmitDelayClause(e) is string delay) sentence += " " + delay;
-                    Say(sentence, SpeechSubject.TransmitNoiseEngineSwitch);
-                }
-                SayAtUnkey(timing);
-            }
+            if (speak && answerWaits) _nvTx.Timing = timing;
+            else if (speak) SpeakTransmitOn(e, replaced, timing);
             return replaced;
+        }
+
+        /// <summary>The answer to turning a transmit engine on: that it is, or why it cannot run, and whether it waits for the unkey.</summary>
+        private void SpeakTransmitOn(DenoiseEngineEntry e, string? replaced, TxChangeResult timing)
+        {
+            var reason = e.Factory == null ? Unavailability.InitFailed : TransmitAvailability(e);
+            if (reason != Unavailability.None) SpeakUnavailable(e, reason, kept: true, replaced: replaced, direction: DenoiseDirection.Transmit);
+            else
+            {
+                string sentence = replaced == null
+                    ? L("audio.noise_surface.on", ("engine", TxName(e.Id)))
+                    : L("audio.noise_surface.on_replacing", ("engine", TxName(e.Id)), ("other", TxName(replaced)));
+                if (TransmitDelayClause(e) is string delay) sentence += " " + delay;
+                Say(sentence, SpeechSubject.TransmitNoiseEngineSwitch);
+            }
+            SayAtUnkey(timing);
         }
 
         /// <summary>The later of two timings: a change waits if either part of it waits.</summary>
@@ -628,6 +637,8 @@ namespace JJFlexWpf
         {
             // Repair round 1, item 7: Terse gets the short form; Critical says no delay.
             if (_speaker.Verbosity < VerbosityLevel.Terse || _config()?.NoiseSayDelays == false) return null;
+            // NVIDIA's is said by itself once it runs, where it can be kept out of the log (SayNvidiaDelay).
+            if (!EngineTimings.MayBeShared(e.Id)) return null;
             if (!HasDelay(e.Id, out int? ms, DenoiseDirection.Transmit) || ms is not int value || value <= 0) return null;
             return L(Chatty ? "audio.noise_surface.tx.delay_clause" : "audio.noise_surface.tx.delay_clause_short", ("ms", value));
         }
@@ -650,6 +661,7 @@ namespace JJFlexWpf
         public void TransmitChooseSlotEngine(DenoiseFamily family, string id, string source)
         {
             if (_txSettling.TryGetValue(family, out var pending)) { pending.Dispose(); _txSettling.Remove(family); }
+            if (family == DenoiseFamily.Neural) Nv(DenoiseDirection.Transmit).WaitingPress = null; // the field shows the newer one
             long epoch = _cursorEpoch;
             IDisposable? handle = null;
             handle = _scheduler.After(TimeSpan.FromMilliseconds(EngineSettleMs), () =>
@@ -667,8 +679,10 @@ namespace JJFlexWpf
         {
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             using var oneUtterance = OneUtterance();
-            _txPendingChoice.Remove(family);
             var e = _catalog.Find(id);
+            if (_txChain() is { } now && e != null && OffersTransmit(e) && e.Family == family && now.ChosenEngineId(family) != id
+                && WaitsForFirstLook(e, DenoiseDirection.Transmit, () => ApplyTransmitSlotChoice(family, id, source, epoch), shown: true)) return;
+            _txPendingChoice.Remove(family);
             if (_txChain() is not { } chain || e == null || !OffersTransmit(e) || e.Family != family || chain.ChosenEngineId(family) == id) return;
             PointLater(id, DenoiseDirection.Transmit, epoch);
             if (chain.WantsEnabled(family)) { TxTurnOn(e, source, speak: true, model: null, out _); return; }
@@ -677,6 +691,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.not_in_version", ("engine", TxName(id))), SpeechSubject.TransmitNoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             // Off: kept for when the slot turns on. Said only when it waits (item 4).
             SayAtUnkey(chain.ChooseEngine(family, id));
         }
@@ -693,6 +708,7 @@ namespace JJFlexWpf
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             using var oneUtterance = OneUtterance();
             if (_txChain() is not { } chain) return;
+            ForgetNvidiaPress(null, DenoiseDirection.Transmit);
             var on = new List<(DenoiseFamily, string)>();
             foreach (var family in new[] { DenoiseFamily.Spectral, DenoiseFamily.Neural })
                 if (chain.WantsEnabled(family)) on.Add((family, chain.ChosenEngineId(family)));
@@ -857,6 +873,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.tx.receive_only", ("engine", NameOf(id))), SpeechSubject.TransmitNoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             Point(id, DenoiseDirection.Transmit);
             var slot = chain.SlotFor(id)!;
             var changes = new List<NoiseJournalChange>();
@@ -932,7 +949,10 @@ namespace JJFlexWpf
                     // (still building, no microphone audio, no radio).
                     var slot = chain.SlotOf(family);
                     var reason = e.Factory == null ? Unavailability.InitFailed : TransmitAvailability(e);
-                    if (reason != Unavailability.None)
+                    string standIn = slot.StandInEngineId;
+                    if (standIn.Length > 0 && slot.Enabled && !chain.HasDeferredChanges)
+                        item = L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(standIn)));
+                    else if (reason != Unavailability.None)
                         item = L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                     else if (chain.IsKeyed && (chain.HasDeferredChanges || !slot.Enabled || !slot.RunningIsCurrent(e.Id)))
                         item = L("audio.noise_surface.tx.active.at_unkey", ("engine", name));
@@ -1018,12 +1038,17 @@ namespace JJFlexWpf
         /// same-subject rule always turns it off, a clean A against B). Two
         /// favourites of one engine change its model in place.
         /// </summary>
-        public void TransmitStep(int direction, string source)
+        public void TransmitStep(int direction, string source) => TransmitStep(direction, source, null);
+
+        /// <param name="waited">As receive's: the favourites a press that waited stepped from and to.</param>
+        private void TransmitStep(int direction, string source, (NoiseFavourite? From, NoiseFavourite To)? waited)
         {
             using var owned = OwnTx(source); // the layer's own change, for its Escape (Escape ownership round)
             using var oneUtterance = OneUtterance();
             var list = TransmitStepList();
+            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _txStepIndex = gone.From is { } stay ? PlaceOf(stay, list) : -1; return; }
             if (list.Count == 0 || _txChain() is not { } chain) return;
+            DropWaitingPress(DenoiseDirection.Transmit);
             if (Favourites.Count == 0 && !_toldNoFavourites)
             {
                 _toldNoFavourites = true;
@@ -1033,10 +1058,14 @@ namespace JJFlexWpf
                 _txStepIndex = CurrentInLayerDirection is not string at ? -1 : list.ToList().FindIndex(f => f.EngineId == at);
             NoiseFavourite? from = _txStepIndex >= 0 && _txStepIndex < list.Count ? list[_txStepIndex] : null;
             int next = _txStepIndex < 0 ? (direction > 0 ? 0 : list.Count - 1) : ((_txStepIndex + Math.Sign(direction)) % list.Count + list.Count) % list.Count;
+            if (waited is { } press) (from, next) = (press.From, PlaceOf(press.To, list));
             _txStepIndex = next;
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
+            if (!TransmitIsOn(e.Id) && WaitsForFirstLook(e, DenoiseDirection.Transmit, () => TransmitStep(direction, source, (from, to)))) return;
+            // Refused before the one stepped from is touched; the next press moves on.
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             Point(e.Id, DenoiseDirection.Transmit); CurrentLeverIndex = 0;
             if (e.Factory == null)
             {
@@ -1484,6 +1513,7 @@ namespace JJFlexWpf
             TxNoiseSetup? stages = null)
         {
             bool slots = spectral != null || neural != null;
+            if (slots) DropWaitingPress(DenoiseDirection.Transmit); // also when what it asks for is in place already
             var chain = _txChain();
             // Sprint 49 Track I: a whole setup or preset carries the equaliser,
             // the de-esser and the stage order too, applied with the gate as one
@@ -1526,7 +1556,7 @@ namespace JJFlexWpf
                 && (stages == null || (SameStages(TransmitGate.CaptureStages(), stages) && SameDynamics(TransmitGate.CaptureDynamics(), stages)
                     && SameClarity(TransmitGate.CaptureClarity(), stages.Clarity ?? new TxClaritySetup()))))
                 return TxChangeResult.Now;
-            if (slots) { CancelTransmitSettle(DenoiseFamily.Spectral); CancelTransmitSettle(DenoiseFamily.Neural); }
+            if (slots) { CancelTransmitSettle(DenoiseFamily.Spectral); CancelTransmitSettle(DenoiseFamily.Neural); ForgetNvidiaPress(null, DenoiseDirection.Transmit); }
             var spectralCopy = spectral?.Clone();
             var neuralCopy = neural?.Clone();
             var gateCopy = gate?.Clone();

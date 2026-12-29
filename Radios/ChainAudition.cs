@@ -207,6 +207,19 @@ namespace Radios
         /// <summary>The stages that produced the render, by stable id, in the order they ran (Sprint 49 Track I); empty when the chain does not say.</summary>
         public IReadOnlyList<string> Stages { get; private init; } = Array.Empty<string>();
 
+        /// <summary>
+        /// What a log line gives in place of what follows from the latency, and of why
+        /// there is no output; null when it may give them (NVIDIA noise reduction, #768).
+        /// What the operator is told does not change.
+        /// </summary>
+        public string? Withheld { get; private set; }
+
+        /// <summary>The same result, with <paramref name="note"/> to stand in a log.</summary>
+        public ChainProcessing Withhold(string? note) { Withheld = note; return this; }
+
+        /// <summary>Why there is no output, for a log line.</summary>
+        public string UnavailableForLog => Withheld ?? UnavailableKey;
+
         /// <summary>The chain ran.</summary>
         public static ChainProcessing Rendered(float[] processed, int latencySamples, bool gateEnabled, float? thresholdDb,
             AuditionThresholdSource? thresholdSource = null, float? thresholdFloorLufs = null, AuditionLiveState? live = null,
@@ -303,6 +316,9 @@ namespace Radios
 
         /// <summary>Why the chain did not run, as a lexicon key; empty when it did.</summary>
         public string ChainUnavailableKey { get; internal init; } = "";
+
+        /// <summary><see cref="ChainProcessing.Withheld"/>.</summary>
+        internal string? Withheld { get; init; }
 
         /// <summary>The values <see cref="ChainUnavailableKey"/>'s sentence is filled with.</summary>
         public IReadOnlyList<(string Name, object? Value)> ChainUnavailableArgs { get; internal init; } = Array.Empty<(string, object?)>();
@@ -518,6 +534,7 @@ namespace Radios
                     ChainAvailable = chain,
                     ChainUnavailableKey = chain ? "" : processing.UnavailableKey,
                     ChainUnavailableArgs = chain ? Array.Empty<(string, object?)>() : processing.UnavailableArgs,
+                    Withheld = processing.Withheld,
                     NothingOn = processing.NothingOn,
                     ThresholdSource = chain ? processing.ThresholdSource : null,
                     ThresholdFloorLufs = chain ? processing.ThresholdFloorLufs : null,
@@ -588,6 +605,7 @@ namespace Radios
                 ChainAvailable = true,
                 Comparison = comparison,
                 ComparedSeconds = (double)length / sampleRate,
+                Withheld = processing.Withheld,
                 RawSpeechLufs = Figure(rawSource, rawSource.SpeechLufs),
                 RawFloorLufs = Figure(rawSource, rawSource.NoiseFloorLufs),
                 RawSpeechToNoiseLu = Figure(rawSource, rawSource.SpeechToNoiseLu),
@@ -938,17 +956,19 @@ namespace Radios
             "Check your audio audition: " + Number(r.Seconds) + " s, speech " + r.Speech
             + ", raw " + Optional(r.RawSpeechLufs) + "/" + Optional(r.RawFloorLufs) + " LUFS"
             + (r.ChainAvailable
-                ? ", comparison " + r.Comparison
+                // What is compared is the take less the delay, so how that came out, and
+                // that a figure of it is missing, follow from the delay (#768).
+                ? ", comparison " + (r.Withheld is { } note ? "(" + note + ")" : r.Comparison
                   + (r.ComparedSeconds is double c ? " over " + Number(c) + " s" : "")
                   + ", cleaned " + Optional(r.CleanedSpeechLufs) + "/" + Optional(r.CleanedFloorLufs) + " LUFS, change "
                   + Optional(r.SpeechToNoiseChangeLu) + " LU, match " + Number(r.MatchGainDb) + " dB"
-                  + (r.LevelMatched ? "" : " (not matched)") + ", gate " + (r.GateEnabled ? "on" : "off")
+                  + (r.LevelMatched ? "" : " (not matched)")) + ", gate " + (r.GateEnabled ? "on" : "off")
                   + (r.ThresholdDb is float t ? " at " + Number(t) + " dB" : "")
                   + (r.ThresholdSource is AuditionThresholdSource src ? " (" + src
                       + (r.ThresholdFloorLufs is float fl ? ", floor " + Number(fl) + " LUFS" : "") + ")" : "")
-                  + ", faults " + r.Faults
+                  + (r.Withheld == null ? ", faults " + r.Faults : "")
                 : ", chain not available" + (r.NothingOn ? " (nothing in the chain is on)"
-                    : r.ChainUnavailableKey.Length > 0 ? " (" + r.ChainUnavailableKey + ")" : ""))
+                    : r.ChainUnavailableKey.Length > 0 ? " (" + (r.Withheld ?? r.ChainUnavailableKey) + ")" : ""))
             + (r.Live is { } lv ? ", live gate " + (lv.Gate.AutoThreshold ? "automatic" : "by hand") + " at "
                 + Number(lv.Gate.ThresholdDb) + " dB" + (lv.Gate.OverMeasured ? "" : " (no over measured)")
                 + (lv.ChainStandsAside ? ", chain stands aside in " + lv.TransmitMode : "") : "");

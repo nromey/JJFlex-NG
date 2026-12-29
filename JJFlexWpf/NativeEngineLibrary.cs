@@ -34,6 +34,14 @@ namespace JJFlexWpf
     /// a handle must never outlive it.
     /// </para>
     /// <para>
+    /// <b>A library the operator installs</b> (<see cref="LoadApart"/>, #768) is
+    /// loaded without holding the lock every other load takes, so if it never
+    /// comes back the other engines' libraries are still loaded and found. Its
+    /// helpers are looked for beside it and in System32 only
+    /// (<see cref="OnlyBesideItselfOrInSystem32"/>); that is asked for in the one
+    /// load, so nothing else in the process looks anywhere new.
+    /// </para>
+    /// <para>
     /// No <c>unsafe</c> code and no function pointers: delegates bound with
     /// <see cref="Marshal.GetDelegateForFunctionPointer{TDelegate}(IntPtr)"/> are
     /// the established shape, and neither project enables unsafe blocks.
@@ -103,6 +111,56 @@ namespace JJFlexWpf
         /// </summary>
         internal static TApi? TryLoad<TApi>(string path, string api, Func<Exports, TApi?> bind, out bool loaded) where TApi : class =>
             Make(path, api, bind, tryLoad: true, out loaded);
+
+        /// <summary>
+        /// As <see cref="Load"/>, with <paramref name="load"/> doing the loading,
+        /// and with the lock held only to look at the list and to add to it: never
+        /// while the library is loaded, bound or freed, any of which may not come
+        /// back. Two callers at once both load it, which only counts the one library
+        /// twice; the first to be ready is kept and the other lets go of its count.
+        /// </summary>
+        internal static TApi LoadApart<TApi>(string path, string api, Func<Exports, TApi> bind, Func<string, IntPtr> load) where TApi : class
+        {
+            TApi? Made() => Libraries.TryGetValue(path, out var known) && known.Bindings.TryGetValue(api, out var made) ? (TApi)made : null;
+            lock (Gate) if (Made() is { } before) return before;
+            IntPtr handle = load(path);
+            bool kept = false;
+            try
+            {
+                var exports = new Exports(handle);
+                var mine = bind(exports);
+                lock (Gate)
+                {
+                    if (Made() is { } first) return first;
+                    if (!Libraries.TryGetValue(path, out var library)) Libraries[path] = library = new Library(handle);
+                    library.Bindings[api] = mine;
+                    Bound.UnionWith(exports.Names);
+                    kept = true;
+                    return mine;
+                }
+            }
+            finally { if (!kept) NativeLibrary.Free(handle); }
+        }
+
+        /// <summary>
+        /// Load a library whose own helpers may come from its own folder or from
+        /// Windows' System32 and nowhere else: not from beside the app, PATH or the
+        /// current folder. Windows' own load, not <see cref="NativeLibrary.Load(string, System.Reflection.Assembly, DllImportSearchPath?)"/>:
+        /// measured 2026-12-27, that one tries again with the usual order when
+        /// the asked-for places do not have a helper, so a helper on PATH was
+        /// loaded anyway. This refuses.
+        /// </summary>
+        internal static IntPtr OnlyBesideItselfOrInSystem32(string path)
+        {
+            const DllImportSearchPath where = DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32;
+            IntPtr handle = LoadLibraryExW(System.IO.Path.GetFullPath(path), IntPtr.Zero, (uint)where);
+            if (handle != IntPtr.Zero) return handle;
+            int error = Marshal.GetLastPInvokeError();
+            throw new DllNotFoundException($"Unable to load '{path}' or one of its helpers: {Marshal.GetPInvokeErrorMessage(error)} ({error})");
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern IntPtr LoadLibraryExW(string fileName, IntPtr reserved, uint flags);
 
         private static TApi? Make<TApi>(string path, string api, Func<Exports, TApi?> bind, bool tryLoad, out bool loaded) where TApi : class
         {

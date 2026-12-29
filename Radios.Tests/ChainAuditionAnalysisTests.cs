@@ -214,6 +214,58 @@ namespace Radios.Tests
             Assert.Equal(AuditionGateFault.None, r.Faults);
         }
 
+        /// <summary>
+        /// The seconds compared are the take's less the chain's delay, so a log line
+        /// gives them only for a delay it may give (#768). The result keeps them.
+        /// </summary>
+        [Fact]
+        public void A_delay_kept_out_of_the_log_is_not_in_the_seconds_compared_either()
+        {
+            const string note = "what the note says";
+            ChainAuditionResult Run(bool withheld) => ChainAudition.Analyse(Take(8), Rate, new Withholding(new FakeChain(GoodGate, latency: Rate / 5), withheld ? note : null));
+            var (said, kept) = (Run(false), Run(true));
+            Assert.Equal(AuditionComparison.Valid, kept.Comparison);
+            Assert.Equal(said.ComparedSeconds, kept.ComparedSeconds);
+            Assert.Contains(" over 7.8 s", ChainAudition.TraceLine(said), StringComparison.Ordinal);
+            Assert.DoesNotContain(" over ", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+            Assert.DoesNotContain("7.8", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+            Assert.Contains("(" + note + ")", ChainAudition.TraceLine(kept), StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Nor does the line say how the comparison came out: a take that got too short
+        /// once the delay was taken off is on which side of a length the delay fell.
+        /// The same line stands for every way, and the operator is told as before.
+        /// </summary>
+        [Fact]
+        public void How_the_comparison_came_out_is_not_in_the_log_for_a_delay_kept_out_of_it()
+        {
+            const string note = "what the note says";
+            ChainAuditionResult Run(int latency, bool withheld) => ChainAudition.Analyse(Take(8), Rate, new Withholding(new FakeChain(_ => 1f, latency, gate: false), withheld ? note : null));
+            static string AfterRaw(ChainAuditionResult r) { string l = ChainAudition.TraceLine(r); return l.Substring(l.IndexOf(", comparison", StringComparison.Ordinal)); }
+            int most = 8 * Rate - Rate / 2;
+            Assert.Equal((AuditionComparison.Valid, AuditionComparison.TooShortOnceAligned), (Run(480, true).Comparison, Run(most, true).Comparison));
+            // Positive control: said where the delay may be.
+            Assert.Contains("comparison " + AuditionComparison.TooShortOnceAligned, ChainAudition.TraceLine(Run(most, false)), StringComparison.Ordinal);
+            Assert.Equal(AfterRaw(Run(480, true)), AfterRaw(Run(most, true)));
+            Assert.Equal(ChainAudition.Verdict(Run(most, false)), ChainAudition.Verdict(Run(most, true)));
+            foreach (var way in Enum.GetValues<AuditionComparison>())
+            {
+                string line = ChainAudition.TraceLine(new ChainAuditionResult { ChainAvailable = true, Speech = AuditionSpeech.Heard, Comparison = way, Withheld = note });
+                Assert.Contains("comparison (" + note + ")", line, StringComparison.Ordinal);
+                Assert.DoesNotContain(way.ToString(), line, StringComparison.Ordinal);
+            }
+        }
+
+        private sealed class Withholding : IChainAuditionProcessor
+        {
+            private readonly IChainAuditionProcessor _chain;
+            private readonly string? _note;
+            public Withholding(IChainAuditionProcessor chain, string? note) => (_chain, _note) = (chain, note);
+            public ChainProcessing Process(float[] raw, int rate, System.Threading.CancellationToken cancel, Action<double>? progress) =>
+                _chain.Process(raw, rate, cancel, progress).Withhold(_note);
+        }
+
         [Fact]
         public void Phase_A_offers_the_raw_take_alone_and_says_the_chain_is_not_connected()
         {

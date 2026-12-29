@@ -48,6 +48,10 @@ public partial class NativeMenuBar
         if (ReferenceEquals(_txSetupsHookedOn, noise)) return;
         noise.TransmitSetupsChanged += () => QueueMenuRebuild("transmit noise setups changed");
         noise.PresetsChanged += () => QueueMenuRebuild("noise presets changed");
+        // A graphics card found, gone or arrived: the rows say why the engine cannot
+        // run (#768). It is told on the thread that looked.
+        NvidiaRuntime.Default.ReasonChanged += () => _window.Dispatcher.BeginInvoke(
+            () => QueueMenuRebuild("what keeps NVIDIA noise reduction from running changed"));
         _txSetupsHookedOn = noise;
     }
 

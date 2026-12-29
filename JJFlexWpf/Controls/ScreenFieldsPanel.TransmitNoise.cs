@@ -315,14 +315,7 @@ public partial class ScreenFieldsPanel
         var family = TxSideFamily;
         _txNoiseEngines = noise.TransmitEngines(family);
         string id = selectEngine ?? noise.TransmitSlotEngine(family);
-        int index = Math.Max(0, _txNoiseEngines.ToList().FindIndex(e => e.Id == id));
-        _txNoiseRebuilding = true;
-        try
-        {
-            _txNoiseEngine.Setup(Lexicon.Get("audio.noise_home.tx.engine"),
-                _txNoiseEngines.Select(e => noise.TransmitMarkedName(e.Id)).ToArray(), index);
-        }
-        finally { _txNoiseRebuilding = false; }
+        NameTransmitNoiseEngines(noise, Math.Max(0, _txNoiseEngines.ToList().FindIndex(e => e.Id == id)));
         ShowTransmitNoiseEngine(TxNoiseEngine);
         // The gate's fields do not depend on the engine: never rebuild them out
         // from under a focused gate field (bench round 2, Codex's P3; connected
@@ -330,6 +323,21 @@ public partial class ScreenFieldsPanel
         // has left them.
         if (_txGateAdvancedFields.IsKeyboardFocusWithin) _txGateRebuildOwed = true;
         else BuildTransmitGateFields();
+    }
+
+    /// <summary>The transmit twin of <see cref="_noiseEnginesNamedFor"/>.</summary>
+    private Unavailability _txNoiseEnginesNamedFor;
+
+    private void NameTransmitNoiseEngines(NoiseController noise, int index)
+    {
+        _txNoiseEnginesNamedFor = noise.CardReason;
+        _txNoiseRebuilding = true;
+        try
+        {
+            _txNoiseEngine.Setup(Lexicon.Get("audio.noise_home.tx.engine"),
+                _txNoiseEngines.Select(e => noise.TransmitMarkedName(e.Id)).ToArray(), index);
+        }
+        finally { _txNoiseRebuilding = false; }
     }
 
     /// <summary>A gate rebuild put off because focus was inside the gate's Advanced fields.</summary>
@@ -909,6 +917,7 @@ public partial class ScreenFieldsPanel
     {
         if (NoiseCtl is not { } noise) return;
         if (_txNoiseFieldsFor == null) { ShowTransmitNoiseSide(selectEngine: null); return; }
+        if (noise.CardReason != _txNoiseEnginesNamedFor) NameTransmitNoiseEngines(noise, _txNoiseEngine.SelectedIndex);
         string want = noise.TransmitSlotEngine(TxSideFamily);
         bool standingInLevers = _txNoiseLevers.IsKeyboardFocusWithin || _txNoiseAdvancedLevers.IsKeyboardFocusWithin;
         bool leversChanged = !_txNoiseLeverFields.Select(f => f.Lever.Key)

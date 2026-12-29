@@ -215,6 +215,8 @@ namespace JJFlexWpf
             // radio; asked for only when a transmit road is used, so a receive
             // test never builds one.
             _txChain = transmitChain ?? (() => TxAudioConditioning.Chain);
+            // So that the first list opened already says what is known (#768).
+            NvidiaRuntime.Default.LookAtStartUp();
         }
 
         public DenoiseEngineCatalog Catalog => _catalog;
@@ -235,7 +237,7 @@ namespace JJFlexWpf
                 // favourite would act on something that is not there. An engine that
                 // is only unavailable now (no helper, a model missing) stays a valid
                 // intent and may be.
-                if (NotInThisVersion(value)) return;
+                if (NeverTheCursor(value)) return;
                 _current = value;
                 _currentDirection = DenoiseDirection.Receive;
                 // A newer cursor assignment, by any action, makes an older delayed
@@ -245,8 +247,8 @@ namespace JJFlexWpf
         }
         private string? _current;
 
-        /// <summary>A computer engine this build has no factory for (NVIDIA NR today): refused, never a choice or the cursor.</summary>
-        private bool NotInThisVersion(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc, Factory: null };
+        /// <summary>A computer engine this build has no factory for (none today), or that this computer cannot run at all (#768): refused, never a choice or the cursor.</summary>
+        internal bool NeverTheCursor(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc } e && (e.Factory == null || NotOnThisComputer(e));
 
         /// <summary>Which lever of <see cref="Current"/> the layer's arrows adjust; 0 is the primary lever.</summary>
         public int CurrentLeverIndex { get; private set; }
@@ -316,10 +318,12 @@ namespace JJFlexWpf
         /// </summary>
         public string MarkedName(string id)
         {
-            string name = NameOf(id);
-            string? marker = Marker(id);
-            return string.IsNullOrEmpty(marker) ? name : name + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(NameOf(id), Marker(id));
         }
+
+        /// <summary>A row's text and, when there is one, the marker that says why it cannot run.</summary>
+        private static string Marked(string text, string? marker) =>
+            string.IsNullOrEmpty(marker) ? text : text + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
 
         /// <summary>
         /// Whether an engine can run here, probing nothing that starts. An engine
@@ -636,11 +640,11 @@ namespace JJFlexWpf
         /// arrive within milliseconds, before the mode word has even finished
         /// (#1117).
         /// </param>
-        private void RetireHelperNotice(string why, bool modeNoticeToo = true)
+        private void RetireHelperNotice(string why, bool modeNoticeToo = true, DenoiseFamily? slot = null)
         {
             RetireNotice(SpeechSubject.NoiseHelperState, why);
             RetireNotice(SpeechSubject.NoiseRadioSibling, why);
-            if (modeNoticeToo) RetireModeNotice(why);
+            if (modeNoticeToo) { RetireModeNotice(why); ForgetNvidiaPress(slot, DenoiseDirection.Receive); }
         }
 
         /// <summary>
@@ -929,14 +933,15 @@ namespace JJFlexWpf
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(id);
             if (e == null) return;
+            if (!IsOn(id) && WaitsForFirstLook(e, DenoiseDirection.Receive, () => Toggle(id, source))) return;
             // An engine this version cannot run is refused and never becomes the
             // arrows' engine (Sprint 49 Track H2 bench round, item 9; the transmit
             // twin was seen at the bench, and receive had the same line).
-            if (e.Side == DenoiseSide.Radio || e.Factory != null) { Current = id; CurrentLeverIndex = 0; }
+            if (!NeverTheCursor(id)) { Current = id; CurrentLeverIndex = 0; }
             if (e.Side == DenoiseSide.Radio) { ToggleRadio(e, source); return; }
             bool on = IsOn(id);
             if (on) TurnComputerOff(e, source, speak: true);
-            else TurnComputerOn(e, source, speak: true, model: null);
+            else TurnComputerOn(e, source, speak: true, model: null, mayOffer: true);
         }
 
         /// <summary>Turn an engine on (or leave it on), as Home's On checkbox and a menu's check item ask.</summary>
@@ -944,7 +949,11 @@ namespace JJFlexWpf
         {
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
-            if (IsOn(id) == on) { Current = id; SpeakSwitchState(id); return; }
+            if (IsOn(id) == on)
+            {
+                if (id == NvidiaRuntime.EngineId || (on && _catalog.Find(id)?.Family == DenoiseFamily.Neural)) DropWaitingPress(DenoiseDirection.Receive);
+                Current = id; SpeakSwitchState(id); return;
+            }
             Toggle(id, source);
         }
 
@@ -1050,7 +1059,7 @@ namespace JJFlexWpf
         {
             var slot = SlotFor(e);
             if (slot == null) { NoRadio(); return; }
-            RetireHelperNotice("a computer noise engine turned off");
+            RetireHelperNotice("a computer noise engine turned off", slot: e.Family);
             slot.Enabled = false;
             NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, e.Id, "", "on", "off");
             RememberModeState();
@@ -1061,9 +1070,13 @@ namespace JJFlexWpf
         /// <summary>
         /// Turn a computer engine on in its family's slot, replacing whatever
         /// engine of that family was on there. Returns the id it replaced.
-        /// An engine that cannot run is still chosen, as an intent, and says why.
+        /// An engine that cannot run is still chosen, as an intent, and says why;
+        /// one this computer cannot run at all is refused (<see cref="RefuseNotHere"/>).
+        /// <paramref name="mayOffer"/>: the operator pressed this engine's own
+        /// switch, rather than reaching it by moving through a list, so what it
+        /// needs may be offered (#768).
         /// </summary>
-        private string? TurnComputerOn(DenoiseEngineEntry e, string source, bool speak, string? model, bool byApp = false)
+        private string? TurnComputerOn(DenoiseEngineEntry e, string source, bool speak, string? model, bool byApp = false, bool mayOffer = false)
         {
             using var oneUtterance = OneUtterance();
             var slot = SlotFor(e);
@@ -1073,14 +1086,16 @@ namespace JJFlexWpf
                 if (speak) Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return null;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Receive, speak)) return null;
             string? replaced = slot.Enabled && slot.ChosenEngineId != e.Id && slot.ChosenEngineId.Length > 0 ? slot.ChosenEngineId : null;
-            RetireHelperNotice("a computer noise engine was chosen");
+            RetireHelperNotice("a computer noise engine was chosen", slot: e.Family);
             if (model != null) SetModelQuietly(e, slot, model, source);
             // The CW model the mode's rule chose is said AFTER the switch, in the
             // same utterance (#1110): the answer to the press comes first.
             string? cwModel = ApplyModeRulesForChoice(e, slot, source);
             // The plan in force before the slot starts warming the new engine (#873).
             PublishSharedDelays();
+            bool answerWaits = !byApp && LookAgainFor(e, speak, replaced, mayOffer, DenoiseDirection.Receive);
             slot.Select(e.Id, out _);
             slot.Enabled = true;
             // The engine pushed out of the slot is part of the same change (#1018
@@ -1098,7 +1113,7 @@ namespace JJFlexWpf
             _persist();
             if (speak)
             {
-                SpeakComputerOn(e, replaced);
+                if (!answerWaits) SpeakComputerOn(e, replaced);
                 if (cwModel != null) SpeakCwModel(cwModel);
             }
             return replaced;
@@ -1152,6 +1167,14 @@ namespace JJFlexWpf
         private void SpeakUnavailable(DenoiseEngineEntry e, Unavailability reason, bool kept, string? replaced = null,
             DenoiseDirection direction = DenoiseDirection.Receive)
         {
+            if (e.LookAgain != null) Nv(direction).ReasonSaid = reason;
+            Say(UnavailableSentence(e, reason, kept, replaced, direction),
+                direction == DenoiseDirection.Transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
+        }
+
+        /// <summary><see cref="SpeakUnavailable"/>'s sentence, for a surface that shows it instead of saying it.</summary>
+        private string UnavailableSentence(DenoiseEngineEntry e, Unavailability reason, bool kept, string? replaced, DenoiseDirection direction)
+        {
             bool transmit = direction == DenoiseDirection.Transmit;
             string name = transmit ? TxName(e.Id) : Lexicon.Get(e.LabelKey);
             string key = reason switch
@@ -1166,6 +1189,10 @@ namespace JJFlexWpf
                 Unavailability.NotDownloaded => "audio.noise_surface.unavailable.notdownloaded",
                 Unavailability.LicenceNotAccepted => "audio.noise_surface.unavailable.licencenotaccepted",
                 Unavailability.NotOn32Bit => "audio.noise_surface.unavailable.noton32bit",
+                Unavailability.CardLost => "audio.noise_surface.unavailable.cardlost",
+                Unavailability.DriverTooOld => "audio.noise_surface.unavailable.drivertooold",
+                Unavailability.RuntimeMissing => "audio.noise_surface.unavailable.runtimemissing",
+                Unavailability.RuntimeTooOld => "audio.noise_surface.unavailable.runtimetooold",
                 Unavailability.None => "audio.noise_surface.unavailable.none",
                 _ => "audio.noise_surface.unavailable.initfailed",
             };
@@ -1173,11 +1200,12 @@ namespace JJFlexWpf
             if (transmit && replaced != null) text += " " + L("audio.noise_surface.replaced_clause", ("other", TxName(replaced)));
             bool canComeTrue = reason is Unavailability.HelperNotRunning or Unavailability.HelperMissing or Unavailability.HelperVersionMismatch
                 or Unavailability.LibraryMissing or Unavailability.ModelMissing or Unavailability.NotDownloaded
-                or Unavailability.LicenceNotAccepted or Unavailability.NoSupportedGpu;
+                or Unavailability.LicenceNotAccepted or Unavailability.NoSupportedGpu
+                or Unavailability.CardLost or Unavailability.DriverTooOld or Unavailability.RuntimeMissing or Unavailability.RuntimeTooOld;
             if (kept && canComeTrue && Chatty) text += " " + L("audio.noise_surface.choice_kept");
             // A transmit refusal is not a receive mode sentence's business (#1117's facts are receive's).
             if (!transmit) NoteSaidCannotRun(e.Id, reason);
-            Say(text, transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
+            return text;
         }
 
         /// <summary>
@@ -1192,6 +1220,7 @@ namespace JJFlexWpf
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var slot = SlotOf(family);
             if (slot == null) { NoRadio(); return; }
+            if (family == DenoiseFamily.Neural) DropWaitingPress(DenoiseDirection.Receive);
             if (!on)
             {
                 if (!slot.Enabled) return;
@@ -1209,9 +1238,9 @@ namespace JJFlexWpf
                 return;
             }
             var chosen = _catalog.Find(slot.ChosenEngineId);
-            if (chosen == null) return;
+            if (chosen == null || WaitsForFirstLook(chosen, DenoiseDirection.Receive, () => SetSlotOn(family, on, source))) return;
             Current = chosen.Id;
-            TurnComputerOn(chosen, source, speak: true, model: null);
+            TurnComputerOn(chosen, source, speak: true, model: null, mayOffer: true);
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -1228,7 +1257,8 @@ namespace JJFlexWpf
         /// </summary>
         public void ChooseSlotEngine(DenoiseFamily family, string id, string source)
         {
-            if (_settling.TryGetValue(family, out var pending)) { pending.Dispose(); _settling.Remove(family); }
+            CancelSettle(family, keepShown: true);
+            if (family == DenoiseFamily.Neural) Nv(DenoiseDirection.Receive).WaitingPress = null; // the field shows the newer one
             // The cursor is pointed later only if no layer session or T has moved
             // its ownership since (Track H2 repair round 1, item 2).
             long epoch = _cursorEpoch;
@@ -1246,13 +1276,22 @@ namespace JJFlexWpf
 
         public void NoteSlotChoicePending(DenoiseFamily family, string id) => _pendingChoice[family] = id;
 
+        /// <summary>A choice still settling is not made; unless <paramref name="keepShown"/>, the field shows the slot's own again.</summary>
+        private void CancelSettle(DenoiseFamily family, bool keepShown = false)
+        {
+            if (_settling.TryGetValue(family, out var pending)) { pending.Dispose(); _settling.Remove(family); }
+            if (!keepShown) _pendingChoice.Remove(family);
+        }
+
         private void ApplySlotChoice(DenoiseFamily family, string id, string source, long epoch)
         {
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
-            _pendingChoice.Remove(family);
             var slot = SlotOf(family);
             var e = _catalog.Find(id);
+            if (slot != null && e?.Family == family && slot.ChosenEngineId != id
+                && WaitsForFirstLook(e, DenoiseDirection.Receive, () => ApplySlotChoice(family, id, source, epoch), shown: true)) return;
+            _pendingChoice.Remove(family);
             if (slot == null || e == null || e.Family != family || slot.ChosenEngineId == id) return;
             PointLater(id, DenoiseDirection.Receive, epoch);
             if (slot.Enabled) { TurnComputerOn(e, source, speak: true, model: null); return; }
@@ -1261,6 +1300,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Receive)) return;
             // Off: remembered for when it is turned on. Selecting builds, so a
             // choice is only selected once it has settled. The mode group
             // remembers it too (repair round 1, B5): a choice made with the
@@ -1298,7 +1338,7 @@ namespace JJFlexWpf
                 foreach (var (family, id) in back)
                 {
                     var slot = SlotOf(family)!;
-                    if (slot.ChosenEngineId != id) slot.Select(id, out _);
+                    if (slot.ChosenEngineId != id || slot.RunningGaveUp) slot.Select(id, out _);
                     slot.Enabled = true;
                     NoiseSettingsJournal.Record(NoiseJournalKind.Switch, source, id, "", "off", "on");
                 }
@@ -1332,20 +1372,24 @@ namespace JJFlexWpf
         /// </summary>
         public void OnSelectionResult(DenoiseSelectionResult result)
         {
+            if (result.Direction == DenoiseDirection.Transmit) { OnTransmitSelectionResult(result); return; }
             // A selection that now processes makes an earlier failure untrue (repair round 2).
             // A selection that now processes keeps a mode sentence that named its
             // engine on, and retires one whose refusal it made false (repair round 1, B2).
             CheckModeNotice("a noise engine's selection result changed what it stated");
             // A new engine running has a measured figure now: the plans may sharpen (#873).
-            if (result.Processing && result.Direction == DenoiseDirection.Receive) PublishSharedDelays();
-            if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); return; }
+            if (result.Processing) PublishSharedDelays();
+            if (result.Processing) { RetireHelperNotice("a noise engine started processing", modeNoticeToo: false); SayNvidiaStarted(result); return; }
             if (!result.SlotStopped) return;
+            if (result.EngineId == NvidiaRuntime.EngineId && SayWhyNvidiaStopped(_nvRx)) return;
             // Queued behind whatever is being said (repair round 1): on every
             // refusal path that still puts an engine in the slot, the refusal
             // and its replaced-engine clause are spoken first and this follows,
             // instead of cutting them at their first word.
-            SayAfter(L("audio.noise_surface.start_failed"), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            SayStartFailed();
         }
+
+        private void SayStartFailed() => SayAfter(L("audio.noise_surface.start_failed"), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
 
         /// <summary>
         /// The helper's unasked changes. Reaching the restart cap means the

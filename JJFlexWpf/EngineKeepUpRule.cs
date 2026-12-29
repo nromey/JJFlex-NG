@@ -344,8 +344,10 @@ namespace JJFlexWpf
     public sealed record EngineKeepUpResult(DenoiseFamily Family, string EngineId, EngineKeepUpChange Change, bool Helper,
         int LateBuffers, int WindowBuffers, double AverageMs, double BufferMs, int MissedBuffers = 0, bool Delivery = false)
     {
-        /// <summary>One line for the diagnostic log.</summary>
-        public string Describe() => Delivery
+        /// <summary>One line for the diagnostic log. An engine whose timings stay on this computer has no average and no counts in it (<see cref="EngineTimings"/>).</summary>
+        public string Describe() => !EngineTimings.MayBeShared(EngineId)
+            ? FormattableString.Invariant($"{Family} slot, {EngineId}: {(Delivery ? "delivery " : "")}{Change} ({EngineTimings.Note})")
+            : Delivery
             ? FormattableString.Invariant($"{Family} slot, {EngineId}: delivery {Change}; {LateBuffers} of {WindowBuffers} buffers had a helper frame missing at its deadline (a diagnostic only: the warning follows the helper's processing time, average {AverageMs:F2} ms of work per {BufferMs:F1} ms of audio)")
             : FormattableString.Invariant($"{Family} slot, {EngineId}: {Change}; {LateBuffers} late of {WindowBuffers} buffers")
               + (Helper ? FormattableString.Invariant($" (the helper's processing time for every channel it serves, average {AverageMs:F2} ms per {BufferMs:F1} ms of audio; {MissedBuffers} buffers with a frame missing at its deadline)")

@@ -110,7 +110,7 @@ namespace JJFlexWpf
         /// Whether the Audio menu offers this engine an Advanced settings row: a
         /// computer engine in this build (it has a factory) with any Advanced lever
         /// (repair round 5, Codex's fourth check). An engine not in this version
-        /// (NVIDIA until Track G, #768) still lists Advanced levers, but nothing it
+        /// (NVIDIA noise reduction until #768's build) still lists Advanced levers, but nothing it
         /// opens can run, so it gets no row. Availability on this computer (a
         /// missing library) does not remove the row: nothing is greyed or hidden
         /// for availability (#726, ruling 5).
@@ -151,8 +151,7 @@ namespace JJFlexWpf
             if (option.Probe is not { } probe) return label;
             var reason = SafeProbe(probe, option.Name);
             if (reason == Unavailability.None) return label;
-            string marker = Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason));
-            return string.IsNullOrEmpty(marker) ? label : label + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(label, Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)));
         }
 
         /// <summary>The option a choice lever holds now, or null.</summary>
@@ -198,7 +197,8 @@ namespace JJFlexWpf
         }
 
         private static bool IsPercent(EngineSettingDescriptor d) =>
-            d.Name is "subtraction_amount" or "spectral_floor" or "smoothing" or "whitening" or "masking_depth" or "suppression";
+            d.Name is "subtraction_amount" or "spectral_floor" or "smoothing" or "whitening" or "masking_depth" or "suppression"
+                or NvidiaNoiseEngine.StrengthSetting;
 
         private static double ToShown(NoiseLever lever, double v)
         {
@@ -526,6 +526,10 @@ namespace JJFlexWpf
             Unavailability.NotDownloaded => "audio.noise_availability.reason.notdownloaded",
             Unavailability.LicenceNotAccepted => "audio.noise_availability.reason.licencenotaccepted",
             Unavailability.NotOn32Bit => "audio.noise_availability.reason.noton32bit",
+            Unavailability.CardLost => "audio.noise_availability.reason.cardlost",
+            Unavailability.DriverTooOld => "audio.noise_availability.reason.drivertooold",
+            Unavailability.RuntimeMissing => "audio.noise_availability.reason.runtimemissing",
+            Unavailability.RuntimeTooOld => "audio.noise_availability.reason.runtimetooold",
             _ => "audio.noise_availability.reason.initfailed",
         };
 
@@ -655,7 +659,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(lever.EngineId);
-            if (e == null) return;
+            if (e == null || RefuseNotHere(e, lever.Direction)) return;
             Point(e.Id, lever.Direction);
             if (lever.Direction == DenoiseDirection.Transmit) { MoveTransmit(lever, e, source, to, direction); return; }
             if (e.Side == DenoiseSide.Radio)
@@ -968,7 +972,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(id);
-            if (e == null) return;
+            if (e == null || RefuseNotHere(e, DenoiseDirection.Receive)) return;
             Current = id;
             string name = Lexicon.Get(e.LabelKey);
             if (e.Side == DenoiseSide.Radio)
@@ -1074,6 +1078,9 @@ namespace JJFlexWpf
                 // 1, Codex: Captured noise with no profile read as working).
                 if (_radio() is { PcAudioOn: false })
                     item = L("audio.noise_surface.active.waiting_pc_audio", ("engine", name));
+                // Its hardware is away and another engine runs in its place (#768).
+                else if (slot.StandInEngineId is { Length: > 0 } other && slot.ProcessingEngineId == other)
+                    item = L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(other)));
                 else if (slot.ProcessingEngineId != e.Id)
                     item = L("audio.noise_surface.active.waiting", ("engine", name));
                 pcItems.Add(item);
@@ -1105,11 +1112,18 @@ namespace JJFlexWpf
             bool transmit = direction == DenoiseDirection.Transmit;
             if (e.Side == DenoiseSide.Radio) return ValueSubLayer.OnOffName(name, IsOn(id));
             bool selected = transmit ? TransmitIsOn(id) : IsOn(id);
+            // This computer cannot run it: that it is unavailable, chosen or not, and why (#768).
+            if (NotOnThisComputer(e))
+                return Marked(selected ? L("audio.noise_surface.tx.active.cannot_run", ("engine", name))
+                    : L("leader.help.list.name_state", ("name", name), ("state", Lexicon.Get("audio.noise_availability.unavailable"))),
+                    Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(SafeAvailability(e))));
             if (selected)
             {
-                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                 var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);
                 if (!transmit && _radio() is { PcAudioOn: false }) return L("audio.noise_surface.active.waiting_pc_audio", ("engine", name)).TrimEnd('.');
+                if (running?.StandInEngineId is { Length: > 0 } other && running.ProcessingEngineId == other)
+                    return L("audio.noise_surface.active.stand_in", ("engine", name), ("other", NameOf(other))).TrimEnd('.');
+                if (transmit && TransmitAvailability(e) != Unavailability.None) return L("audio.noise_surface.tx.active.cannot_run", ("engine", name));
                 if (running != null && running.ProcessingEngineId != id) return L("audio.noise_surface.active.waiting", ("engine", name));
             }
             return L("leader.help.list.name_state", ("name", name),

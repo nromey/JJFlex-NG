@@ -288,6 +288,7 @@ namespace Radios
             bool gated, bool suppressed, bool rendered, string origin,
             string reader = null, string deliveryFailure = null)
         {
+            text = WithheldText.Shared(text);
             Write("speech", w =>
             {
                 w.WriteString("text", text);
@@ -341,6 +342,7 @@ namespace Radios
         public static void RecordSpeechOutcome(long ticket, string text, string outcome,
             int marksReached, int markCount, int elapsedMs, string unknownReason, string detail)
         {
+            text = WithheldText.Shared(text);
             Write("speech-outcome", w =>
             {
                 w.WriteNumber("ticket", ticket);
@@ -385,6 +387,7 @@ namespace Radios
         /// <summary>Record a speech-and-braille Output call.</summary>
         public static void RecordBrailleOutput(string text, bool interrupt, bool rendered, string origin)
         {
+            text = WithheldText.Shared(text);
             Write("output", w =>
             {
                 w.WriteString("text", text);

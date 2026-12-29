@@ -242,7 +242,16 @@ public partial class ScreenFieldsPanel
             .Where(e => family == null ? e.Side == DenoiseSide.Radio : e.Side == DenoiseSide.Pc && e.Family == family).ToList();
         string? id = selectEngine;
         if (id == null && family is DenoiseFamily f) id = noise.SlotEngine(f);
-        int index = Math.Max(0, _noiseEngines.ToList().FindIndex(e => e.Id == id));
+        NameNoiseEngines(noise, Math.Max(0, _noiseEngines.ToList().FindIndex(e => e.Id == id)));
+        ShowNoiseEngine(CurrentNoiseEngine);
+    }
+
+    /// <summary>What kept NVIDIA noise reduction from running when the Engine field's rows were named: a graphics card may come or go while they stand (#768).</summary>
+    private Unavailability _noiseEnginesNamedFor;
+
+    private void NameNoiseEngines(NoiseController noise, int index)
+    {
+        _noiseEnginesNamedFor = noise.CardReason;
         _noiseRebuilding = true;
         try
         {
@@ -250,7 +259,6 @@ public partial class ScreenFieldsPanel
                 _noiseEngines.Select(e => EngineOption(noise, e)).ToArray(), index);
         }
         finally { _noiseRebuilding = false; }
-        ShowNoiseEngine(CurrentNoiseEngine);
     }
 
     private static string EngineOption(NoiseController noise, DenoiseEngineEntry e) => noise.MarkedName(e.Id);
@@ -439,6 +447,7 @@ public partial class ScreenFieldsPanel
     {
         if (NoiseCtl is not { } noise) return;
         if (_noiseFieldsFor == null) { ShowNoiseSide(selectEngine: null); return; }
+        if (noise.CardReason != _noiseEnginesNamedFor) NameNoiseEngines(noise, _noiseEngine.SelectedIndex);
         var side = CurrentSideFamily;
         string slotEngine = side is DenoiseFamily family ? noise.SlotEngine(family) : "";
         bool standingInLevers = _noiseLevers.IsKeyboardFocusWithin || _noiseAdvancedLevers.IsKeyboardFocusWithin;

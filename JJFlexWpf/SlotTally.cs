@@ -66,14 +66,17 @@ namespace JJFlexWpf
         public readonly double PeriodSeconds;
         /// <summary>For a session total: how many periods it adds up.</summary>
         public readonly long Periods;
+        /// <summary>An engine whose timings stay on this computer (<see cref="EngineTimings"/>) ran in the period or the session, so <see cref="Describe"/> gives none, and no count of late buffers.</summary>
+        public readonly bool TimingWithheld;
         /// <summary>Reports that could not be queued before this one because the reader had fallen behind.</summary>
         public readonly long Dropped;
 
         public SlotTallyReport(DenoiseFamily family, string engineId, bool helper, SlotTallyReason reason,
             long buffers, long judged, long late, long missed, long dipsBegan,
             double averageMsPer10, double worstSecondMsPer10, long seconds, double periodSeconds, long periods, long dropped,
-            double partSecondMsPer10 = -1)
+            double partSecondMsPer10 = -1, bool timingWithheld = false)
         {
+            TimingWithheld = timingWithheld || !EngineTimings.MayBeShared(engineId);
             PartSecondMsPer10 = partSecondMsPer10;
             Family = family; EngineId = engineId ?? ""; Helper = helper; Reason = reason;
             Buffers = buffers; Judged = judged; Late = late; Missed = missed; DipsBegan = dipsBegan;
@@ -101,12 +104,13 @@ namespace JJFlexWpf
             else head = string.Format(c, " {0}{1}{2}", EngineId, Helper ? " (helper)" : "", head);
             string unit = Reason == SlotTallyReason.Session ? "judged (buffers in this process, helper frames for a helper engine)"
                 : Helper ? "helper frames" : "buffers";
-            string s = string.Format(c, "{0} slot,{1} ({2:F1} s): {3} buffers processed; {4} late of {5} {6} judged by the warning's rule (its grace after a start or gap, and warm-ups, not judged)",
-                Family, head, PeriodSeconds, Buffers, Late, Judged, unit);
+            string s = string.Format(c, "{0} slot,{1} ({2:F1} s): {3} buffers processed; ", Family, head, PeriodSeconds, Buffers)
+                + (TimingWithheld ? EngineTimings.Note
+                    : string.Format(c, "{0} late of {1} {2} judged by the warning's rule (its grace after a start or gap, and warm-ups, not judged)", Late, Judged, unit));
             if (Helper || Reason == SlotTallyReason.Session)
                 s += string.Format(c, "; {0} buffers with a helper frame missed at its deadline; {1} delivery dip(s) began", Missed, DipsBegan);
-            if (AverageMsPer10 < 0) s += "; no processing time measured";
-            else
+            if (AverageMsPer10 < 0 && !TimingWithheld) s += "; no processing time measured";
+            else if (!TimingWithheld)
             {
                 s += string.Format(c, "; processing {0:F2} ms per 10 ms of audio on average", AverageMsPer10);
                 if (Seconds > 0)
@@ -284,6 +288,7 @@ namespace JJFlexWpf
             double seconds = Math.Max(0, end - _periodStart) / (double)_ticksPerSecond;
             var report = _period.Report(_family, _engine, _helper, reason, seconds, 1, 0);
             _session.Fold(ref _period, _helper);
+            if (!EngineTimings.MayBeShared(_engine)) _session.Withheld = true;
             _sessionPeriods++;
             _sessionSeconds += seconds;
             _period.Reset();
@@ -297,7 +302,7 @@ namespace JJFlexWpf
             if (_dropped > 0)
             {
                 r = new SlotTallyReport(r.Family, r.EngineId, r.Helper, r.Reason, r.Buffers, r.Judged, r.Late, r.Missed, r.DipsBegan,
-                    r.AverageMsPer10, r.WorstSecondMsPer10, r.Seconds, r.PeriodSeconds, r.Periods, _dropped, r.PartSecondMsPer10);
+                    r.AverageMsPer10, r.WorstSecondMsPer10, r.Seconds, r.PeriodSeconds, r.Periods, _dropped, r.PartSecondMsPer10, r.TimingWithheld);
                 _dropped = 0;
             }
             // The count above is the writer's own reading of a ring only it
@@ -322,14 +327,14 @@ namespace JJFlexWpf
         {
             public long Buffers, Judged, Late, Missed, Dips, Seconds;
             public double Work, Audio, SecondWork, SecondAudio, Worst;
-            public bool HelperSeen;
+            public bool HelperSeen, Withheld;
 
             public void Reset()
             {
                 Buffers = Judged = Late = Missed = Dips = Seconds = 0;
                 Work = Audio = SecondWork = SecondAudio = 0;
                 Worst = -1;
-                HelperSeen = false;
+                HelperSeen = Withheld = false;
             }
 
             public void Add(int judged, int late, bool missed, double work, double audio, long ticksPerSecond)
@@ -387,7 +392,7 @@ namespace JJFlexWpf
                 double average = Audio > 0 ? Work / Audio * 10.0 : -1;
                 double part = SecondAudio > 0 ? SecondWork / SecondAudio * 10.0 : -1;
                 return new SlotTallyReport(family, engine, helper, reason, Buffers, Judged, Late, Missed, Dips,
-                    average, Seconds > 0 ? Worst : -1, Seconds, periodSeconds, periods, dropped, part);
+                    average, Seconds > 0 ? Worst : -1, Seconds, periodSeconds, periods, dropped, part, Withheld);
             }
         }
     }

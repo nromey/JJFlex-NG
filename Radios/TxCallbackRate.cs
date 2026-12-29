@@ -55,6 +55,22 @@ namespace Radios
     }
 
     /// <summary>
+    /// What a frame costs, and whether that may be said, read together: whoever
+    /// decides by a cost words its reason from this one snapshot, so a cost that is
+    /// taken back in between is not told after all.
+    /// </summary>
+    /// <param name="Nanos">The 99th percentile, in nanoseconds.</param>
+    /// <param name="InItsPlace">What a reason says in place of the cost and of the side of the budget it fell on; null when they may be said.</param>
+    public sealed record TxFrameCost(long Nanos, string? InItsPlace = null)
+    {
+        /// <summary>A cost that may be said, or null for none.</summary>
+        public static implicit operator TxFrameCost?(long? nanos) => nanos is long cost ? new(cost) : null;
+
+        /// <summary>Never the figure when it may not be said, so no line can give it by naming the whole.</summary>
+        public override string ToString() => InItsPlace ?? Nanos + " nanoseconds";
+    }
+
+    /// <summary>
     /// How many callbacks a second the transmit capture runs at (Sprint 49
     /// Track H, item D; ruled S4, 2026-11-18 08:19).
     /// </summary>
@@ -124,13 +140,18 @@ namespace Radios
         private static readonly object _reconsidering = new();
 
         /// <summary>
-        /// The helper's worst 99th-percentile frame cost over the engines it
-        /// offers for transmit, in nanoseconds, from its last handshake; null
-        /// until a helper has said hello this session. Set by the app.
+        /// The helper's 99th-percentile frame cost, in nanoseconds: the worst over
+        /// the engines it offers for transmit, from its last handshake; null until
+        /// one is known this session. Set by the app. What the rate is decided by is
+        /// <see cref="FrameCost"/>.
         /// </summary>
         public static long? HelperFrameCostP99Nanos
         {
-            get { long v = Interlocked.Read(ref _helperCost); return v < 0 ? null : v; }
+            get
+            {
+                long v = Interlocked.Read(ref _helperCost);
+                return v < 0 ? null : v;
+            }
             set
             {
                 Interlocked.Exchange(ref _helperCost, value ?? -1);
@@ -138,6 +159,37 @@ namespace Radios
                 // its host's lock, and this reads a file.
                 ThreadPool.QueueUserWorkItem(_ => Reconsider());
             }
+        }
+
+        private static TxFrameCost? _unshared;
+
+        /// <summary>
+        /// The worst frame cost over the engines that need the faster rate, the
+        /// helper's and <see cref="SetUnsharedFrameCost"/>'s, in one snapshot with
+        /// whether it may be said; null while none is known.
+        /// </summary>
+        public static TxFrameCost? FrameCost
+        {
+            get
+            {
+                long? helper = HelperFrameCostP99Nanos;
+                if (Volatile.Read(ref _unshared) is not { } other) return helper;
+                return helper > other.Nanos ? other with { Nanos = helper.Value } : other;
+            }
+        }
+
+        /// <summary>
+        /// The same cost of an in-process engine that needs the faster rate too and
+        /// whose figures stay on this computer (NVIDIA noise reduction, #768), while
+        /// it is transmit's; null when it no longer is. While one is held, no reason
+        /// given here says what a cost was, nor on which side of the budget it fell,
+        /// and no line says which rate follows from it: <paramref name="note"/> stands
+        /// in its place. The rate the capture runs at is said.
+        /// </summary>
+        public static void SetUnsharedFrameCost(long? nanos, string note)
+        {
+            Volatile.Write(ref _unshared, nanos is long cost ? new TxFrameCost(cost, "decided by what was measured on this computer (" + note + ")") : null);
+            ThreadPool.QueueUserWorkItem(_ => Reconsider());
         }
 
         /// <summary>The capture the transmit stream opened on this session, set at each open; null before one.</summary>
@@ -172,12 +224,14 @@ namespace Radios
             lock (_reconsidering)
             try
             {
-                var decision = Decide(JJPortaudio.AudioBuffering.ConfiguredTxCallbacksPerSecond(), HelperFrameCostP99Nanos,
+                var decision = Decide(JJPortaudio.AudioBuffering.ConfiguredTxCallbacksPerSecond(), FrameCost,
                     Store?.Find(capture, Fast), DateTime.UtcNow);
                 NextOpen = decision;
-                JJTrace.Tracing.TraceLine("TxCallbackRate: the helper's benchmark arrived; the next transmit capture open would run at "
+                JJTrace.Tracing.TraceLine("TxCallbackRate: an engine's cost changed; "
+                    + (decision.Withheld ? "the next transmit capture open's rate is " + decision.Reason + "; this one runs at " + CurrentRate
+                    : "the next transmit capture open would run at "
                     + decision.CallbacksPerSecond + " a second (" + decision.Reason + "); this one runs at " + CurrentRate
-                    + (decision.CallbacksPerSecond == Fast && CurrentRate == Shipped ? ", and the hand-over is asked for at the next unkeyed moment" : ""),
+                    + (decision.CallbacksPerSecond == Fast && CurrentRate == Shipped ? ", and the hand-over is asked for at the next unkeyed moment" : "")),
                     System.Diagnostics.TraceLevel.Info);
             }
             catch (Exception ex)
@@ -187,7 +241,8 @@ namespace Radios
         }
 
         /// <summary>Why the rate was chosen, for the trace.</summary>
-        public sealed record Decision(int CallbacksPerSecond, string Reason);
+        /// <param name="Withheld">A cost that may not be shared took part, so the rate says on which side of the budget it fell: a line gives <paramref name="Reason"/> in its place.</param>
+        public sealed record Decision(int CallbacksPerSecond, string Reason, bool Withheld = false);
 
         /// <summary>
         /// The rate for the next capture stream. An environment override (the
@@ -196,10 +251,12 @@ namespace Radios
         /// a passed dropout verdict at that rate. Anything unknown is the shipped
         /// rate, which is never worse than today.
         /// </summary>
-        public static Decision Decide(int? overrideRate, long? helperCostP99Nanos, TxCallbackVerdict? verdictAtFast, DateTime nowUtc)
+        public static Decision Decide(int? overrideRate, TxFrameCost? frameCost, TxCallbackVerdict? verdictAtFast, DateTime nowUtc)
         {
             if (overrideRate is int forced) return new(forced, "set for this launch by " + JJPortaudio.AudioBuffering.TxCallbackRateEnvironmentVariable);
-            if (helperCostP99Nanos is not long cost) return new(Shipped, "no helper benchmark yet this session");
+            if (frameCost is not var (cost, hidden)) return new(Shipped, "no helper benchmark yet this session");
+            // Not even what is held about the microphone: that it is the reason says the cost was not.
+            if (hidden != null) return new(Decide(null, cost, verdictAtFast, nowUtc).CallbacksPerSecond, hidden, Withheld: true);
             if (cost >= CostBudgetNanos) return new(Shipped, $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
             if (verdictAtFast == null) return new(Shipped, $"this microphone has not yet been measured at {Fast} a second");
             if (verdictAtFast.CannotOpenAlongside) return new(Shipped, $"this microphone would not open a second stream to try {Fast} a second (tried {verdictAtFast.MeasuredUtc:yyyy-MM-dd})");
@@ -219,7 +276,7 @@ namespace Radios
         /// check or a recording; only on a running capture; once per connection.
         /// The environment override wins: nothing is tried under it.
         /// </summary>
-        public static TxTryDecision ShouldTry(int? overrideRate, long? helperCostP99Nanos, TxCallbackVerdict? verdictAtFast,
+        public static TxTryDecision ShouldTry(int? overrideRate, TxFrameCost? frameCost, TxCallbackVerdict? verdictAtFast,
             DateTime nowUtc, int currentRate, bool alreadyTriedThisConnection, bool keyed, bool checkOrRecordingRunning,
             bool captureRunning)
         {
@@ -232,15 +289,16 @@ namespace Radios
             if (inDate && !passHeld)
                 return new(TxTryAnswer.NotThisConnection, (verdictAtFast!.CannotOpenAlongside ? "a refusal to open alongside the running stream" : "a failure")
                     + $" at {Fast} a second is held from {verdictAtFast.MeasuredUtc:yyyy-MM-dd}");
-            if (helperCostP99Nanos is not long cost) return new(TxTryAnswer.NotNow, "no helper benchmark yet this session");
-            if (cost >= CostBudgetNanos) return new(TxTryAnswer.NotNow, $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
+            if (frameCost is not var (cost, hidden)) return new(TxTryAnswer.NotNow, "no helper benchmark yet this session");
+            string qualify = hidden == null ? "the engines qualify, and" : "an engine needs it, and";
+            if (cost >= CostBudgetNanos) return new(TxTryAnswer.NotNow, hidden ?? $"the helper's frame cost ({cost / 1000} microseconds at the 99th percentile) is over the {CostBudgetNanos / 1000} budget");
             if (keyed) return new(TxTryAnswer.NotNow, "the radio is keyed");
             if (checkOrRecordingRunning) return new(TxTryAnswer.NotNow, "a microphone check or a recording is running");
             if (!captureRunning) return new(TxTryAnswer.NotNow, "the microphone capture is not running");
-            if (passHeld) return new(TxTryAnswer.Try, $"the engines qualify, and a pass at {Fast} a second is held from {verdictAtFast!.MeasuredUtc:yyyy-MM-dd}", PassHeld: true);
+            if (passHeld) return new(TxTryAnswer.Try, $"{qualify} a pass at {Fast} a second is held from {verdictAtFast!.MeasuredUtc:yyyy-MM-dd}", PassHeld: true);
             return new(TxTryAnswer.Try, verdictAtFast == null
-                ? $"the engines qualify and this microphone has not been measured at {Fast} a second"
-                : $"the engines qualify and this microphone's verdict at {Fast} a second has expired");
+                ? $"{qualify.Replace(",", "")} this microphone has not been measured at {Fast} a second"
+                : $"{qualify.Replace(",", "")} this microphone's verdict at {Fast} a second has expired");
         }
 
         /// <summary>

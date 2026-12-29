@@ -890,4 +890,5 @@ Radios.Tests.WarningDuckScopeTests : speech-and-sounds
 Radios.Tests.WavWriterTests : takes-and-recordings
 Radios.Tests.WdspHelperPackagingTests : facts-and-settings
 Radios.Tests.WithheldNoticeCloseDeliveryTests : speech-and-sounds
+Radios.Tests.WithheldTextTests : speech-and-sounds
 Radios.Tests.ZeroBeatPickTests : receive-audio

@@ -1,7 +1,95 @@
+using System;
 using System.Diagnostics;
+using System.Threading;
 
 namespace JJTrace
 {
+    /// <summary>
+    /// Sentences said to the operator that must not be written where they can be
+    /// shared as they were said, and what to write instead (#768).
+    ///
+    /// <para>What is said is written down in many places: a dozen trace lines
+    /// quote it, most of them only its beginning, and so does the output
+    /// transcript. Rather than teach each of them, whoever says such a sentence
+    /// gives it here first, and the two places everything passes through on its
+    /// way to a file, <see cref="TraceRouterListener"/> and the transcript's
+    /// writer, ask <see cref="Shared"/>.</para>
+    /// </summary>
+    public static class WithheldText
+    {
+        private sealed class Entry
+        {
+            public string Spoken, Start, Shared;
+            /// <summary>Where the part that is not to be shared begins.</summary>
+            public int From;
+        }
+
+        /// <summary>The newest this many are kept: far more than are said before their lines are written.</summary>
+        internal const int Most = 128;
+
+        /// <summary>A sentence is looked for by this much of its start.</summary>
+        private const int StartLength = 24;
+
+        // Replaced whole, never changed, so a line being written needs no lock.
+        private static Entry[] _entries = Array.Empty<Entry>();
+        private static readonly object _gate = new object();
+
+        /// <summary>
+        /// <paramref name="spoken"/> is about to be said, and from
+        /// <paramref name="from"/> on it may not be shared: write
+        /// <paramref name="shared"/> instead of as much of it as a line quotes.
+        /// </summary>
+        public static void Withhold(string spoken, int from, string shared)
+        {
+            if (string.IsNullOrEmpty(spoken) || from < 0 || from >= spoken.Length) return;
+            var entry = new Entry
+            {
+                Spoken = spoken, From = from, Shared = shared ?? "",
+                Start = spoken.Substring(0, Math.Min(StartLength, Math.Min(spoken.Length, from + 1))),
+            };
+            lock (_gate)
+            {
+                foreach (var e in _entries) if (e.Spoken == spoken) return;
+                int keep = Math.Min(_entries.Length, Most - 1);
+                var next = new Entry[keep + 1];
+                Array.Copy(_entries, _entries.Length - keep, next, 0, keep);
+                next[keep] = entry;
+                Volatile.Write(ref _entries, next);
+            }
+        }
+
+        /// <summary><paramref name="text"/> as it may be written: itself, unless it quotes a withheld sentence far enough to give any of the withheld part.</summary>
+        public static string Shared(string text)
+        {
+            var entries = Volatile.Read(ref _entries);
+            if (entries.Length == 0 || string.IsNullOrEmpty(text)) return text;
+            int at = 0;
+            while (at < text.Length)
+            {
+                // The earliest place any of them starts, and there the one quoted furthest.
+                int first = -1, run = 0;
+                Entry best = null;
+                foreach (var e in entries)
+                {
+                    int i = text.IndexOf(e.Start, at, StringComparison.Ordinal);
+                    if (i < 0 || (first >= 0 && i > first)) continue;
+                    int n = 0;
+                    while (n < e.Spoken.Length && i + n < text.Length && e.Spoken[n] == text[i + n]) n++;
+                    if (first >= 0 && i == first && n <= run) continue;
+                    first = i; run = n; best = e;
+                }
+                if (best == null) break;
+                if (run > best.From)
+                {
+                    text = text.Substring(0, first) + best.Shared + text.Substring(first + run);
+                    at = first + best.Shared.Length;
+                }
+                else at = first + 1;
+            }
+            return text;
+        }
+    }
+
     /// <summary>
     /// The one listener that stays in <c>Trace.Listeners</c> for the life of
     /// the process. It writes nothing itself; it passes every line through the
@@ -35,12 +123,12 @@ namespace JJTrace
     {
         public override void Write(string message)
         {
-            TraceCoordinator.RouteWrite(message);
+            TraceCoordinator.RouteWrite(WithheldText.Shared(message));
         }
 
         public override void WriteLine(string message)
         {
-            TraceCoordinator.RouteWriteLine(message);
+            TraceCoordinator.RouteWriteLine(WithheldText.Shared(message));
         }
 
         public override void Flush()

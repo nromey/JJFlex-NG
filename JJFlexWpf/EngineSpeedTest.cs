@@ -50,6 +50,10 @@ namespace JJFlexWpf
         EngineSpeedFigures? Figures, double MedianMs, double P99Ms, Unavailability Reason = Unavailability.None, string? Detail = null,
         EngineSpeedSource Source = EngineSpeedSource.Timed)
     {
+        /// <summary>The verdict rests on how long the engine took: also a failure found after it was timed (a pairing keeps its half's cost and not its figures).</summary>
+        public bool IsTimed => Verdict is EngineSpeedVerdict.KeepsUp or EngineSpeedVerdict.Tight or EngineSpeedVerdict.FallsBehind
+            || Verdict == EngineSpeedVerdict.Failed && (Figures != null || MedianMs > 0);
+
         /// <summary>How much of each packet's time the typical packet uses, in percent.</summary>
         public int PercentUsed => (int)Math.Round(100 * MedianMs / EngineSpeedFigures.PacketMs);
     }
@@ -264,7 +268,10 @@ namespace JJFlexWpf
                 foreach (var stage in stages)
                 {
                     var initial = new ReadOnlyDictionary<string, EngineSettingValue>(stage.Settings.ToDictionary(s => s.Name, s => s.Default));
-                    var bank = new PerChannelDenoiserBank(() => stage.Factory!(initial, DenoiseDirection.Receive), Channels);
+                    // An engine with a worker of its own is timed in its waiting form: this runs
+                    // faster than real time, and the live form would call every frame late (#768).
+                    var factory = stage.OfflineFactory ?? stage.Factory!;
+                    var bank = new PerChannelDenoiserBank(() => factory(initial, DenoiseDirection.Receive), Channels);
                     banks.Add((bank, NoiseFloor.DefaultStrength(stage.Id, DenoiseDirection.Receive)));
                     if (!bank.IsAvailable)
                         return new EngineSpeedResult(ids, null, EngineSpeedVerdict.Unavailable, null, 0, 0,

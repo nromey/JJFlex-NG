@@ -1341,7 +1341,7 @@ public static class KeyInventory
             new[] { "nr4", "spectral", "specbleach", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Ctrl+S", EngineRow("audio.noise_help.row.group_member", "audio.denoise.spectral_capture"),
             new[] { "captured", "noise", "spectral", "capture", "profile", "subtraction", "computer", "pc", "pc spectral nr", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+G", EngineRow("audio.noise_help.row.unavailable", "audio.denoise.nvidia_afx"),
+        new(NoiseLayerContext, "Noise layer", "Ctrl+G", EngineRow("audio.noise_help.row.group_member", "audio.denoise.nvidia_afx"),
             new[] { "nvidia", "nr", "gpu", "graphics", "neural", "computer", "pc", "noise", "reduction", "toggle", "switch" }, "Radio", "DSP"),
         // Sprint 49 Track H2 (ruled 2026-11-07, question 6). The description
         // is a draft for Codex, like the rest of the noise layer's wording.

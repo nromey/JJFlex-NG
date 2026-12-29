@@ -105,9 +105,10 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
         public bool Save(AudioChainPresets store) { Store = store; return true; }
     }
 
-    private (NoiseFixture F, FakeGate Gate) Make()
+    /// <param name="nvidiaNotBuilt">For what an engine this build lists and cannot make does (<see cref="NoiseFixture"/>).</param>
+    private (NoiseFixture F, FakeGate Gate) Make(bool nvidiaNotBuilt = false)
     {
-        var f = new NoiseFixture();
+        var f = new NoiseFixture(nvidiaNotBuilt: nvidiaNotBuilt);
         var gate = new FakeGate { Chain = f.Transmit };
         f.Noise.TransmitGate = gate;
         f.Radio.Serial = Radio8600;
@@ -1737,7 +1738,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
     [Fact]
     public void Bench_9_a_refused_engine_is_never_the_cursor_and_the_brackets_skip_it()
     {
-        var (f, _) = Make();
+        var (f, _) = Make(nvidiaNotBuilt: true);
         using var _f = f;
         var keys = LayerKeys(f);
         EnterTransmit(f, keys);
@@ -1789,7 +1790,7 @@ public sealed class TransmitNoiseSurfaceTests : IDisposable
     [Fact]
     public void Bench2_a_settled_choice_of_a_refused_engine_never_becomes_the_cursor_either_direction()
     {
-        var (f, _) = Make();
+        var (f, _) = Make(nvidiaNotBuilt: true);
         using var _f = f;
         var keys = LayerKeys(f);
         EnterTransmit(f, keys);

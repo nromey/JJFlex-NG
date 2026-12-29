@@ -77,7 +77,10 @@ public sealed class NoiseMenuTests
         f.Unavailable["deepfilternet3"] = Unavailability.ModelMissing;
         Assert.Equal("NNR, helper missing", f.Noise.MarkedName("nnr"));
         Assert.Equal("DeepFilterNet3, model missing", f.Noise.MarkedName("deepfilternet3"));
-        Assert.Equal("NVIDIA noise reduction, not in this version", f.Noise.MarkedName("nvidia_afx"));
+        f.Unavailable["nvidia_afx"] = Unavailability.RuntimeMissing;
+        Assert.Equal("NVIDIA noise reduction, " + Lexicon.Get("audio.denoise.unavailable.runtimemissing"), f.Noise.MarkedName("nvidia_afx"), ignoreCase: true);
+        using var older = new NoiseFixture(nvidiaNotBuilt: true);
+        Assert.Equal("NVIDIA noise reduction, not in this version", older.Noise.MarkedName("nvidia_afx"));
         Assert.Contains(f.Noise.Engines(DenoiseGroup.NoiseReduction), e => e.Id == "nnr");
     }
 

@@ -4,6 +4,24 @@ using System.Collections.Generic;
 namespace JJFlexWpf
 {
     /// <summary>
+    /// Whose timings may be written where they can leave this computer: the
+    /// diagnostic log, the output transcript, and everything that carries them.
+    /// NVIDIA's licence does not let anybody pass on how fast its runtime is or
+    /// how much it delays the audio (#768), so such a figure, a speed test's
+    /// verdict, or how many frames were late or failed is never written there: the line stands without it, with <see cref="Note"/> where it would
+    /// have been. That also covers a pair or a total NVIDIA's engine is part of.
+    /// What the operator is shown and told on this computer is not touched.
+    /// </summary>
+    public static class EngineTimings
+    {
+        /// <summary>Stands in a log where a figure would be.</summary>
+        public const string Note = "WORDING PLACEHOLDER: (in a log, in place of a figure) NVIDIA's timings are left out because its licence does not allow sharing them";
+
+        /// <summary>False for an engine whose timings stay on this computer.</summary>
+        public static bool MayBeShared(string? engineId) => !string.Equals(engineId, "nvidia_afx", System.StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A mono, fixed-frame noise reducer: one channel in, one channel
     /// out, exactly <see cref="FrameLength"/> samples at a time.
     /// </summary>
@@ -49,6 +67,20 @@ namespace JJFlexWpf
         bool IsAvailable { get; }
         Unavailability Unavailability => IsAvailable ? Unavailability.None : Unavailability.InitFailed;
         string UnavailabilityDetail => "";
+        /// <summary>
+        /// True once this instance has stopped for good, so only a new one can run
+        /// (#768). Any thread, no wait: the slot reads it for every buffer, says
+        /// so once, and builds a new instance when the engine is chosen again.
+        /// </summary>
+        bool GaveUp => false;
+
+        /// <summary>
+        /// What one frame costs, in nanoseconds, for an engine that measures it itself
+        /// and whose figure may not leave this computer (<see cref="EngineTimings"/>).
+        /// The transmit slot tells the microphone's callback rate for as long as the
+        /// engine runs there. Null for every other engine, and until it can run.
+        /// </summary>
+        long? UnsharedFrameCostNanos => null;
         IReadOnlyList<EngineSettingDescriptor> Settings => Array.Empty<EngineSettingDescriptor>();
         EngineSettingValue GetSetting(string name) => throw new ArgumentException("Unknown setting", nameof(name));
         bool TrySetSetting(string name, EngineSettingValue value) => false;
@@ -62,6 +94,14 @@ namespace JJFlexWpf
         int LatencySamples { get; }
 
         /// <summary>
+        /// How much further back than <see cref="LatencySamples"/> a sound it was given
+        /// may still be in what it gives, in samples. After a stop the bank gives the
+        /// unprocessed signal for that much longer (<see cref="PerChannelDenoiserBank.ClearCarry"/>).
+        /// Any thread, no wait. 0 for an engine whose delay is all it holds.
+        /// </summary>
+        int RememberedSamples => 0;
+
+        /// <summary>
         /// Denoise one frame. Both spans are exactly <see cref="FrameLength"/>
         /// long, samples in [-1, 1]. Input and output may not overlap.
         /// </summary>
@@ -73,7 +113,11 @@ namespace JJFlexWpf
         /// </remarks>
         bool ProcessFrame(ReadOnlySpan<float> input, Span<float> output);
 
-        /// <summary>Forget everything learned so far, as if newly created.</summary>
+        /// <summary>
+        /// Start again: no sound given before this is heard after it. Engines also forget
+        /// what they learned, as if newly created, except NVIDIA's, which cannot
+        /// (<see cref="NvidiaNoiseEngine.Reset"/>).
+        /// </summary>
         void Reset();
     }
 }

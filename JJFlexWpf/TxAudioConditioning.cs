@@ -78,6 +78,7 @@ namespace JJFlexWpf
         private static FlexBase _rig;
         private static TxNoiseChain _chain;
         private static int _nrAppliedLatency;
+        private static bool _nrDelayIsPrivate;
         private static TxMonitorPlayer _player;
         private static System.Timers.Timer _policyTimer;
 
@@ -325,7 +326,11 @@ namespace JJFlexWpf
             chain.OverReport += line => Trace.WriteLine(line);
             // S17: the live choices persist across a restart; the app saves on this.
             chain.IntentChanged += () => IntentChanged?.Invoke();
+            chain.SelectionResult += r => SelectionResult?.Invoke(r);
         }
+
+        /// <summary>What came of choosing a transmit engine or building one again (<see cref="TxNoiseChain.SelectionResult"/>), for the noise controller to say. Off the audio thread; the listener goes to the UI's.</summary>
+        public static event Action<DenoiseSelectionResult>? SelectionResult;
 
         /// <summary>
         /// Raised after any transmit noise choice has changed: either slot, an
@@ -420,7 +425,7 @@ namespace JJFlexWpf
             // conditioner itself when the transmit stream opens; the chain
             // asks it on the control side to say whether a change waits.
             chain.KeySource = rig.TransmitKeySource;
-            PlugNoiseStage(cond, rig.TransmitKeySource, NrStage, AppliedNrLatency, EngagedOf(chain));
+            PlugNoiseStage(cond, rig.TransmitKeySource, NrStage, AppliedNrLatency, EngagedOf(chain), () => _nrDelayIsPrivate);
             PlugExpanderMode(cond, Wdsp);
             cond.MonitorSink = MonitorStage;
             PushGate(cond);
@@ -485,6 +490,7 @@ namespace JJFlexWpf
                 var cond = rig.TxConditioner;
                 cond.NoiseReducer = null;
                 cond.NoiseReducerAppliedLatencySamples = null;
+                cond.NoiseReducerDelayIsPrivate = null;
                 cond.NoiseReducerEngaged = null;
                 cond.ExpanderReplacement = null;
                 cond.ExpanderReplacementAppliedLatencySamples = null;
@@ -507,7 +513,9 @@ namespace JJFlexWpf
         private static void NrStage(float[] buffer, int count, uint sampleRate)
         {
             _nrAppliedLatency = 0;
-            _nrAppliedLatency = NoiseStage(_chain, _rig?.TxConditioner.Keyed ?? false, buffer, count, sampleRate);
+            var chain = _chain;
+            _nrAppliedLatency = NoiseStage(chain, _rig?.TxConditioner.Keyed ?? false, buffer, count, sampleRate);
+            _nrDelayIsPrivate = chain?.DelayWithheld == true;
         }
 
         /// <summary>
@@ -535,11 +543,12 @@ namespace JJFlexWpf
         /// reaches the control too.
         /// </summary>
         internal static void PlugNoiseStage(JJPortaudio.TxAudioConditioner cond, Func<bool> keySource,
-            Action<float[], int, uint> stage, Func<int> appliedLatency, Func<bool>? engaged = null)
+            Action<float[], int, uint> stage, Func<int> appliedLatency, Func<bool>? engaged = null, Func<bool>? delayIsPrivate = null)
         {
             cond.KeySource = keySource;
             cond.NoiseReducer = stage;
             cond.NoiseReducerAppliedLatencySamples = appliedLatency;
+            cond.NoiseReducerDelayIsPrivate = delayIsPrivate;
             cond.NoiseReducerEngaged = engaged;
         }
 
@@ -1374,7 +1383,7 @@ namespace JJFlexWpf
         }
 
         /// <summary>One trace line per over for the stages after the expander: samples past full scale after the equaliser (it never clips silently), and the de-esser's work. Policy tick only, never the audio thread.</summary>
-        private static void TraceOverStats(JJPortaudio.TxAudioConditioner cond)
+        internal static void TraceOverStats(JJPortaudio.TxAudioConditioner cond)
         {
             TraceDynamicsOverStats(cond);
             TraceClarityOverStats(cond);
@@ -1385,7 +1394,15 @@ namespace JJFlexWpf
             bool wdspMode = ExpanderModes.IsWdsp(ExpanderMode);
             var (hasFloor, floor) = (cond.RoomFloor.HasFloor, RoomFloorInForceDb(cond, wdspMode));
             Trace.WriteLine(FormattableString.Invariant(
-                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {cond.AppliedDelayFrames} frames; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB (" + (wdspMode ? "the room's average, WDSP's mode" : "our detector's reading") + ")" : "not yet measured")}"));
+                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {ChainDelayForLog(cond)}; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB (" + (wdspMode ? "the room's average, WDSP's mode" : "our detector's reading") + ")" : "not yet measured")}"));
+        }
+
+        /// <summary>The chain's delay, for the log: without the figure while an engine whose timings stay on this computer may be part of it.</summary>
+        private static string ChainDelayForLog(JJPortaudio.TxAudioConditioner cond)
+        {
+            var (frames, isPrivate) = cond.AppliedDelay;
+            return isPrivate ? "(" + EngineTimings.Note + ")"
+                : frames.ToString(System.Globalization.CultureInfo.InvariantCulture) + " frames";
         }
 
         // ------------------------------------------------------------------

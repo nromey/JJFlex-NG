@@ -216,6 +216,15 @@ namespace JJFlexWpf
         // ── The render ──────────────────────────────────────────────────
 
         /// <summary>One enabled slot, as the setup asks for it.</summary>
+        /// <summary>A delay for the log, or the note in its place when an engine whose timings stay on this computer is part of it (<see cref="EngineTimings"/>).</summary>
+        private static string DelayWords(IEnumerable<SlotPlan> plans, int samples, string unit = "")
+        {
+            return LogNote(plans) is { } note ? "(" + note + ")" : samples.ToString(CultureInfo.InvariantCulture) + unit;
+        }
+
+        /// <summary>What a log line gives in place of a delay, of whether it moved and of whether the render was complete; null when it may give them.</summary>
+        private static string? LogNote(IEnumerable<SlotPlan> plans) => plans.All(p => EngineTimings.MayBeShared(p.EngineId)) ? null : EngineTimings.Note;
+
         private sealed record SlotPlan(DenoiseFamily Family, string EngineId, string Name);
 
         public ChainProcessing Process(float[] rawMono, int sampleRate, CancellationToken cancel, Action<double>? progress)
@@ -309,14 +318,15 @@ namespace JJFlexWpf
         {
             upstream = new UpstreamAudio();
             // 3. An engine reported unavailable is said at once, in the words
-            // the rest of the app already uses for it, with its name.
+            // the rest of the app already uses for it, with its name. Not when
+            // another stands in for it (#768): the slot puts that one in, as on the air.
             foreach (var plan in plans)
             {
                 var row = catalog.Find(plan.EngineId);
                 var reason = row == null || row.Factory == null || row.Side != DenoiseSide.Pc || row.Family != plan.Family
                              || !row.Serves(DenoiseDirection.Transmit)
                     ? Unavailability.LibraryMissing : row.Availability(DenoiseDirection.Transmit);
-                if (reason != Unavailability.None)
+                if (reason != Unavailability.None && row?.StandInsWhen?.Invoke(reason) == null)
                 {
                     Trace.WriteLine("ChainAuditionTwin: " + plan.EngineId + " is unavailable (" + reason + "); nothing rendered");
                     return ChainProcessing.Unavailable(EngineUnavailableKey, ("engine", plan.Name),
@@ -364,9 +374,9 @@ namespace JJFlexWpf
 
                 // 9. Completeness: never a partly dry render presented as the chain's.
                 var incomplete = Completeness(chain, plans, buffers, latencyMoved, out string counts);
-                Trace.WriteLine("ChainAuditionTwin: noise pass over " + buffers + " buffers, delay " + (latency ?? 0)
-                    + " samples" + (latencyMoved ? " (MOVED)" : "") + "; " + counts);
-                if (incomplete != null) return incomplete;
+                Trace.WriteLine("ChainAuditionTwin: noise pass over " + buffers + " buffers, delay " + DelayWords(plans, latency ?? 0, " samples")
+                    + (latencyMoved && LogNote(plans) == null ? " (MOVED)" : "") + "; " + counts);
+                if (incomplete != null) return incomplete.Withhold(LogNote(plans));
 
                 // 6 and 7. The floor the threshold comes from, and the threshold.
                 int delay = latency ?? 0;
@@ -546,9 +556,9 @@ namespace JJFlexWpf
                 if (limiterOn) stages.Add(TxAudioConditioner.StageIds.Limiter);
                 Trace.WriteLine("ChainAuditionTwin: rendered " + rawMono.Length + " samples, stages " + string.Join(",", stages) + ", gate "
                     + (gate.Enabled ? "on at " + F(reported!.Value) + " dB (" + source
-                        + (floor is float fl ? ", floor " + F(fl) + " LUFS" : "") + ")" : "off") + ", delay " + delay);
+                        + (floor is float fl ? ", floor " + F(fl) + " LUFS" : "") + ")" : "off") + ", delay " + DelayWords(plans, delay));
                 return ChainProcessing.Rendered(output, delay, gate.Enabled, gate.Enabled ? reported : null,
-                    gate.Enabled ? source : null, gate.Enabled ? floor : null, live, cleanupOnly, stages);
+                    gate.Enabled ? source : null, gate.Enabled ? floor : null, live, cleanupOnly, stages).Withhold(LogNote(plans));
             }
             catch (OperationCanceledException)
             {
@@ -835,7 +845,7 @@ namespace JJFlexWpf
                         Trace.WriteLine("ChainAuditionTwin: " + plan.EngineId + " could not be built: " + failure);
                         return ChainProcessing.Unavailable(EngineFailedKey, ("engine", plan.Name));
                     }
-                    if (!slot.RunningIsCurrent(plan.EngineId) && !slot.BuildDelivered(plan.EngineId)) waiting = plan;
+                    if (!slot.ChoiceTookEffect && !slot.BuildDelivered(plan.EngineId)) waiting = plan;
                 }
                 if (waiting == null) return null;
                 if (clock.Elapsed >= _buildWait)
@@ -863,7 +873,10 @@ namespace JJFlexWpf
             {
                 var slot = chain.SlotOf(plan.Family);
                 var bank = slot.RunningBank;
-                if (bank == null || slot.RunningEngineId != plan.EngineId)
+                // With its hardware away the engine that stands in for it is what goes
+                // on the air (#768), so it is what is heard here.
+                string ran = slot.StandInEngineId is { Length: > 0 } other ? other : plan.EngineId;
+                if (bank == null || slot.RunningEngineId != ran)
                 {
                     parts.Add(plan.Family + " " + plan.EngineId + ": no bank ran (running '" + slot.RunningEngineId + "')");
                     verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
@@ -875,12 +888,14 @@ namespace JJFlexWpf
                 // acknowledgement). Both go out dry at the live delay, exactly as
                 // when the engine starts on the air. Nothing else may be late.
                 long expectedLate = ExpectedLate(bank);
-                parts.Add(string.Format(CultureInfo.InvariantCulture,
-                    "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
-                    plan.Family, plan.EngineId, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
-                    bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples));
                 bool complete = bank.EngineFrames == buffers && bank.LateFrames == expectedLate
                                 && bank.FallbackFrames == 0 && bank.LatchedFrames == 0;
+                parts.Add(EngineTimings.MayBeShared(ran)
+                    ? string.Format(CultureInfo.InvariantCulture,
+                        "{0} {1}: engine frames {2} of {3}, late {4} (expected {5}), fallback {6}, latched {7}, delay {8}",
+                        plan.Family, ran, bank.EngineFrames, buffers, bank.LateFrames, expectedLate,
+                        bank.FallbackFrames, bank.LatchedFrames, bank.LatencySamples)
+                    : plan.Family + " " + ran + ": (" + EngineTimings.Note + ")"); // nor whether it kept up
                 if (!complete) verdict ??= ChainProcessing.Unavailable(IncompleteKey, ("engine", plan.Name));
             }
             if (latencyMoved && verdict == null)

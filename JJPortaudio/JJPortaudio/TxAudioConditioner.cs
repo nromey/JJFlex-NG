@@ -253,6 +253,9 @@ namespace JJPortaudio
         /// in samples per channel; zero when the reducer bypassed it.</summary>
         public Func<int> NoiseReducerAppliedLatencySamples { get; set; }
 
+        /// <summary>Called with it: whether that delay is one no log may give. Null: every one may be given.</summary>
+        public Func<bool> NoiseReducerDelayIsPrivate { get; set; }
+
         /// <summary>
         /// The expander's other mode (Sprint 49 Track I phase 2, ruled S6):
         /// asked, while the expander is on, to run in its place on this buffer,
@@ -629,6 +632,8 @@ namespace JJPortaudio
         private const int ScratchFloats = 8192;
         private float[] _inputCopy = new float[ScratchFloats];
         private float[] _cleanupCopy = new float[ScratchFloats];
+        // The delay, and whether a log may give it, in one value: the delay's
+        // complement, which is never a delay, when it may not (#768).
         private int _appliedDelay;
         private long _lastBufferMs;
 
@@ -640,7 +645,17 @@ namespace JJPortaudio
         /// later unkey hold align to this. The residual aligns to
         /// <see cref="ResidualDelayFrames"/>, which leaves the limiter out.
         /// </summary>
-        public int AppliedDelayFrames => System.Threading.Volatile.Read(ref _appliedDelay);
+        public int AppliedDelayFrames => AppliedDelay.Frames;
+
+        /// <summary><see cref="AppliedDelayFrames"/>, and whether that very figure is one no log may give (<see cref="NoiseReducerDelayIsPrivate"/>). Any thread; one read.</summary>
+        public (int Frames, bool Private) AppliedDelay
+        {
+            get
+            {
+                int value = System.Threading.Volatile.Read(ref _appliedDelay);
+                return value < 0 ? (~value, true) : (value, false);
+            }
+        }
 
         private volatile uint _lastSampleRate;
 
@@ -797,6 +812,7 @@ namespace JJPortaudio
             // NR first, the expander second — see class remarks.
             nr?.Invoke(buffer, count, sampleRate);
             int nrDelay = nr == null ? 0 : Math.Max(0, appliedLatency?.Invoke() ?? 0);
+            bool nrDelayIsPrivate = nr != null && NoiseReducerDelayIsPrivate?.Invoke() == true;
             // The expander's input, after noise reduction: where the room's
             // floor is measured, unkeyed only (#1252; S15).
             if (!keyed) RoomFloor.Process(buffer, count, sampleRate);
@@ -838,7 +854,8 @@ namespace JJPortaudio
             // figure: the residual ended upstream.
             Compressor.Process(buffer, count, sampleRate, keyed);
             Limiter.Process(buffer, count, sampleRate, keyed);
-            System.Threading.Volatile.Write(ref _appliedDelay, delay + Limiter.AppliedLookAheadFrames);
+            int applied = delay + Limiter.AppliedLookAheadFrames;
+            System.Threading.Volatile.Write(ref _appliedDelay, nrDelayIsPrivate ? ~applied : applied);
 
             if (!wantMonitor) return;
 

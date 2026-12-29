@@ -71,6 +71,12 @@ namespace JJFlexWpf
         public const int CoarseStep = 5;
     }
 
+    /// <summary>Told that an engine's hardware came, went or changed, and what keeps that engine from running now.</summary>
+    internal interface IDenoiseHardwareListener
+    {
+        void HardwareChanged(string engineId, Unavailability reason);
+    }
+
     public sealed record DenoiseEngineEntry(
         string Id, DenoiseSide Side, DenoiseFamily? Family, string LabelKey,
         IReadOnlyList<DenoiseDirection> Directions, Func<IReadOnlyDictionary<string, EngineSettingValue>, DenoiseDirection, IDenoiseEngine>? Factory = null,
@@ -98,6 +104,66 @@ namespace JJFlexWpf
         // anything with it today: they open a channel of that direction on
         // the helper. The in-process engines run the same arithmetic either
         // way and ignore it.
+
+        /// <summary>
+        /// The factory for a caller that runs faster than real time and waits for
+        /// each answer, for an engine whose work is done on a worker of its own
+        /// in this process (NVIDIA noise reduction, #768); null when
+        /// <see cref="Factory"/> already serves one.
+        /// </summary>
+        internal Func<IReadOnlyDictionary<string, EngineSettingValue>, DenoiseDirection, IDenoiseEngine>? OfflineFactory { get; init; }
+
+        /// <summary>
+        /// For an engine that needs something the operator can put right while JJ
+        /// Flexible runs (#768): called when he turns it on, before it is built,
+        /// it looks at the computer again on another thread and calls back there.
+        /// Null for every other engine.
+        /// </summary>
+        internal Action<Action?>? LookAgain { get; init; }
+
+        /// <summary>
+        /// For the same engine, after it stopped: true when the computer is still
+        /// being looked at for the reason, and then the action is called, on another
+        /// thread, once it has been. Null for every other engine.
+        /// </summary>
+        internal Func<Action, bool>? AfterLook { get; init; }
+
+        /// <summary>
+        /// For the same engine, before anything is known of the computer: true when
+        /// it has still to be looked at for the first time, and then the action is
+        /// called, on another thread, once it has been, or once that has taken too
+        /// long. Null for every other engine.
+        /// </summary>
+        internal Func<Action, bool>? AfterFirstLook { get; init; }
+
+        /// <summary>
+        /// For an engine whose hardware can go while the choice stays (#768): the
+        /// engines that run in its place, best first, for this reason it cannot
+        /// run, or null when the reason is not that its hardware is gone. The
+        /// property is null for every other engine.
+        /// </summary>
+        internal Func<Unavailability, IReadOnlyList<string>?>? StandInsWhen { get; init; }
+
+        /// <summary>
+        /// For the same engine (ruled 2026-12-28): whether this reason means that
+        /// this computer cannot run it at all and nothing the operator does with JJ
+        /// Flexible open would change that. Its rows then say that it is unavailable,
+        /// and asking for it says why and changes nothing. The property is null for
+        /// every other engine, whose choice is kept until it can run.
+        /// </summary>
+        internal Func<Unavailability, bool>? NotOnThisComputer { get; init; }
+
+        /// <summary>For the same engine: tell this listener, for as long as it lives, when the hardware comes, goes or changes.</summary>
+        internal Action<IDenoiseHardwareListener>? TellHardware { get; init; }
+
+        /// <summary>
+        /// Told, off the audio thread, what a frame of this engine costs while it is
+        /// what the transmit slot runs, and null when it no longer is. Only for an
+        /// engine that measures it itself (<see cref="IDenoiseEngine.UnsharedFrameCostNanos"/>),
+        /// and only in the live catalog.
+        /// </summary>
+        internal Action<long?>? TellFrameCost { get; init; }
+
         public bool Serves(DenoiseDirection direction) => Directions.Contains(direction);
         /// <summary>Whether it can run in the direction it is about to be used in (#1319: a helper offers its engines per direction; the in-process ones answer the same either way).</summary>
         public Unavailability Availability(DenoiseDirection direction) => Probe?.Invoke(direction) ?? Unavailability.LibraryMissing;
@@ -120,7 +186,8 @@ namespace JJFlexWpf
         /// <summary>
         /// The app's catalog for an OFFLINE render (Sprint 49 Track Q phase B,
         /// #262: the audition's twin of the transmit chain). The same rows as the
-        /// app's own, except that both helper engines are built on
+        /// app's own, except that NVIDIA noise reduction is built in its waiting
+        /// form and both helper engines are built on
         /// <paramref name="host"/> with <c>offlineWait</c> on, so a caller faster
         /// than real time waits for each answer and gets exactly the live delay,
         /// instead of falling late and having the bank send those frames dry. A
@@ -304,6 +371,14 @@ namespace JJFlexWpf
         private static Func<DenoiseDirection, Unavailability> HelperProbe(string engineId, WdspHost? host) =>
             host == null ? d => WdspHelperEngine.Probe(engineId, d) : d => host.Probe(engineId, d);
 
+        private static IDenoiseEngine NvidiaOffline(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
+            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
+            { WaitForAnswers = true, FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) });
+
+        private static IDenoiseEngine NvidiaLive(IReadOnlyDictionary<string, EngineSettingValue> initial, DenoiseDirection direction) =>
+            new NvidiaNoiseEngine(NvidiaRuntime.Default, initial, new NvidiaNoiseEngine.Options
+            { FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) });
+
         private static IEnumerable<DenoiseEngineEntry> DefaultEntries(WdspHost? host, bool offlineWait)
         {
             // ── Noise Reduction: the radio's reducers ──
@@ -351,10 +426,17 @@ namespace JJFlexWpf
             yield return new("nnr", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nnr", Both,
                 HelperFactory("nnr", host, offlineWait), HelperProbe("nnr", host),
                 SettingDescriptors: NnrMirror, ReductionSetting: "mask_floor_db");
-            // Track G (#768) builds NVIDIA NR. Until then the row is listed,
-            // marked and self-explaining, and has no factory.
-            yield return new("nvidia_afx", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Both,
-                Probe: _ => Unavailability.NotDownloaded);
+            // NVIDIA noise reduction (#768) runs on a runtime the operator installs,
+            // so the row is always listed and its probe says what is missing.
+            yield return new(NvidiaRuntime.EngineId, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.nvidia_afx", Both,
+                offlineWait ? NvidiaOffline : NvidiaLive,
+                _ => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
+                ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
+            { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
+                AfterLook = then => NvidiaRuntime.Default.AfterLook(then), AfterFirstLook = then => NvidiaRuntime.Default.AfterFirstLook(then),
+                StandInsWhen = reason => NvidiaRuntime.Default.StandInsWhen(reason),
+                NotOnThisComputer = reason => NvidiaRuntime.Default.NotOnThisComputer(reason), TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot),
+                TellFrameCost = offlineWait ? null : nanos => TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note) };
 
             // ── Noise Blankers and Notches: the radio's ──
             yield return new("radio_nb", DenoiseSide.Radio, null, "audio.denoise.radio_nb", Receive,

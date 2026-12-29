@@ -96,6 +96,156 @@ namespace Radios.Tests
             Assert.Null(new TxCallbackVerdictStore(_root).Find(Mic, 50)); // unreadable reads as never measured: the shipped rate
         }
 
+        /// <summary>
+        /// An engine of this process that needs the faster rate too, and whose
+        /// cost may not be shared (NVIDIA noise reduction, #768): the dearest one
+        /// decides, and no reason, which goes to the log, says what it cost or
+        /// on which side of the budget it fell. For the helper alone it does.
+        /// </summary>
+        [Fact]
+        public void The_dearest_engine_decides_and_a_cost_that_is_not_to_be_shared_is_in_no_reason()
+        {
+            var costBefore = TxCallbackRate.HelperFrameCostP99Nanos;
+            const long over = 7_654_321, under = 1_234_567;
+            const string note = "(what the note says)";
+            TxTryDecision Try(TxCallbackVerdict held) => TxCallbackRate.ShouldTry(null, TxCallbackRate.FrameCost, held, Now, TxCallbackRate.Shipped, false, false, false, true);
+            TxCallbackRate.Decision Next(TxCallbackVerdict held) => TxCallbackRate.Decide(null, TxCallbackRate.FrameCost, held, Now);
+            try
+            {
+                TxCallbackRate.HelperFrameCostP99Nanos = over;
+                Assert.Contains("7654", Next(null).Reason, StringComparison.Ordinal);
+                Assert.Contains("7654", Try(null).Reason, StringComparison.Ordinal);
+
+                TxCallbackRate.HelperFrameCostP99Nanos = null;
+                TxCallbackRate.SetUnsharedFrameCost(over, note);
+                Assert.Equal(over, TxCallbackRate.FrameCost!.Nanos);
+                Assert.Null(TxCallbackRate.HelperFrameCostP99Nanos);
+                Assert.Equal(TxCallbackRate.Shipped, Next(Verdict(true)).CallbacksPerSecond);
+                Assert.Equal(TxTryAnswer.NotNow, Try(null).Answer);
+                string dear = Next(Verdict(true)).Reason, tryDear = Try(null).Reason;
+
+                TxCallbackRate.SetUnsharedFrameCost(under, note);
+                Assert.Equal(TxCallbackRate.Fast, Next(Verdict(true)).CallbacksPerSecond);
+                Assert.Equal(TxTryAnswer.Try, Try(null).Answer);
+                Assert.True(Try(Verdict(true)).PassHeld);
+                Assert.Equal(dear, Next(Verdict(true)).Reason);
+                Assert.Contains(note, dear, StringComparison.Ordinal);
+                foreach (string reason in new[] { dear, tryDear, Next(null).Reason, Try(null).Reason, Try(Verdict(true)).Reason, Try(Verdict(true, Now.AddDays(-31))).Reason })
+                    foreach (string giveaway in new[] { "7654", "1234", "microseconds", "budget", "qualify", "fit" })
+                        Assert.DoesNotContain(giveaway, reason, StringComparison.Ordinal);
+
+                // The dearest of the two, whichever it is.
+                TxCallbackRate.HelperFrameCostP99Nanos = over;
+                Assert.Equal(over, TxCallbackRate.FrameCost!.Nanos);
+                Assert.Contains(note, TxCallbackRate.FrameCost.InItsPlace, StringComparison.Ordinal);
+                TxCallbackRate.HelperFrameCostP99Nanos = under - 1;
+                Assert.Equal(under, TxCallbackRate.FrameCost!.Nanos);
+                TxCallbackRate.SetUnsharedFrameCost(null, "");
+                Assert.Equal(new TxFrameCost(under - 1), TxCallbackRate.FrameCost);
+                Assert.Contains("fit", Next(Verdict(true)).Reason, StringComparison.Ordinal);
+            }
+            finally
+            {
+                TxCallbackRate.SetUnsharedFrameCost(null, "");
+                TxCallbackRate.HelperFrameCostP99Nanos = costBefore;
+            }
+        }
+
+        /// <summary>
+        /// The cost is read, then its engine stops being transmit's, then the rate is
+        /// decided and the reason worded from what was read: still without the cost.
+        /// </summary>
+        [Fact]
+        public void A_cost_taken_back_between_reading_it_and_deciding_is_still_in_no_reason()
+        {
+            const string note = "(what the note says)";
+            foreach (long cost in new long[] { 7_654_321, 1_234_567 })
+            {
+                TxFrameCost read;
+                try
+                {
+                    TxCallbackRate.SetUnsharedFrameCost(cost, note);
+                    read = TxCallbackRate.FrameCost;
+                }
+                finally { TxCallbackRate.SetUnsharedFrameCost(null, ""); }
+                foreach (string reason in new[]
+                {
+                    TxCallbackRate.Decide(null, read, Verdict(true), Now).Reason,
+                    TxCallbackRate.ShouldTry(null, read, cost > TxCallbackRate.CostBudgetNanos ? null : Verdict(true), Now, TxCallbackRate.Shipped, false, false, false, true).Reason,
+                })
+                    foreach (string giveaway in new[] { "7654", "1234", "microseconds", "budget", "qualify", "fit" })
+                        Assert.DoesNotContain(giveaway, reason, StringComparison.Ordinal);
+                Assert.Contains(note, TxCallbackRate.Decide(null, read, Verdict(true), Now).Reason, StringComparison.Ordinal);
+            }
+        }
+
+        /// <summary>
+        /// The rate the next open would run at, and that a hand-over follows, are on
+        /// which side of the budget a cost fell. For one that may not be shared the
+        /// whole line is the same on both sides, whatever is held about the microphone.
+        /// </summary>
+        [Fact]
+        public void The_line_about_the_next_open_is_the_same_on_both_sides_of_the_budget_for_a_cost_that_is_not_to_be_shared()
+        {
+            var storeBefore = TxCallbackRate.StoreForTest;
+            var captureBefore = TxCallbackRate.CurrentCapture;
+            var costBefore = TxCallbackRate.HelperFrameCostP99Nanos;
+            int rateBefore = TxCallbackRate.CurrentRate;
+            var (on, level) = (JJTrace.Tracing.On, JJTrace.Tracing.TheSwitch.Level);
+            var lines = new System.Collections.Generic.List<string>();
+            var listener = new CaptureMeterSetTests.CapturingListener(lines);
+            const long over = 7_654_321, under = 1_234_567;
+            const string note = "(what the note says)";
+            string Line()
+            {
+                TxCallbackRate.Reconsider(); // the last to speak: it waits for any that was queued before it
+                lock (lines) return lines.FindLast(l => l.Contains("TxCallbackRate: an engine's cost changed", StringComparison.Ordinal))!;
+            }
+            string After(string l) => l.Substring(l.IndexOf("TxCallbackRate:", StringComparison.Ordinal));
+            try
+            {
+                System.Diagnostics.Trace.Listeners.Add(listener);
+                JJTrace.Tracing.On = true;
+                JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+                TxCallbackRate.CurrentCapture = Mic;
+                TxCallbackRate.CurrentRate = TxCallbackRate.Shipped;
+                TxCallbackRate.HelperFrameCostP99Nanos = null;
+                foreach (var held in new[] { Verdict(true, DateTime.UtcNow.AddDays(-1)), Verdict(false, DateTime.UtcNow.AddDays(-1)), null })
+                {
+                    var store = new TxCallbackVerdictStore(Path.Combine(_root, Guid.NewGuid().ToString("N")));
+                    if (held != null) Assert.True(store.Record(held));
+                    TxCallbackRate.StoreForTest = store;
+                    TxCallbackRate.SetUnsharedFrameCost(over, note);
+                    string dear = After(Line());
+                    Assert.Equal(TxCallbackRate.Shipped, TxCallbackRate.NextOpen!.CallbacksPerSecond);
+                    TxCallbackRate.SetUnsharedFrameCost(under, note);
+                    string cheap = After(Line());
+                    Assert.Equal(held?.Passed == true ? TxCallbackRate.Fast : TxCallbackRate.Shipped, TxCallbackRate.NextOpen!.CallbacksPerSecond);
+                    Assert.Equal(dear, cheap);
+                    Assert.Contains(note, dear, StringComparison.Ordinal);
+                    Assert.Contains("this one runs at 10", dear, StringComparison.Ordinal);
+                    TxCallbackRate.SetUnsharedFrameCost(null, "");
+                    if (held?.Passed != true) continue;
+                    // Positive control: the helper's cost says both.
+                    TxCallbackRate.HelperFrameCostP99Nanos = under;
+                    Assert.Contains("would run at 50 a second", Line(), StringComparison.Ordinal);
+                    Assert.Contains("the hand-over is asked for", Line(), StringComparison.Ordinal);
+                    TxCallbackRate.HelperFrameCostP99Nanos = null;
+                }
+            }
+            finally
+            {
+                System.Diagnostics.Trace.Listeners.Remove(listener);
+                JJTrace.Tracing.On = on;
+                JJTrace.Tracing.TheSwitch.Level = level;
+                TxCallbackRate.SetUnsharedFrameCost(null, "");
+                TxCallbackRate.StoreForTest = storeBefore;
+                TxCallbackRate.CurrentCapture = captureBefore;
+                TxCallbackRate.CurrentRate = rateBefore;
+                TxCallbackRate.HelperFrameCostP99Nanos = costBefore;
+            }
+        }
+
         [Fact]
         public void The_rate_is_worked_out_again_when_the_helpers_benchmark_arrives()
         {

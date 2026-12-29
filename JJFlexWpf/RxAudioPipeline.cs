@@ -737,7 +737,7 @@ namespace JJFlexWpf
                 var change = EngineKeepUpChange.None;
                 var missed = EngineKeepUpChange.None;
                 bool tallied = false; // a tally line was queued by this buffer (#1229)
-                if (delivered || !string.Equals(chosen, slot.RunningEngineId, StringComparison.Ordinal))
+                if (delivered || !slot.RunsChosenEngine) // a stand-in runs in its place and is judged by its own name (#768)
                 {
                     // A switch or a warm-up: two banks may run, and what is heard
                     // is changing, so this process's timing is not counted. A
@@ -809,7 +809,11 @@ namespace JJFlexWpf
                     }
                     else
                     {
-                        bool late = bufferTicks > 0 && elapsedTicks > bufferTicks;
+                        // An engine that answers from a worker of its own (NVIDIA noise
+                        // reduction, #768) costs this thread almost nothing however far
+                        // behind it is, so a frame it did not answer in time is a late
+                        // buffer too. No other engine in this process ever has one.
+                        bool late = (bufferTicks > 0 && elapsedTicks > bufferTicks) || bank.LateFrames != lateBefore;
                         Average(elapsedTicks, bufferTicks);
                         int judged = Rule.GraceLeft > 0 ? 0 : 1;
                         change = Rule.Observe(late);

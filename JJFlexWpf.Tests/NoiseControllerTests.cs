@@ -467,7 +467,7 @@ public sealed class NoiseControllerTests
     [Fact]
     public void An_engine_not_in_this_build_says_so_plainly_and_changes_nothing()
     {
-        using var f = new NoiseFixture();
+        using var f = new NoiseFixture(nvidiaNotBuilt: true);
         string before = f.Pipeline.NeuralSlot.ChosenEngineId;
         f.Noise.Toggle("nvidia_afx", "test");
         Assert.Equal("NVIDIA noise reduction is not available in this version of JJ Flexible.", f.Spoken.Last);
@@ -2329,7 +2329,7 @@ public sealed class NoiseControllerTests
 
     // ── Repair round 2 (Codex's second check of track e3) ──
 
-    private sealed class RoundTwoPresetStore : INoisePresetStore
+    internal sealed class RoundTwoPresetStore : INoisePresetStore
     {
         private AudioChainPresets _store = AudioChainPresets.CreateDefaults();
         public AudioChainPresets Load() => _store;

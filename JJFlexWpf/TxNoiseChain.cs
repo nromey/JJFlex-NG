@@ -110,6 +110,9 @@ namespace JJFlexWpf
         // dead engine is replaced before the next over; the audio thread's own
         // release then does not start a second one.
         private readonly int[] _rebuildAhead = new int[2];
+        // The audio thread's: the last bank a slot's rebuild was asked for because
+        // of, so one that has given up asks once.
+        private readonly PerChannelDenoiserBank?[] _askedFor = new PerChannelDenoiserBank?[2];
 
         /// <summary>How long no transmit audio must have arrived, unkeyed, before the key state ends an over; the capture's own bursts come every 100 ms.</summary>
         internal const int IdleBeforeKeyStateEndsOverMs = 300;
@@ -135,6 +138,8 @@ namespace JJFlexWpf
             Func<bool> permitted = () => !_bufferKeyed;
             SpectralSlot.SwapPermitted = permitted;
             NeuralSlot.SwapPermitted = permitted;
+            SpectralSlot.SelectionResult += (_, r) => SelectionResult?.Invoke(r);
+            NeuralSlot.SelectionResult += (_, r) => SelectionResult?.Invoke(r);
         }
 
         public DenoiseEngineCatalog Catalog => _catalog;
@@ -169,8 +174,8 @@ namespace JJFlexWpf
         /// <summary>True while something the operator asked for is not yet what goes out: an on or off not adopted, or a chosen engine not yet running.</summary>
         public bool ChangesWaiting =>
             WantsEnabled(DenoiseFamily.Spectral) != SpectralSlot.Enabled || WantsEnabled(DenoiseFamily.Neural) != NeuralSlot.Enabled
-            || (WantsEnabled(DenoiseFamily.Spectral) && !SpectralSlot.RunningIsCurrent(SpectralSlot.ChosenEngineId))
-            || (WantsEnabled(DenoiseFamily.Neural) && !NeuralSlot.RunningIsCurrent(NeuralSlot.ChosenEngineId));
+            || (WantsEnabled(DenoiseFamily.Spectral) && !SpectralSlot.ChoiceTookEffect)
+            || (WantsEnabled(DenoiseFamily.Neural) && !NeuralSlot.ChoiceTookEffect);
 
         private TxChangeResult Timing() => IsKeyed ? TxChangeResult.AtUnkey : TxChangeResult.Now;
 
@@ -508,6 +513,13 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// What came of choosing an engine in either slot, or of building one again:
+        /// it runs, another stands in for it (#768), or the slot stopped. Raised off
+        /// the audio thread, and never for anything mid-over, where nothing changes.
+        /// </summary>
+        public event Action<DenoiseSelectionResult>? SelectionResult;
+
+        /// <summary>
         /// A slot's engine failed or fell behind mid-over and the slot latched
         /// dry for the rest of it (item C). Raised on a pool thread, once until
         /// the slot recovers (S3's refinement, 08:23: "the notice comes once,
@@ -556,6 +568,25 @@ namespace JJFlexWpf
 
         /// <summary>The delay the last buffer went out with, in samples per channel: the two slots' together, 0 when neither processed it.</summary>
         public int AppliedLatencySamples { get; private set; }
+
+        private bool _withheldOver;     // the audio thread's: any buffer of the over
+        /// <summary>
+        /// Whether this buffer's delay may be, or hold, that of an engine whose timings
+        /// stay on this computer (<see cref="EngineTimings"/>), so no log line may give
+        /// it: such an engine took this buffer, or any of the last over. On the audio
+        /// thread, for the conditioner, which publishes it with the delay in one value;
+        /// nobody else may set it beside a delay read at another moment.
+        /// </summary>
+        internal bool DelayWithheld { get; private set; }
+
+        /// <summary>On the audio thread, once a buffer's slots have run.</summary>
+        private void WatchDelay(bool keyed)
+        {
+            bool now = Private(SpectralSlot) || Private(NeuralSlot);
+            if (keyed && now) _withheldOver = true;
+            DelayWithheld = now || _withheldOver;
+            static bool Private(PcDenoiseSlot slot) => slot.LastBufferProcessed && !EngineTimings.MayBeShared(slot.RunningEngineId);
+        }
 
         /// <summary>
         /// Clean one buffer of interleaved stereo in place, on the audio thread.
@@ -625,6 +656,7 @@ namespace JJFlexWpf
             }
             AfterSlot(DenoiseFamily.Spectral, keyed);
             AfterSlot(DenoiseFamily.Neural, keyed);
+            WatchDelay(keyed);
             bool processed = SpectralSlot.LastBufferProcessed || NeuralSlot.LastBufferProcessed;
             if (!processed) return;
             for (int f = 0, i = 0; f < frames; f++, i += 2) { interleaved[i] = mono[f]; interleaved[i + 1] = mono[f]; }
@@ -661,18 +693,18 @@ namespace JJFlexWpf
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                Trace.WriteLine($"TxNoiseChain: transmit {family} slot ({engine}) missed a frame mid-over; latched to the unprocessed microphone at the same delay until the unkey"
+                Trace.WriteLine($"TxNoiseChain: transmit {family} slot ({engine}) {(EngineTimings.MayBeShared(engine) ? "missed a frame mid-over;" : "(" + EngineTimings.Note + ")")} latched to the unprocessed microphone at the same delay until the unkey"
                     + (tell ? "; telling the operator." : "; already told, not again until it recovers."));
                 if (tell) FellBack?.Invoke(family, engine);
             });
         }
 
-        private static void RebuildOnWorker(DenoiseFamily family, PcDenoiseSlot slot)
+        private static void RebuildOnWorker(DenoiseFamily family, PcDenoiseSlot slot, string why)
         {
             ThreadPool.QueueUserWorkItem(state =>
             {
                 string id = slot.ChosenEngineId;
-                Trace.WriteLine($"TxNoiseChain: unkeyed after a latched over; rebuilding the transmit {family} slot's {id} while receiving.");
+                Trace.WriteLine($"TxNoiseChain: {why}; rebuilding the transmit {family} slot's {id} while receiving.");
                 slot.Select(id, out _, force: true);
             });
         }
@@ -728,7 +760,17 @@ namespace JJFlexWpf
             _latchSeen[i] = false;
             var slot = SlotOf(family);
             var bank = slot.RunningBank;
-            if (bank == null || !bank.Latched) return;
+            if (bank == null) return;
+            if (!bank.Latched)
+            {
+                // It stopped for good while nothing was on the air (#768: its graphics
+                // card went): put right now, not after an over without it. Once for each.
+                if (!slot.Enabled || !bank.GaveUp || ReferenceEquals(_askedFor[i], bank)) return;
+                _askedFor[i] = bank;
+                RebuildOnWorker(family, slot, "an engine stopped while receiving");
+                return;
+            }
+            _askedFor[i] = bank;
             // Released, not yet recovered (bench round 3, Codex): the engine can fail
             // again before its rebuild ever delivers a clean buffer, and then the
             // pending notice is the only warning. Only clean processing retires it
@@ -736,7 +778,7 @@ namespace JJFlexWpf
             bank.ReleaseLatch();
             // The policy tick already started this rebuild (round 2): not twice.
             if (Interlocked.Exchange(ref _rebuildAhead[i], 0) == 1) return;
-            RebuildOnWorker(family, slot);
+            RebuildOnWorker(family, slot, "unkeyed after a latched over");
         }
 
         /// <summary>
@@ -761,6 +803,7 @@ namespace JJFlexWpf
         {
             _overBuffers = 0; _burst = 0; _maxBurst = 0; _bursts = 0;
             _overStartTicks = _lastBufferTicks = 0;
+            _withheldOver = false;
             Snapshot(DenoiseFamily.Spectral);
             Snapshot(DenoiseFamily.Neural);
         }
@@ -806,6 +849,7 @@ namespace JJFlexWpf
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 string Part(int i) => counts[i] == null ? (DenoiseFamily)i + " off"
+                    : !EngineTimings.MayBeShared(ids[i]) ? $"{(DenoiseFamily)i} {ids[i]}: ({EngineTimings.Note})"
                     : $"{(DenoiseFamily)i} {ids[i]}: engine frames {counts[i][0]}, late {counts[i][1]}, failed {counts[i][2]}, latched dry {counts[i][3]}"
                       + (counts[i][4] > 0 ? " (latched this over)" : "");
                 OverReport?.Invoke($"TxNoiseChain over: {Part(0)}; {Part(1)}; {buffers} buffers in {seconds:0.00} s, "

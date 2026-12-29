@@ -362,7 +362,14 @@ public sealed class LayerKeyListTests : IDisposable
         var (_, list) = NoiseList();
         string Row(string name) => list.Rows[RowNamed(list, name)].Text;
         Assert.Equal("NR4, unselected, Ctrl+4", Row("NR4"));
-        Assert.Equal("NVIDIA noise reduction, unavailable in this version, Ctrl+G", Row("NVIDIA noise reduction"));
+        Assert.Equal("NVIDIA noise reduction, unselected, Ctrl+G", Row("NVIDIA noise reduction"));
+        using (var older = new NoiseFixture(nvidiaNotBuilt: true))
+        {
+            var other = Commands();
+            other.EnterNoiseLayer(older.Noise);
+            var without = PressH(other);
+            Assert.Equal("NVIDIA noise reduction, unavailable in this version, Ctrl+G", without.Rows[RowNamed(without, "NVIDIA noise reduction")].Text);
+        }
 
         list.Press(Keys.D4 | Keys.Control);
         list.Press(Keys.D2 | Keys.Control);

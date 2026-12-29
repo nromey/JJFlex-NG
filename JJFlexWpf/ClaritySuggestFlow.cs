@@ -261,7 +261,7 @@ namespace JJFlexWpf
         /// <summary>One trace line for a run: facts only, no path and no words of the operator's.</summary>
         internal static string TraceLine(ClaritySuggestResult r, RetainedKind retained, ChainProcessing? refusal, ClarityProposal? offer) =>
             FormattableString.Invariant($"JJ Clarity suggest pass: {(r.Available ? "measured" : "refused (" + r.Refusal + ")")}, source {r.Source}, retained take {retained}")
-            + (refusal != null ? ", chain not rendered (" + refusal.UnavailableKey + ")" : "")
+            + (refusal != null ? ", chain not rendered (" + refusal.UnavailableForLog + ")" : "")
             + (r.Proposal == null ? "" : FormattableString.Invariant(
                 $", presence shortfall {r.Proposal.PresenceShortfallDb:F1} dB ({r.Proposal.Brightness}), fullness shortfall {r.Proposal.FullnessShortfallDb:F1} dB ({r.Proposal.Fullness})"))
             + (r.Guard == null ? ", guard not run" : FormattableString.Invariant(

@@ -38,6 +38,8 @@ namespace JJFlexWpf
         object? SliceIdentity { get; }
         /// <summary>Whether the radio's audio is playing through this computer, so the computer's engines have audio to work on.</summary>
         bool PcAudioOn { get; }
+        /// <summary>Keyed, or on the way into or out of it: no window may open over it (#768).</summary>
+        bool Transmitting => false;
         bool ReadSwitch(DenoiseEngineEntry engine);
         void WriteSwitch(DenoiseEngineEntry engine, bool on);
         /// <summary>The radio's current level (for the one unreported level, NR Filter's, only what this session wrote, or zero).</summary>
@@ -96,6 +98,7 @@ namespace JJFlexWpf
         public string TransmitMode => TxAudioConditioning.TransmitModeOf(_rig);
         public object? SliceIdentity => _rig.ActiveSliceIdentity;
         public bool PcAudioOn => _rig.PCAudio;
+        public bool Transmitting => _rig.TransmitKeyedOrInterlock;
         public bool ReadSwitch(DenoiseEngineEntry engine) => engine.ReadRadio?.Invoke(_rig) == FlexBase.OffOnValues.on;
         public void WriteSwitch(DenoiseEngineEntry engine, bool on) => engine.WriteRadio?.Invoke(_rig, on ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off);
         public int ReadLevel(DenoiseEngineEntry engine) => engine.Level?.Read(_rig) ?? 0;

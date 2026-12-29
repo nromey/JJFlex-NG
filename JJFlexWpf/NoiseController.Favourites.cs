@@ -439,6 +439,8 @@ namespace JJFlexWpf
         /// </summary>
         public void ToggleFavourite(string id, string source, DenoiseDirection direction)
         {
+            // An engine this computer cannot run may be one (#768): nothing is turned
+            // on, and the list goes with the settings to a computer that may run it.
             var config = _config();
             if (config == null || _catalog.Find(id) == null) return;
             Current = id;
@@ -524,14 +526,19 @@ namespace JJFlexWpf
         /// turning it off. An unavailable favourite says why, and the next
         /// press moves on.
         /// </summary>
-        public void Step(int direction, string source)
+        public void Step(int direction, string source) => Step(direction, source, null);
+
+        /// <param name="waited">The press waited for the first look at the computer: the favourites it stepped from and to. It is about those, not their places in a list that may have changed.</param>
+        private void Step(int direction, string source, (NoiseFavourite? From, NoiseFavourite To)? waited)
         {
             // The once-per-session "no favourites" sentence and the step's own
             // answer are one utterance, so the answer cannot cut it (#1110).
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var list = StepList();
+            if (waited is { } gone && PlaceOf(gone.To, list) < 0) { _stepIndex = gone.From is { } stay ? PlaceOf(stay, list) : -1; return; } // taken out: the next press goes on from where it was
             if (list.Count == 0) return;
+            DropWaitingPress(DenoiseDirection.Receive);
             if (Favourites.Count == 0 && !_toldNoFavourites)
             {
                 _toldNoFavourites = true;
@@ -541,11 +548,13 @@ namespace JJFlexWpf
                 _stepIndex = Current == null ? -1 : list.ToList().FindIndex(f => f.EngineId == Current);
             NoiseFavourite? from = _stepIndex >= 0 && _stepIndex < list.Count ? list[_stepIndex] : null;
             int next = _stepIndex < 0 ? (direction > 0 ? 0 : list.Count - 1) : ((_stepIndex + Math.Sign(direction)) % list.Count + list.Count) % list.Count;
+            if (waited is { } press) (from, next) = (press.From, PlaceOf(press.To, list));
             _stepIndex = next;
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
-            Current = e.Id; CurrentLeverIndex = 0;
+            if (!IsOn(e.Id) && WaitsForFirstLook(e, DenoiseDirection.Receive, () => Step(direction, source, (from, to)))) return;
+            if (!NeverTheCursor(e.Id)) { Current = e.Id; CurrentLeverIndex = 0; }
 
             // Judged on the model the favourite lands on, not the one chosen now, so a
             // favourite on a healthy model recovers from a missing one, and one on a
@@ -580,6 +589,10 @@ namespace JJFlexWpf
             if (e.Side == DenoiseSide.Pc && fromEntry?.Side == DenoiseSide.Pc && offName != null) SayEngineSwitch(stepped);
             else Say(stepped, SpeechSubject.NoiseEngineSwitch);
         }
+
+        /// <summary>Where a favourite is in a list now, or -1.</summary>
+        private static int PlaceOf(NoiseFavourite f, IReadOnlyList<NoiseFavourite> list) =>
+            list.ToList().FindIndex(x => NoiseFavouritesMerge.Key(x) == NoiseFavouritesMerge.Key(f));
 
         /// <summary>Whether a favourite's model was not the one it landed on (in CW, a voice model lands on CW's, B4).</summary>
         private bool LandedElsewhere(NoiseFavourite f) =>
@@ -628,8 +641,11 @@ namespace JJFlexWpf
                 speakWhy = () => Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return false;
             }
+            if (NotOnThisComputer(e)) { speakWhy = () => RefuseNotHere(e, DenoiseDirection.Receive); return false; }
             var reason = SafeAvailability(e, model);
             if (reason is Unavailability.None or Unavailability.HelperNotRunning) return true; // not running yet: choosing it starts it
+            // It did not start, or Windows did not answer: choosing it looks again and tries (#768), as on transmit.
+            if (reason == Unavailability.InitFailed && e.LookAgain != null) return true;
             speakWhy = () => SpeakUnavailable(e, reason, kept: false);
             return false;
         }

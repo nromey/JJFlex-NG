@@ -49,7 +49,7 @@ namespace JJFlexWpf
         /// exact for RNNoise (by model), DeepFilterNet3 and NR4; the helper
         /// engines' rounded milliseconds times 48; null for anything else
         /// (Captured noise, whose delay depends on whether a profile is loaded,
-        /// and NVIDIA NR, which this build cannot run).
+        /// and NVIDIA noise reduction, whose delay only this computer can say).
         /// </summary>
         public static int? ExpectedSamples(string engineId, string? model) => engineId switch
         {
@@ -107,7 +107,7 @@ namespace JJFlexWpf
         /// Measured 2026-11-19: NR2 (105 ms) is the only engine above it, so the
         /// spectral family shares at most 21 ms (Captured noise). The same test
         /// would catch NNR Premium (81 ms today) if it ever rose past 100 ms, or
-        /// NVIDIA NR when it is built. An outlier is treated as outside the set:
+        /// NVIDIA noise reduction on a computer where it is that slow. An outlier is treated as outside the set:
         /// a switch to or from it keeps today's behaviour.
         /// </summary>
         public const int OutlierSamples = 4800;
@@ -124,9 +124,19 @@ namespace JJFlexWpf
         {
             var kept = new List<Member>();
             var out1 = new List<Member>();
-            foreach (var m in set) (IsOutlier(figure(m)) ? out1 : kept).Add(m);
+            // Each figure is read once: a running engine's can change between two
+            // readings, and the plan would then not know whose delay it holds.
+            var read = new Dictionary<Member, int?>();
+            foreach (var m in set)
+            {
+                int? own = read[m] = figure(m);
+                (IsOutlier(own) ? out1 : kept).Add(m);
+            }
             outliers = out1;
-            return new SharedDelayPlan(SharedSamples(kept, figure), kept);
+            int shared = SharedSamples(kept, m => read[m]);
+            // Not an engine that is only in the set: one whose own delay the shared figure is.
+            bool withheld = shared > 0 && kept.Any(m => !EngineTimings.MayBeShared(m.EngineId) && read[m] == shared);
+            return new SharedDelayPlan(shared, kept, withheld);
         }
 
         /// <summary>
@@ -162,9 +172,10 @@ namespace JJFlexWpf
     {
         public static readonly SharedDelayPlan None = new(0, Array.Empty<ReceiveSharedDelay.Member>());
 
-        public SharedDelayPlan(int samples, IReadOnlyList<ReceiveSharedDelay.Member> members)
+        public SharedDelayPlan(int samples, IReadOnlyList<ReceiveSharedDelay.Member> members, bool withheld = false)
         {
             Samples = Math.Max(0, samples);
+            Withheld = withheld;
             _members = members.ToArray();
         }
 
@@ -172,6 +183,9 @@ namespace JJFlexWpf
 
         /// <summary>The shared delay, in samples per channel.</summary>
         public int Samples { get; }
+
+        /// <summary>The shared delay is the own delay of an engine whose timings stay on this computer (<see cref="EngineTimings"/>), so no log line may give it.</summary>
+        public bool Withheld { get; }
 
         public IReadOnlyList<ReceiveSharedDelay.Member> Members => _members;
 

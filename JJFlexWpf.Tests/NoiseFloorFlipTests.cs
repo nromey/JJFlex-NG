@@ -22,12 +22,12 @@ public sealed class NoiseFloorFlipTests
 {
     public NoiseFloorFlipTests() => NoiseReductionPerChannelTests.AssertWindowless();
 
-    private static readonly string[] ComputerEngines = { "nr2", "nr4", "spectral_capture", "rnnoise", "deepfilternet3", "nnr" };
+    private static readonly string[] ComputerEngines = { "nr2", "nr4", "spectral_capture", "rnnoise", "deepfilternet3", "nnr", "nvidia_afx" };
     private static readonly string[] FloorFirst = { "nr2", "rnnoise" };
     private static readonly Dictionary<string, string> OwnReduction = new()
     {
         ["nr4"] = "reduction_db", ["spectral_capture"] = "subtraction_amount",
-        ["deepfilternet3"] = "attenuation_limit_db", ["nnr"] = "mask_floor_db",
+        ["deepfilternet3"] = "attenuation_limit_db", ["nnr"] = "mask_floor_db", ["nvidia_afx"] = "strength",
     };
 
     private static int Bits(float f) => BitConverter.SingleToInt32Bits(f);
@@ -44,7 +44,7 @@ public sealed class NoiseFloorFlipTests
         // Advanced and have no Advanced descriptor of their own; the menu's
         // Advanced row follows the controller's levers, so the floor is reachable
         // there. Scope (repair round 5): the engines in this build, the ones with
-        // a factory. NVIDIA, listed but not in this version, is the next test's.
+        // a factory. One listed but not in this version is the next test's.
         using var f = new NoiseFixture();
         foreach (var id in ComputerEngines)
         {
@@ -58,8 +58,8 @@ public sealed class NoiseFloorFlipTests
     }
 
     /// <summary>
-    /// Repair round 5 (Codex's fourth check): NVIDIA's row is listed and has no
-    /// factory yet (#768), so nothing an Advanced row opens for it can run. It
+    /// Repair round 5 (Codex's fourth check): a row that is listed and has no
+    /// factory, as NVIDIA's was until #768, opens nothing that can run. It
     /// still LISTS Advanced levers (the floor and Listen to what was removed are
     /// generic), which is how the menu, asking only HasAdvancedLevers, offered
     /// it the row. A missing library is NOT the same thing and keeps the row
@@ -68,7 +68,7 @@ public sealed class NoiseFloorFlipTests
     [Fact]
     public void An_engine_not_in_this_build_gets_no_Advanced_row_and_an_unavailable_one_keeps_it()
     {
-        using var f = new NoiseFixture();
+        using var f = new NoiseFixture(nvidiaNotBuilt: true);
         Assert.Null(f.Catalog.Find("nvidia_afx")!.Factory);
         Assert.True(f.Noise.HasAdvancedLevers("nvidia_afx"));   // positive control: why the old check offered the row
         Assert.False(f.Noise.OffersAdvancedRow("nvidia_afx"));
