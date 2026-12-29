@@ -109,7 +109,7 @@ public class SettingsAppliedWithNoRadioTests
     public void A_late_panadapter_line_asks_the_same_question()
     {
         string source = File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "MainWindow.xaml.cs"));
-        Assert.Contains("bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);", source);
+        Assert.Contains("bool showPan = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter);", source);
         Assert.DoesNotContain("ShowPanadapter ??", source);
     }
 
