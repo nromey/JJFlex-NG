@@ -237,10 +237,10 @@ namespace JJFlexWpf
             _ => new(1),
         };
 
-        /// <summary>The field the cursor is on and its value in words; null, and why in words, with no band or for a gain this kind does not use.</summary>
-        internal EngineSettingValue? FieldNow(out string text)
+        /// <summary>The field the cursor is on and its value in words; null, and why in words, with no band or for a gain this kind does not use. Read from <paramref name="of"/> when a setting still waits to be the one in force.</summary>
+        internal EngineSettingValue? FieldNow(out string text, ParametricEqSetup? of = null)
         {
-            var b = CurrentBand(_read());
+            var b = CurrentBand(of ?? _read());
             if (b == null) { text = Lexicon.Get("audio.eq.no_bands"); return null; }
             text = FieldValue(b, Current);
             return Current switch

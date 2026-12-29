@@ -221,7 +221,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             double was = DeEsserNumber(lever);
             double asked = Math.Clamp(value, lever.Min, lever.Max);
-            var timing = TxAudioConditioning.SetDeEsserLevel(lever.Key, (float)asked);
+            var timing = NoteAsked(TxAudioConditioning.Chain, SettingId(lever), new EngineSettingValue(asked), TxAudioConditioning.SetDeEsserLevel(lever.Key, (float)asked));
             if (timing.Timing == TxChangeTiming.Refused)
             {
                 Say(L("audio.noise_surface.lever_refused", ("lever", DeEsserLeverName(lever))), SpeechSubject.TransmitDeEsser);
@@ -266,7 +266,7 @@ namespace JJFlexWpf
                 if (isSwitch && now.Enabled != setup.Enabled && SameShape(now, setup)) return TxAudioConditioning.SetEqEnabled(setup.Enabled);
                 if (isSwitch && setup.PresetId.Length > 0 && ParametricEqPresets.Find(setup.PresetId) != null && now.PresetId != setup.PresetId)
                     return TxAudioConditioning.LoadEqPreset(setup.PresetId);
-                return TxAudioConditioning.SetEqShape(setup.Bands, setup.OutputGainDb, setup.PresetId);
+                return NoteAsked(TxAudioConditioning.Chain, EqWaiting, setup, TxAudioConditioning.SetEqShape(setup.Bands, setup.OutputGainDb, setup.PresetId));
             }
             if (_pipeline() is not { } p) return null;
             // Sprint 49 Track I, repair 1 (B4, #873): an on-or-off or a preset is a
