@@ -59,6 +59,7 @@ public sealed class NvidiaTransmitTests : IDisposable
                 Probe = _ => Runtime.Probe(),
                 LookAgain = then => Runtime.LookBecauseChosen(then),
                 AfterLook = then => Runtime.AfterLook(then),
+                AfterFirstLook = then => Runtime.AfterFirstLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
                 StandInsWhen = reason => Runtime.StandInsWhen(reason),
                 NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),
@@ -702,7 +703,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         try
         {
             r.F.Noise.TransmitToggle(Id, "test");
-            Assert.True(loading.Wait(20_000));
+            r.ReceiveUntil(() => loading.IsSet, "the first build, which waits for the first look at the computer");
             r.Slot.Select(Id, out _, force: true);
             r.ReceiveUntil(() => TxCallbackRate.FrameCost != null, "the newer one's cost");
             var cost = TxCallbackRate.FrameCost;

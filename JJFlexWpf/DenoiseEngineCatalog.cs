@@ -129,6 +129,14 @@ namespace JJFlexWpf
         internal Func<Action, bool>? AfterLook { get; init; }
 
         /// <summary>
+        /// For the same engine, before anything is known of the computer: true when
+        /// it has still to be looked at for the first time, and then the action is
+        /// called, on another thread, once it has been, or once that has taken too
+        /// long. Null for every other engine.
+        /// </summary>
+        internal Func<Action, bool>? AfterFirstLook { get; init; }
+
+        /// <summary>
         /// For an engine whose hardware can go while the choice stays (#768): the
         /// engines that run in its place, best first, for this reason it cannot
         /// run, or null when the reason is not that its hardware is gone. The
@@ -425,7 +433,7 @@ namespace JJFlexWpf
                 _ => NvidiaRuntime.Default.Probe(), SettingDescriptors: NvidiaNoiseEngine.SettingDescriptors,
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
-                AfterLook = then => NvidiaRuntime.Default.AfterLook(then),
+                AfterLook = then => NvidiaRuntime.Default.AfterLook(then), AfterFirstLook = then => NvidiaRuntime.Default.AfterFirstLook(then),
                 StandInsWhen = reason => NvidiaRuntime.Default.StandInsWhen(reason),
                 NotOnThisComputer = reason => NvidiaRuntime.Default.NotOnThisComputer(reason), TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot),
                 TellFrameCost = offlineWait ? null : nanos => TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note) };

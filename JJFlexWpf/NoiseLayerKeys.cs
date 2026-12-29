@@ -216,11 +216,11 @@ namespace JJFlexWpf
             if (HandleStage(k, transmit)) return true;
             if (EngineKeys.TryGetValue(k, out string? id))
             {
-                // An engine that is refused does not take the arrows from the equaliser either.
-                if (!_noise.NeverTheCursor(id)) _cursor = StageCursor.Engine;
                 bool before = transmit ? _noise.TransmitIsOn(id) : _noise.IsOn(id);
                 if (transmit) _noise.TransmitToggle(id, Source);
                 else _noise.Toggle(id, Source);
+                // An engine that is refused, or not known yet to run here, does not take the arrows from the equaliser.
+                if (!_noise.NeverTheCursor(id) && !_noise.PressWaits(id, _noise.LayerDirection)) _cursor = StageCursor.Engine;
                 bool after = transmit ? _noise.TransmitIsOn(id) : _noise.IsOn(id);
                 if (after != before) _tone?.Invoke(after);
                 return true;

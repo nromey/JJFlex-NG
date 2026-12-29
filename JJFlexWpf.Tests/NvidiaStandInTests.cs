@@ -45,6 +45,7 @@ public sealed class NvidiaStandInTests
                 Probe = _ => Runtime.Probe(),
                 LookAgain = then => (Look ?? (t => Runtime.LookBecauseChosen(t)))(then),
                 AfterLook = then => Runtime.AfterLook(then),
+                AfterFirstLook = then => Runtime.AfterFirstLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
                 StandInsWhen = reason => Runtime.StandInsWhen(reason),
                 NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),

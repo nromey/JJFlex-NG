@@ -187,10 +187,16 @@ namespace JJFlexWpf
         /// has refused stays refused until the adapters change, or a row would be
         /// available again at every press. With no <paramref name="then"/> it is a slot
         /// that asks, because they have.
+        /// <para>
+        /// When there was no card that fits and now there is one, nobody was told
+        /// that it came: the slots are, as when Windows says so, because one of them
+        /// may hold a choice that waits for it.
+        /// </para>
         /// </summary>
         public void LookBecauseChosen(Action? then)
         {
             Interlocked.Exchange(ref _lookedOrLooking, 1);
+            bool none = Last is { } before && NotOnThisComputer(before.Reason);
             lock (_state)
                 if (_failure is { Reason: not Unavailability.GpuTooOld } failure && (failure.Reason != Unavailability.NoSupportedGpu || _ran || then == null))
                 {
@@ -201,8 +207,21 @@ namespace JJFlexWpf
             _ = Task.WhenAny(look.Answer, Task.Delay(LookWait)).ContinueWith(_ =>
             {
                 if (!look.Answer.IsCompleted) Overdue(look.Number);
+                else if (none && Last is { } now && !NotOnThisComputer(now.Reason)) TellListeners(now.Reason);
                 then?.Invoke();
             }, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// Nothing is known of this computer yet: look, and call <paramref name="then"/>,
+        /// on another thread, when that has ended or has taken too long. False once
+        /// something is known, and then nothing is called.
+        /// </summary>
+        public bool AfterFirstLook(Action then)
+        {
+            if (Last != null) return false;
+            LookBecauseChosen(then);
+            return true;
         }
 
         /// <summary>
@@ -218,7 +237,6 @@ namespace JJFlexWpf
                 _failure = new Failure(reason, detail, null);
                 _last = new NvidiaAnswer(reason, null, detail);
                 _asOf = ++_number;
-                if (reason == Unavailability.GpuTooOld) _fitted = false; // it was thought to fit, and does not
             }
             Volatile.Write(ref _noted, Begin("the engine failed").Answer);
         }
@@ -239,18 +257,21 @@ namespace JJFlexWpf
 
         // ── A card that went, and no card that fits at all ──
 
-        /// <summary>In this run of the app: an engine ran; a card not known to be too old was seen; and one was listed, and not switched off, at the last look.</summary>
-        private bool _ran, _fitted, _listed;
+        /// <summary>An engine ran in this run of the app.</summary>
+        private bool _ran;
+
+        /// <summary>By their Windows names: the cards not known to be too old that were seen in this run and that the runtime has not refused; and those listed, and not switched off, at the last look.</summary>
+        private readonly HashSet<string> _fitted = new(StringComparer.OrdinalIgnoreCase), _listed = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>The two reasons that are about which card there is.</summary>
         private static bool IsRefusal(Unavailability reason) => reason is Unavailability.NoSupportedGpu or Unavailability.GpuTooOld;
 
         /// <summary>
         /// A card that fits was here in this run and is not now, or there is one
-        /// that is switched off. While one is still listed that has never run, the
+        /// that is switched off. While it is still listed and has never run, the
         /// runtime's refusal is about that one, and nothing went.
         /// </summary>
-        private bool Went { get { lock (_state) return _ran || (_fitted && !_listed); } }
+        private bool Went { get { lock (_state) return _ran || !_fitted.IsSubsetOf(_listed); } }
 
         /// <summary>
         /// This computer cannot run it, and there is nothing the operator can put
@@ -320,12 +341,17 @@ namespace JJFlexWpf
         {
             lock (_state)
                 if (_failure is { Reason: not Unavailability.GpuTooOld }) { _failure = null; _asOf = ++_number; }
-            var found = Look("a display adapter came or went");
+            TellListeners(Look("a display adapter came or went").Reason);
+        }
+
+        /// <summary>Every slot is told what keeps the engine from running now: a choice that stopped, or never started, is tried again when nothing does.</summary>
+        private void TellListeners(Unavailability reason)
+        {
             IDenoiseHardwareListener[] listeners;
             lock (_listeners) listeners = _listeners.Select(l => l.TryGetTarget(out var one) ? one : null).OfType<IDenoiseHardwareListener>().ToArray();
             foreach (var one in listeners)
             {
-                try { one.HardwareChanged(EngineId, found.Reason); }
+                try { one.HardwareChanged(EngineId, reason); }
                 catch (Exception ex) { Trace.WriteLine("NvidiaRuntime: what the adapters' change means could not be passed on: " + ex); }
             }
         }
@@ -407,12 +433,13 @@ namespace JJFlexWpf
                     _asOf = number;
                     if (all != null)
                     {
-                        _listed = adapters!.Any(MayFit);
+                        _listed.Clear();
+                        _listed.UnionWith(adapters!.Where(MayFit).Select(a => a.InstanceId));
                         // One that is switched off counts: the operator can switch it on.
-                        // One the runtime refuses while Windows lists it never fitted; when
-                        // Windows lists none, it was refused because it had just gone.
-                        if (now is not { } known || !IsRefusal(known.Reason)) _fitted |= all.Any(MayFit);
-                        else if (_listed) _fitted = false;
+                        // One the runtime refuses while Windows lists it never fitted; one
+                        // that is not listed is not the one that was refused.
+                        if (now is not { } known || !IsRefusal(known.Reason)) _fitted.UnionWith(all.Where(MayFit).Select(a => a.InstanceId));
+                        else _fitted.ExceptWith(_listed);
                     }
                     changed = _traced != answer;
                     _traced = answer;

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Radios;
 using Radios.Speech;
 
@@ -29,6 +30,8 @@ namespace JJFlexWpf
             public bool DelayOwed;
             /// <summary>The engine said to be running in its place while the card is away; null once NVIDIA noise reduction has been said to be back, or was chosen anew.</summary>
             public string? StandInSaid;
+            /// <summary>The press that waits for the first look at the computer, or null (<see cref="WaitsForFirstLook"/>).</summary>
+            public object? WaitingPress;
             /// <summary>Transmit only: when the press whose answer waits takes effect.</summary>
             public TxChangeResult Timing = TxChangeResult.Now;
         }
@@ -81,6 +84,50 @@ namespace JJFlexWpf
             e.LookAgain?.Invoke(() => { });
             return true;
         }
+
+        /// <summary>
+        /// An engine was asked for before anybody knows whether this computer can run
+        /// it: true, and then nothing changes and nothing is said until that is known,
+        /// when <paramref name="press"/> is done as if it were made then. A newer choice
+        /// in the same slot, or in the list it came from, wins
+        /// (<see cref="DropWaitingPress"/>), and the same press again is still one press.
+        /// Asked before the arrows, or the engine that runs, are touched.
+        /// </summary>
+        /// <param name="shown">A field shows the choice, and goes on showing it.</param>
+        private bool WaitsForFirstLook(DenoiseEngineEntry e, DenoiseDirection direction, Action press, bool shown = false)
+        {
+            var side = Nv(direction);
+            object mine = new();
+            long epoch = _cursorEpoch;
+            if (e.AfterFirstLook?.Invoke(() => _scheduler.After(TimeSpan.Zero, () =>
+                {
+                    if (!ReferenceEquals(side.WaitingPress, mine)) return;
+                    side.WaitingPress = null;
+                    // The arrows stay where they have been put since.
+                    var (stay, at, atDirection, atLever) = (epoch != _cursorEpoch, _current, _currentDirection, CurrentLeverIndex);
+                    press();
+                    if (stay) (_current, _currentDirection, CurrentLeverIndex) = (at, atDirection, atLever);
+                })) != true) return false;
+            if (!shown && e.Family is { } family)
+            {
+                if (side.Transmit) CancelTransmitSettle(family); else CancelSettle(family);
+            }
+            side.WaitingPress = mine;
+            return true;
+        }
+
+        /// <summary>The operator chose again: the press that waits is not made, and its field shows what the slot holds.</summary>
+        private void DropWaitingPress(DenoiseDirection direction)
+        {
+            var side = Nv(direction);
+            if (side.WaitingPress == null) return;
+            side.WaitingPress = null;
+            var shown = side.Transmit ? _txPendingChoice : _pendingChoice;
+            foreach (var family in shown.Where(p => p.Value == NvidiaRuntime.EngineId).Select(p => p.Key).ToList()) shown.Remove(family);
+        }
+
+        /// <summary>A press of this engine's key waits, so the layer's arrows are not its yet.</summary>
+        internal bool PressWaits(string id, DenoiseDirection direction) => id == NvidiaRuntime.EngineId && Nv(direction).WaitingPress != null;
 
         /// <summary>
         /// The operator turned on an engine whose computer is looked at again
@@ -161,6 +208,7 @@ namespace JJFlexWpf
             side.LookOwesAnswer = false;
             side.LookAsked++;
             side.ReasonSaid = Unavailability.None; // it was the reason for a choice that is over
+            DropWaitingPress(direction);
         }
 
         /// <summary>A slot says an engine processes: when it is NVIDIA noise reduction it needs no offer, and its delay is known now.</summary>

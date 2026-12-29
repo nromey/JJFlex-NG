@@ -40,12 +40,13 @@ public sealed class NvidiaNotHereTests : IDisposable
         private readonly float[] _audio = new float[960], _spoken = new float[960];
         private readonly int _thread = Environment.CurrentManagedThreadId;
 
-        public Rig(Card card, string? on = Before)
+        /// <param name="looked">The first look at the computer has ended; otherwise nothing is known of it yet.</param>
+        public Rig(Card card, string? on = Before, bool looked = true)
         {
             Runs.Computer(out Computer);
             Put(card);
-            Runtime = new NvidiaRuntime(Computer) { AdapterSettle = TimeSpan.FromMilliseconds(20) };
-            Runtime.Look("the test");
+            Runtime = new NvidiaRuntime(Computer) { AdapterSettle = TimeSpan.FromMilliseconds(20), LookWait = looked ? TimeSpan.FromSeconds(5) : TimeSpan.FromSeconds(2) };
+            if (looked) Runtime.Look("the test");
             var row = new DenoiseEngineCatalog().Find(Id)! with
             {
                 Factory = (initial, direction) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true }),
@@ -55,6 +56,7 @@ public sealed class NvidiaNotHereTests : IDisposable
                 TellHardware = slot => Runtime.Tell(slot),
                 StandInsWhen = reason => Runtime.StandInsWhen(reason),
                 NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),
+                AfterFirstLook = then => Runtime.AfterFirstLook(then),
             };
             F = new NoiseFixture(nvidia: row);
             F.Noise.PresetStore = new NoiseControllerTests.RoundTwoPresetStore();
@@ -363,6 +365,231 @@ public sealed class NvidiaNotHereTests : IDisposable
         Assert.Equal(Why(card, transmit), r.Said[1]);
     }
 
+    // ── Pressed before the computer has been looked at ──
+
+    /// <summary>A computer whose first look does not end until the test lets it.</summary>
+    private sealed class Held : IDisposable
+    {
+        public readonly Rig R;
+        public readonly ManualResetEventSlim Go = new();
+        public readonly NoiseLayerKeys Keys;
+        private readonly bool _transmit;
+
+        public Held(Card card, bool transmit, string? on = Before)
+        {
+            _transmit = transmit;
+            R = new Rig(card, on, looked: false);
+            R.Computer.OnLook = () => Go.Wait(20_000);
+            Assert.Null(R.Runtime.Last);
+            Keys = new NoiseLayerKeys(R.F.Noise);
+            if (transmit) Keys.Handle(NoiseLayerKeys.DirectionKey);
+            R.F.Spoken.Clear();
+        }
+
+        public (bool, string, int, int) Now => (R.On(_transmit), R.Chosen(_transmit), R.F.Persisted, R.Journal.Count);
+
+        /// <summary>The look ends, and what waited for it is done.</summary>
+        public void LookEnds()
+        {
+            Go.Set();
+            R.Runtime.LookAtStartUp();
+            R.PlayUntil(() => R.Runtime.Last != null, "the first look to end");
+            R.PlayOn();
+        }
+
+        public void Dispose() { Go.Set(); R.Dispose(); }
+    }
+
+    private static void Ask(Held h, string road, bool transmit)
+    {
+        var noise = h.R.F.Noise;
+        switch (road)
+        {
+            case "the key": Assert.True(h.Keys.Handle(Keys.G | Keys.Control)); break;
+            case "the slot's own switch":
+                if (transmit) noise.TransmitSetSlotOn(DenoiseFamily.Neural, true, "home"); else noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+                break;
+            case "Home's list":
+                if (transmit) { noise.TransmitNoteSlotChoicePending(DenoiseFamily.Neural, Id); noise.TransmitChooseSlotEngine(DenoiseFamily.Neural, Id, "home"); }
+                else { noise.NoteSlotChoicePending(DenoiseFamily.Neural, Id); noise.ChooseSlotEngine(DenoiseFamily.Neural, Id, "home"); }
+                h.R.F.Clock.RunAll();
+                break;
+            case "the favourites": if (transmit) noise.TransmitStep(+1, "home"); else noise.Step(+1, "home"); break;
+        }
+    }
+
+    public static IEnumerable<object[]> EarlyPresses()
+    {
+        foreach (bool transmit in new[] { false, true })
+            foreach (string road in new[] { "the key", "Home's list", "the favourites" })
+                foreach (var card in new[] { Card.None, Card.TooOld, Card.Fits })
+                    yield return new object[] { road, transmit, card, true };
+        foreach (bool transmit in new[] { false, true })
+            foreach (string road in new[] { "the key", "Home's list", "the slot's own switch" })
+                foreach (var card in new[] { Card.None, Card.Fits })
+                    yield return new object[] { road, transmit, card, false };
+    }
+
+    /// <summary>Nothing is changed and nothing is said until it is known; then it is done, or refused as any press is.</summary>
+    [Theory]
+    [MemberData(nameof(EarlyPresses))]
+    public void A_press_before_the_first_look_has_ended_waits_for_it(string road, bool transmit, Card card, bool otherRuns)
+    {
+        using var h = new Held(card, transmit, otherRuns ? Before : null);
+        var r = h.R;
+        if (road == "the favourites")
+        {
+            foreach (string id in new[] { Before, Id, "nnr" }) r.F.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = id });
+            r.F.Noise.BeginSession();
+            if (transmit) r.F.Noise.TransmitStep(+1, "home"); else r.F.Noise.Step(+1, "home");      // onto the one that runs
+        }
+        if (road == "the slot's own switch")
+        {
+            r.F.Noise.Toggle(Before, "test");       // used before here, else a first switch-on takes the mode's starting point
+            r.PlayUntil(() => r.Rx.ProcessingEngineId == Before, "the engine used before");
+            r.F.Noise.Toggle(Before, "test");
+            if (transmit) r.F.Transmit.ChooseEngine(DenoiseFamily.Neural, Id); else r.Rx.Select(Id, out _);
+            Thread.Sleep(50);
+        }
+        r.F.Spoken.Clear();
+        r.Journal.Clear();
+        var was = h.Now;
+        string? current = r.F.Noise.Current;
+        Ask(h, road, transmit);
+        for (int i = 0; i < 20; i++) { r.Play(2); Thread.Sleep(5); }
+        Assert.Equal(was, h.Now);
+        Assert.Equal(current, r.F.Noise.Current);
+        Assert.Empty(r.Said);
+        Assert.Null(r.Runtime.Last);
+        if (otherRuns) Assert.Equal(Before, r.Slot(transmit).ProcessingEngineId);
+
+        h.LookEnds();
+        if (card == Card.Fits)
+        {
+            Assert.Equal((road != "Home's list" || otherRuns, Id), (r.On(transmit), r.Chosen(transmit)));
+            if (r.On(transmit)) r.PlayUntil(() => r.Slot(transmit).ProcessingEngineId == Id, "the engine");
+            return;
+        }
+        Assert.Equal((was.Item1, was.Item2), (r.On(transmit), r.Chosen(transmit)));
+        Assert.Empty(r.Journal);
+        Assert.Contains(Why(card, transmit), r.Said);
+        if (road != "the slot's own switch") Assert.Single(r.Said);         // there a receive slot had tried its engine by itself
+        Assert.Empty(r.Asked);
+        if (otherRuns) Assert.Equal(Before, r.Slot(transmit).ProcessingEngineId);
+    }
+
+    /// <summary>What the operator does next in that slot is what stands, whatever the look finds.</summary>
+    [Theory]
+    [InlineData("another engine", false)]
+    [InlineData("another engine", true)]
+    [InlineData("the one that runs, off", false)]
+    [InlineData("the one that runs, off", true)]
+    [InlineData("the list, back to the one that runs", false)]
+    [InlineData("the list, back to the one that runs", true)]
+    [InlineData("a preset", false)]
+    [InlineData("a preset", true)]
+    [InlineData("0", false)]
+    [InlineData("0", true)]
+    [InlineData("a step to another slot", false)]
+    [InlineData("a step to another slot", true)]
+    [InlineData("Escape", false)]
+    [InlineData("Escape", true)]
+    [InlineData("itself, off", false)]
+    [InlineData("itself, off", true)]
+    [InlineData("the one that runs, on", false)]
+    [InlineData("the one that runs, on", true)]
+    [InlineData("the slot, off", false)]
+    [InlineData("the slot, off", true)]
+    public void A_newer_choice_wins_over_the_press_that_waits(string newer, bool transmit)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        var r = h.R;
+        var noise = r.F.Noise;
+        NoiseSnapshot? picture = null;
+        if (newer == "Escape") picture = noise.TakeSnapshot();
+        if (newer == "a step to another slot")
+        {
+            foreach (string id in new[] { Before, Id, "nr4" }) r.F.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = id });
+            noise.BeginSession();
+            for (int i = 0; i < 2; i++) if (transmit) noise.TransmitStep(+1, "home"); else noise.Step(+1, "home");
+        }
+        else if (newer == "Escape") { if (transmit) noise.TransmitToggle(Id, NoiseController.LayerSource); else noise.Toggle(Id, NoiseController.LayerSource); }
+        else Ask(h, "the key", transmit);
+        var preset = new AudioChainPreset("another");
+        switch (newer)
+        {
+            case "another engine": if (transmit) noise.TransmitToggle("nnr", "test"); else noise.Toggle("nnr", "test"); break;
+            case "the one that runs, off": if (transmit) noise.TransmitToggle(Before, "test"); else noise.Toggle(Before, "test"); break;
+            case "the list, back to the one that runs":
+                if (transmit) noise.TransmitChooseSlotEngine(DenoiseFamily.Neural, Before, "home"); else noise.ChooseSlotEngine(DenoiseFamily.Neural, Before, "home");
+                break;
+            case "a preset":        // it asks for what is there already
+                if (transmit) { var (spectral, neural) = r.F.Transmit.CaptureSlots(); preset.TransmitNoise = new TxNoiseSetup { Spectral = spectral, Neural = neural }; } else preset.ReceiveNoise = new ReceiveNoisePresetSection { Neural = new NoisePresetSlot { EngineId = Before, On = true } };
+                noise.PresetStore!.Load().NoisePresets.Add(preset);
+                noise.ApplyPreset(preset.Name, "test", transmit ? DenoiseDirection.Transmit : DenoiseDirection.Receive);
+                break;
+            case "0": if (transmit) noise.TransmitComputerOffAndBack("test"); else noise.ComputerOffAndBack("test"); break;
+            case "a step to another slot": if (transmit) noise.TransmitStep(+1, "home"); else noise.Step(+1, "home"); break;
+            case "Escape": noise.RestoreSnapshot(picture!, NoiseController.LayerSource); break;
+            case "the one that runs, on": if (transmit) noise.TransmitSetOn(Before, true, "home"); else noise.SetOn(Before, true, "home"); break;
+            case "the slot, off": if (transmit) noise.TransmitSetSlotOn(DenoiseFamily.Neural, false, "home"); else noise.SetSlotOn(DenoiseFamily.Neural, false, "home"); break;
+            case "itself, off": if (transmit) noise.TransmitSetOn(Id, false, "home"); else noise.SetOn(Id, false, "home"); break;
+        }
+        if (newer == "a step to another slot") Assert.True(transmit ? noise.TransmitIsOn("nr4") : noise.IsOn("nr4"));
+        var stands = (r.On(transmit), r.Chosen(transmit));
+        Assert.NotEqual(Id, stands.Item2);
+        h.LookEnds();
+        Assert.Equal(Unavailability.None, r.Runtime.Probe());
+        Assert.Equal(stands, (r.On(transmit), r.Chosen(transmit)));
+        Assert.DoesNotContain(r.Said, s => s.StartsWith(Name(transmit), StringComparison.Ordinal) && s != Lexicon.Get("audio.noise_surface.off", ("engine", Name(transmit))));
+    }
+
+    /// <summary>A press in the other direction is another matter, and so is one that points the arrows somewhere else.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_choice_in_the_other_direction_leaves_it_waiting_and_the_arrows_stay_where_they_were_put(bool transmit)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        var noise = h.R.F.Noise;
+        Ask(h, "the key", transmit);
+        if (transmit) noise.Toggle("nnr", "test"); else noise.TransmitToggle("nnr", "test");
+        h.LookEnds();
+        h.R.PlayUntil(() => h.R.Slot(transmit).ProcessingEngineId == Id, "the press that waited");
+        Assert.Equal("nnr", h.R.Chosen(!transmit));
+        Assert.Equal("nnr", noise.Current);
+    }
+
+    /// <summary>Windows never answers: that refuses nothing. The press is done, and the card is tried.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void With_no_answer_at_all_the_press_is_done(bool transmit)
+    {
+        using var h = new Held(Card.Fits, transmit);
+        Ask(h, "the key", transmit);
+        h.R.PlayUntil(() => h.R.On(transmit) && h.R.Chosen(transmit) == Id, "the press to be done");
+        Assert.DoesNotContain(Why(Card.None, transmit), h.R.Said);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_key_that_waits_leaves_the_arrows_with_the_equaliser(bool transmit)
+    {
+        string[] Up(bool press)
+        {
+            using var h = new Held(Card.None, transmit);
+            Assert.True(h.Keys.Handle(NoiseLayerKeys.EqualizerKey));
+            if (press) Ask(h, "the key", transmit);
+            h.LookEnds();
+            h.R.F.Spoken.Clear();
+            Assert.True(h.Keys.Handle(Keys.Up));
+            return h.R.Said;
+        }
+        Assert.Equal(Up(press: false), Up(press: true));
+    }
+
     // ── What the operator can put right is not this ──
 
     [Theory]
@@ -440,6 +667,23 @@ public sealed class NvidiaNotHereTests : IDisposable
         // And in the other direction, where nothing was saved, its key is an ordinary one now.
         if (transmit) r.F.Noise.Toggle(Id, "test"); else r.F.Noise.TransmitToggle(Id, "test");
         r.PlayUntil(() => r.Slot(!transmit).ProcessingEngineId == Id, "the key to turn it on");
+    }
+
+    /// <summary>The same, and a choice that was saved in the other direction runs with it, as when Windows says so.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_look_after_a_refused_press_wakes_a_saved_choice_in_the_other_direction(bool saved)
+    {
+        using var r = new Rig(Card.None);
+        if (saved) { r.F.Transmit.ChooseEngine(DenoiseFamily.Neural, Id); r.F.Transmit.SetEnabled(DenoiseFamily.Neural, true); }
+        else { r.Rx.Select(Id, out _); r.Rx.Enabled = true; }
+        r.PlayOn();
+        Assert.NotEqual(Id, r.Slot(saved).ProcessingEngineId);
+        r.Put(Card.Fits);
+        if (saved) r.F.Noise.Toggle(Id, "test"); else r.F.Noise.TransmitToggle(Id, "test");
+        r.PlayUntil(() => r.Slot(saved).ProcessingEngineId == Id, "the saved choice to run");
+        Assert.Equal(Before, r.Chosen(!saved));                          // the press itself was refused, and stays so
     }
 
     /// <summary>Windows never says that the adapters changed: a press that is refused still makes the computer be looked at, so the next one finds the card.</summary>

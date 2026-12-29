@@ -187,6 +187,31 @@ public sealed class NvidiaRuntimeTests
         Assert.NotNull(r.StandInsWhen(r.Probe()));
     }
 
+    /// <summary>The runtime says "too old" of the card that is left: the one that was seen has gone, whether what is left is known to be too old or not.</summary>
+    [Theory]
+    [InlineData(Unavailability.GpuTooOld, OldCard)]
+    [InlineData(Unavailability.NoSupportedGpu, OldCard)]
+    [InlineData(Unavailability.GpuTooOld, @"PCI\VEN_10DE&DEV_1F09&SUBSYS_00000000&REV_A1\4&0&0&0010")]
+    [InlineData(Unavailability.NoSupportedGpu, @"PCI\VEN_10DE&DEV_1F09&SUBSYS_00000000&REV_A1\4&0&0&0010")]
+    public void A_refusal_of_the_card_that_is_left_does_not_forget_the_one_that_was_seen(Unavailability refusal, string left)
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        r.Look("test");
+        e.Adapters = new() { new(left, PretendNvidiaEnvironment.GoodDriver) };
+        var reason = Failed(r, refusal, "refused");
+        Assert.False(r.NotOnThisComputer(reason));
+        Assert.NotNull(r.StandInsWhen(reason));
+        // It comes back and is itself refused: now it is that one, and nothing went.
+        e.Adapters = new() { Fits() };
+        Assert.Equal(Unavailability.None, Reason(r));
+        e.Adapters = new() { new(left, PretendNvidiaEnvironment.GoodDriver), Fits() };
+        r.Look("test");
+        reason = Failed(r, refusal, "refused");
+        Assert.True(r.NotOnThisComputer(reason));
+        Assert.Null(r.StandInsWhen(reason));
+    }
+
     [Fact]
     public void A_refusal_after_it_has_run_is_a_card_that_went()
     {

@@ -768,6 +768,8 @@ namespace JJFlexWpf
             // Escape puts the radio's switches back too, so a queued sibling
             // observation is obsolete whatever else is put back.
             RetireSiblingNotice("the noise settings were put back");
+            DropWaitingPress(DenoiseDirection.Receive);
+            DropWaitingPress(DenoiseDirection.Transmit);
             if (_radio() is { } r && ReferenceEquals(r.SliceIdentity, snap.SliceIdentity))
             {
                 foreach (var (id, on) in snap.RadioSwitches)

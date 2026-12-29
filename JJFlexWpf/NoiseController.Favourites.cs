@@ -439,6 +439,8 @@ namespace JJFlexWpf
         /// </summary>
         public void ToggleFavourite(string id, string source, DenoiseDirection direction)
         {
+            // An engine this computer cannot run may be one (#768): nothing is turned
+            // on, and the list goes with the settings to a computer that may run it.
             var config = _config();
             if (config == null || _catalog.Find(id) == null) return;
             Current = id;
@@ -532,6 +534,7 @@ namespace JJFlexWpf
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var list = StepList();
             if (list.Count == 0) return;
+            DropWaitingPress(DenoiseDirection.Receive);
             if (Favourites.Count == 0 && !_toldNoFavourites)
             {
                 _toldNoFavourites = true;
@@ -541,10 +544,12 @@ namespace JJFlexWpf
                 _stepIndex = Current == null ? -1 : list.ToList().FindIndex(f => f.EngineId == Current);
             NoiseFavourite? from = _stepIndex >= 0 && _stepIndex < list.Count ? list[_stepIndex] : null;
             int next = _stepIndex < 0 ? (direction > 0 ? 0 : list.Count - 1) : ((_stepIndex + Math.Sign(direction)) % list.Count + list.Count) % list.Count;
+            int was = _stepIndex;
             _stepIndex = next;
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
+            if (!IsOn(e.Id) && WaitsForFirstLook(e, DenoiseDirection.Receive, () => { _stepIndex = was; Step(direction, source); })) return;
             if (!NeverTheCursor(e.Id)) { Current = e.Id; CurrentLeverIndex = 0; }
 
             // Judged on the model the favourite lands on, not the one chosen now, so a

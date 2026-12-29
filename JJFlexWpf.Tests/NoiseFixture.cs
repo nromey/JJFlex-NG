@@ -210,6 +210,7 @@ internal sealed class NoiseFixture : IDisposable
                 // Never the real one, which looks at this computer: a test says what a look does.
                 LookAgain = row.LookAgain == null ? null : then => { if (LookAgain is { } look) look(then); else then?.Invoke(); },
                 AfterLook = row.AfterLook == null ? null : then => AfterLook?.Invoke(then) == true,
+                AfterFirstLook = null,
                 TellHardware = null,
             };
         }

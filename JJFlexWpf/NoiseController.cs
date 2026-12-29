@@ -933,6 +933,7 @@ namespace JJFlexWpf
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(id);
             if (e == null) return;
+            if (!IsOn(id) && WaitsForFirstLook(e, DenoiseDirection.Receive, () => Toggle(id, source))) return;
             // An engine this version cannot run is refused and never becomes the
             // arrows' engine (Sprint 49 Track H2 bench round, item 9; the transmit
             // twin was seen at the bench, and receive had the same line).
@@ -948,7 +949,11 @@ namespace JJFlexWpf
         {
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
-            if (IsOn(id) == on) { Current = id; SpeakSwitchState(id); return; }
+            if (IsOn(id) == on)
+            {
+                if (id == NvidiaRuntime.EngineId || (on && _catalog.Find(id)?.Family == DenoiseFamily.Neural)) DropWaitingPress(DenoiseDirection.Receive);
+                Current = id; SpeakSwitchState(id); return;
+            }
             Toggle(id, source);
         }
 
@@ -1215,6 +1220,7 @@ namespace JJFlexWpf
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var slot = SlotOf(family);
             if (slot == null) { NoRadio(); return; }
+            if (family == DenoiseFamily.Neural) DropWaitingPress(DenoiseDirection.Receive);
             if (!on)
             {
                 if (!slot.Enabled) return;
@@ -1232,7 +1238,7 @@ namespace JJFlexWpf
                 return;
             }
             var chosen = _catalog.Find(slot.ChosenEngineId);
-            if (chosen == null) return;
+            if (chosen == null || WaitsForFirstLook(chosen, DenoiseDirection.Receive, () => SetSlotOn(family, on, source))) return;
             Current = chosen.Id;
             TurnComputerOn(chosen, source, speak: true, model: null, mayOffer: true);
         }
@@ -1252,6 +1258,7 @@ namespace JJFlexWpf
         public void ChooseSlotEngine(DenoiseFamily family, string id, string source)
         {
             CancelSettle(family, keepShown: true);
+            if (family == DenoiseFamily.Neural) Nv(DenoiseDirection.Receive).WaitingPress = null; // the field shows the newer one
             // The cursor is pointed later only if no layer session or T has moved
             // its ownership since (Track H2 repair round 1, item 2).
             long epoch = _cursorEpoch;
@@ -1280,9 +1287,11 @@ namespace JJFlexWpf
         {
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
-            _pendingChoice.Remove(family);
             var slot = SlotOf(family);
             var e = _catalog.Find(id);
+            if (slot != null && e?.Family == family && slot.ChosenEngineId != id
+                && WaitsForFirstLook(e, DenoiseDirection.Receive, () => ApplySlotChoice(family, id, source, epoch), shown: true)) return;
+            _pendingChoice.Remove(family);
             if (slot == null || e == null || e.Family != family || slot.ChosenEngineId == id) return;
             PointLater(id, DenoiseDirection.Receive, epoch);
             if (slot.Enabled) { TurnComputerOn(e, source, speak: true, model: null); return; }
