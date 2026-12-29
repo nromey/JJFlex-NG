@@ -156,7 +156,8 @@ namespace Radios.Tests
             // transmit model twin and the transmit no-engine hint (86).
             // Sprint 49 merged into main (2026-12-19): main's change and Sprint 49's,
             // summed from the common base (47, main +1, Sprint 49 +66).
-            Assert.Equal(114, ladders);
+            // 115 with the voice starting point on NNR (#1604).
+            Assert.Equal(115, ladders);
             Assert.True(tiers >= 27, "only " + tiers + " ladder tiers were seen");
         }
 
@@ -2945,6 +2946,9 @@ namespace Radios.Tests
                 "audio.noise_surface.mode_restore",
                 "audio.noise_surface.start_voice",
                 "audio.noise_surface.start_voice_rnnoise",
+                "audio.noise_surface.start_voice_nnr",
+                "audio.noise_surface.start_voice_until_ready",
+                "audio.noise_surface.start_voice_fell_back",
                 "audio.noise_surface.start_cw_fast",
                 "audio.noise_surface.start_cw_slow",
                 "audio.noise_surface.start_cw_unmeasured",
