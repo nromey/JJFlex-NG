@@ -393,23 +393,10 @@ namespace JJFlexWpf
                 _persist();
                 return;
             }
-            try
-            {
-                string root = RadioConfig.AppDataRoot;
-                if (!string.IsNullOrEmpty(root))
-                {
-                    var file = AudioOutputConfig.Load(root);
-                    file.RadioProcessorOffWithCompressor = on;
-                    AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-                    file.Save(root);
-                }
-                else AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine("NoiseController: the processor handoff setting could not be saved: " + ex.Message);
-                AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
-            }
+            // Said after this action's own words, as every other audio choice's refused save is (#1599).
+            AudioOutputConfig.RadioProcessorOffWithCompressorInForce = on;
+            if (!AudioOutputConfig.UpdateSaved(RadioConfig.AppDataRoot, c => c.RadioProcessorOffWithCompressor = on))
+                AudioOutputConfig.SayChoiceNotSaved();
         }
 
         // ────────────────────────────────────────────────────────────────
