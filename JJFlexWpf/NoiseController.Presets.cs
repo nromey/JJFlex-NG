@@ -386,6 +386,7 @@ namespace JJFlexWpf
 
         private void ApplySlot(PcDenoiseSlot slot, NoisePresetSlot want, List<NoiseJournalChange> changes, List<string> phrases, string source)
         {
+            OperatorChangedSlot(slot);
             bool wasOn = slot.Enabled; string wasId = slot.ChosenEngineId;
             string target = want.EngineId.Length > 0 && _catalog.Find(want.EngineId) is { Factory: not null } ? want.EngineId : wasId;
             var records = want.Settings != null ? new[] { want.Settings } : Array.Empty<DenoiseEngineSettings>();

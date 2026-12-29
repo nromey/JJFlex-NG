@@ -277,6 +277,7 @@ namespace JJFlexWpf
             if (old == g) return;
             RetireHelperNotice("another mode group was entered");
             _group = g;
+            KeepWhatRunsForVoice();
             var mem = Memory;
             var p = _pipeline();
             if (mem == null || p == null) return;
@@ -290,7 +291,12 @@ namespace JJFlexWpf
             NoiseModeGroup? from = old ?? (attaching ? StoredGroup(mem) : null);
             if (from != null || g == NoiseModeGroup.Cw) SwapNr2Tracking(from, g, mem, p);
             var gm = mem.For(g);
-            if (gm.Known) RestoreGroup(g, gm, p);
+            if (gm.Known)
+            {
+                string? instead = g == NoiseModeGroup.Voice ? VoiceStartFailedMeanwhile(gm, p) : null;
+                RestoreGroup(g, gm, p);
+                if (instead != null) SayAfter(instead, SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            }
             else if (p.SpectralSlot.Enabled || p.NeuralSlot.Enabled) ApplyStartingPoint(g, "mode change", onlyNeural: false);
             else if (g == NoiseModeGroup.Digital)
             {
@@ -313,6 +319,7 @@ namespace JJFlexWpf
                 ReviewProvisionalCwModel("CW was entered");
             }
             else if (from == NoiseModeGroup.Cw) GiveBackVoiceModel(speak: true);
+            KeepWhatRunsForVoice();   // again: it asks whether the slot is on, which the group has just decided
             mem.LastGroup = GroupWord(g);
             _persist();
         }
@@ -404,11 +411,10 @@ namespace JJFlexWpf
                     GiveBackVoiceModel(speak: false);
                     // The sentence of a fallback says which engines cannot run here:
                     // facts it states, recorded as they were decided (repair round 2, Codex).
-                    var id = VoiceStartingEngine(skipNnr: false);
-                    if (_catalog.Find(id) is not { Factory: not null } e) break;
+                    if (VoiceStartingEngine(after: null) is not { } e) break;
+                    SetVoiceStart(e.Id);
                     replaced = StartNeural(p, e, changes);
                     sentence = VoiceStartSentence(e, p.NeuralSlot);
-                    _voiceStartOnTrial = id == "nnr";
                     break;
                 }
                 case NoiseModeGroup.Cw:
@@ -459,27 +465,47 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The voice starting point put NNR in the slot and it has not processed
-        /// yet: the operator did not choose it, so if its helper turns out not to
-        /// start here, the next engine takes over (<see cref="VoiceStartFellBack"/>).
-        /// Any change the operator makes to the neural slot ends it.
+        /// The engine JJ Flexible chose for voice, as long as nobody else has touched
+        /// the neural slot and it has not processed yet (#1604). If it turns out not
+        /// to start, the next one takes over (<see cref="VoiceStartFellBack"/>). It
+        /// outlasts a visit to another mode group and a disconnect; anything the
+        /// operator changes in the slot ends it (<see cref="OperatorChangedSlot"/>).
         /// </summary>
-        private bool _voiceStartOnTrial;
+        private string? _voiceStart;
+
+        private void SetVoiceStart(string? id) { _voiceStart = id; KeepWhatRunsForVoice(); }
+
+        /// <summary>While the engine chosen for voice may still be replaced, what runs now is heard until its replacement is ready. In another mode group a failed start is that group's own, unless its slot is off.</summary>
+        private void KeepWhatRunsForVoice()
+        {
+            if (_pipeline() is { NeuralSlot: { } slot })
+                slot.KeepsRunningWhenAStartFails = _voiceStart != null && (CurrentGroup == NoiseModeGroup.Voice || !slot.Enabled);
+        }
+
+        /// <summary>The operator changed something of a receive slot, by any road: the engine, a setting, on or off, a favourite, a preset, Escape. In the neural slot what voice starts on is theirs from here.</summary>
+        private void OperatorChangedSlot(PcDenoiseSlot slot)
+        {
+            if (slot.Family == DenoiseFamily.Neural && slot.Direction == DenoiseDirection.Receive) SetVoiceStart(null);
+        }
+
+        private static readonly string[] VoiceStartOrder = { "nnr", "deepfilternet3", "rnnoise" };
 
         /// <summary>
-        /// The first engine of NNR, DeepFilterNet3 and RNNoise that can run here.
-        /// Each one passed over is recorded as said to be unable to run.
+        /// The first engine of NNR, DeepFilterNet3 and RNNoise that can run here,
+        /// of those after <paramref name="after"/> when that one has failed; null
+        /// when none is left. Each one passed over is recorded as said to be unable
+        /// to run.
         /// </summary>
-        private string VoiceStartingEngine(bool skipNnr)
+        private DenoiseEngineEntry? VoiceStartingEngine(string? after)
         {
-            foreach (string id in new[] { "nnr", "deepfilternet3" })
+            foreach (string id in VoiceStartOrder.Skip(after == null ? 0 : Array.IndexOf(VoiceStartOrder, after) + 1))
             {
-                if (id == "nnr" && skipNnr || _catalog.Find(id) is not { Factory: not null } e) continue;
-                var why = SafeAvailability(e);
-                if (why == Unavailability.None) return id;
+                if (_catalog.Find(id) is not { Factory: not null } e) continue;
+                var why = id == VoiceStartOrder[^1] ? Unavailability.None : SafeAvailability(e);
+                if (why == Unavailability.None) return e;
                 NoteSaidCannotRun(id, why);
             }
-            return "rnnoise";
+            return null;
         }
 
         private string VoiceStartSentence(DenoiseEngineEntry e, PcDenoiseSlot slot)
@@ -497,26 +523,44 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The helper was there, and could not start NNR for the voice starting
-        /// point: the next engine that can run takes the slot, and the operator is
-        /// told, in place of being left with unprocessed audio by a choice they
-        /// never made. Once NNR has processed, a helper that stops is any other
-        /// chosen engine's failure. True when it was handled here.
+        /// The engine chosen for voice could not be started: the next one that can run
+        /// takes the slot, and the operator is told, in place of being left with
+        /// unprocessed audio by a choice they never made. RNNoise is the last. True
+        /// when it was handled here. With the slot off in another mode group nothing is
+        /// heard of it: coming back to voice does it (<see cref="VoiceStartFailedMeanwhile"/>).
         /// </summary>
         private bool VoiceStartFellBack(DenoiseSelectionResult result)
         {
-            if (!_voiceStartOnTrial || result.EngineId != "nnr") return false;
-            _voiceStartOnTrial = false;
-            if (_pipeline() is not { } p || CurrentGroup != NoiseModeGroup.Voice || !p.NeuralSlot.Enabled || p.NeuralSlot.ChosenEngineId != "nnr") return false;
-            if (_catalog.Find(VoiceStartingEngine(skipNnr: true)) is not { Factory: not null } e) return false;
+            if (_voiceStart is not { } failed || result.EngineId != failed || _pipeline() is not { } p) return false;
+            if (VoiceStartingEngine(after: failed) is not { } e) { SetVoiceStart(null); return false; }
+            if (CurrentGroup != NoiseModeGroup.Voice) return !p.NeuralSlot.Enabled;
             RetireHelperNotice("the voice starting point's engine could not start", slot: DenoiseFamily.Neural);
             var changes = new List<NoiseJournalChange>();
+            SetVoiceStart(e.Id);
             StartNeural(p, e, changes);
             RememberModeState();
-            NoiseSettingsJournal.Record(new NoiseJournalEntry(NoiseJournalKind.StartingPoint, "NNR could not start", true, changes, GroupWord(NoiseModeGroup.Voice)));
+            NoiseSettingsJournal.Record(new NoiseJournalEntry(NoiseJournalKind.StartingPoint, NameOf(failed) + " could not start", true, changes, GroupWord(NoiseModeGroup.Voice)));
             _persist();
-            SayAfter(L("audio.noise_surface.start_voice_fell_back", ("engine", NameOf("nnr")), ("other", NameOf(e.Id))), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
+            SayAfter(VoiceFellBackSentence(failed, e), SpeechSubject.NoiseHelperState, VerbosityLevel.Critical);
             return true;
+        }
+
+        private string VoiceFellBackSentence(string failed, DenoiseEngineEntry e) =>
+            L("audio.noise_surface.start_voice_fell_back", ("engine", NameOf(failed)), ("other", NameOf(e.Id)));
+
+        /// <summary>
+        /// Coming back to voice when the engine chosen for it has failed in another
+        /// group: that failure has been told of and will not come again, so voice
+        /// remembers the next engine before it is put back. Returns what to say.
+        /// </summary>
+        private string? VoiceStartFailedMeanwhile(NoiseGroupMemory gm, RxAudioPipeline p)
+        {
+            if (_voiceStart is not { } failed || !gm.Neural.On || gm.Neural.EngineId != failed
+                || p.NeuralSlot.ChosenEngineId != failed || p.NeuralSlot.ChoiceFailure == null
+                || VoiceStartingEngine(after: failed) is not { } e) return null;
+            gm.Neural = new NoiseSlotMemory { On = true, EngineId = e.Id };
+            SetVoiceStart(e.Id);
+            return VoiceFellBackSentence(failed, e);
         }
 
         /// <summary>
@@ -602,6 +646,7 @@ namespace JJFlexWpf
         private void SetModelQuietly(DenoiseEngineEntry e, PcDenoiseSlot slot, string model, string source)
         {
             if (!e.Settings.Any(d => d.Name == "model")) return;
+            OperatorChangedSlot(slot);
             // A CW model brought in CW by the operator's own road (a favourite,
             // the brackets, a preset, Escape) is the operator's choice of CW's
             // model: never looked at again (Sprint 49 Track K2, X1).

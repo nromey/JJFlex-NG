@@ -977,6 +977,7 @@ namespace JJFlexWpf
 
         private bool RestoreSlot(PcDenoiseSlot slot, (bool On, string Engine) want, Radios.DenoiseEngineSettings[] settings, string source)
         {
+            OperatorChangedSlot(slot);
             bool changed = false;
             var now = slot.ExportSettings();
             var back = new List<Radios.DenoiseEngineSettings>();
