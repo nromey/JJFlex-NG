@@ -539,6 +539,45 @@ public sealed class ClaritySuggestTests
         return directory;
     }
 
+    /// <summary>
+    /// One band is set already, within a point of its offer, and the other is
+    /// still offered: the guard has rendered the pair that Keep writes, the
+    /// operator's own band beside the offered one (#1566). This render goes
+    /// over full scale for that pair alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_guard_judges_the_pair_that_Keep_writes(bool fullnessIsSet)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, presenceDb: -20, fullnessDb: -8, pcChain: PcChain("off"));
+            var voice = Voice();
+            var off = ClaritySettings.Default.WithHigh(ClaritySettings.Default.High.WithEnabled(false));
+            float[] Solve(ClaritySettings s) => Tones(48000, 2, (800, 0.1), (2000, 0.01 + 0.4 * ClarityLiftModel.Weight(s.High)), (2500, 0.01 + 0.4 * ClarityLiftModel.Weight(s.High)));
+            var first = ClaritySuggest.FromTake(take, new ClaritySuggestInput(off, voice, 48000, Render: _ => new[] { 0.2f }) { SolveRender = Solve });
+            Assert.True(first.TryGetGuardedOffer(out var initial));
+            Assert.True(initial.ProposesBrightness && initial.ProposesFullness);
+            var now = fullnessIsSet
+                ? off.WithLow(initial.Proposed.Low.WithMix(initial.Proposed.Low.MixPercent - 0.5f))
+                : off.WithHigh(initial.Proposed.High.WithMix(initial.Proposed.High.MixPercent - 0.5f));
+            float[] Render(ClaritySettings s) => new[] { (fullnessIsSet
+                ? s.High.Enabled && s.High.MixPercent > 0 && s.Low.MixPercent <= now.Low.MixPercent
+                : s.Low.Enabled && s.Low.MixPercent > 0 && s.High.MixPercent <= now.High.MixPercent) ? 1.2f : 0.2f };
+            var result = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, voice, 48000, Render: Render) { SolveRender = Solve });
+            var judged = result.Guard.Proposal;
+            Assert.Equal(ClarityJudgement.AlreadySetSinceTheTake, fullnessIsSet ? judged.Fullness : judged.Brightness);
+            Assert.Equal(ClarityJudgement.WithdrawnByPeakGuard, fullnessIsSet ? judged.Brightness : judged.Fullness);
+            Assert.False(result.CanKeep);   // every such pair went over, so there is none to keep
+            Assert.True(result.Guard.Withdrawn && result.Guard.Reduced);
+            if (fullnessIsSet) Assert.Equal((0.0, ClarityLiftLimit.PeakGuard), (result.Prediction.PredictedLiftDb, result.Prediction.Limit));   // and the prediction is of that pair too
+            Assert.Equal((0L, 0), ((long)result.Guard.OverFullScaleAfter, (int)ClarityPeakGuard.CountOver(Render(judged.Proposed))));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     private static string Root() => Path.Combine(Path.GetTempPath(), "jjf-clarity-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
