@@ -746,6 +746,7 @@ public partial class ScreenFieldsPanel : UserControl
 
             void Say(SliceReleaseAnswer came, string letter)
             {
+                if (came == SliceReleaseAnswer.GoneBefore) return;   // it went by itself, and the count says that
                 if (came == SliceReleaseAnswer.Released)
                     ScreenReaderOutput.Speak(SliceSentence.Released(rig, Lexicon.Get("settings.slice.released",
                         ("letter", letter), ("count", rig.MyNumSlices)), wasSplit), VerbosityLevel.Terse);

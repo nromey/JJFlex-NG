@@ -15,8 +15,18 @@ public enum SliceReleaseAnswer
     WhileTransmitting,
     /// <summary>Refused for another reason. At the press, you are where you were, and so is transmit. Told afterwards, the slice is still there and you are on the one you moved to.</summary>
     Refused,
-    /// <summary>The slice has gone. Only ever told afterwards, never at the press (#1597).</summary>
+    /// <summary>
+    /// The slice has gone, by our removal: it was sent, and the slice left our
+    /// list. The radio's own answer to it is not heard, so this is not that.
+    /// Only ever told afterwards, never at the press (#1597).
+    /// </summary>
     Released,
+    /// <summary>
+    /// The slice went before our removal was sent: another station or the radio
+    /// took it, and nothing was sent. Not ours to claim, and the slice count is
+    /// said whenever a slice goes, so a door says nothing. Told afterwards only.
+    /// </summary>
+    GoneBefore,
 }
 
 /// <summary>
@@ -70,10 +80,12 @@ public partial class FlexBase
     /// <param name="ended">
     /// Only after <see cref="SliceReleaseAnswer.Asked"/>: told once what came of
     /// it, with the slice's letter (#1597). <see cref="SliceReleaseAnswer.Released"/>
-    /// when the slice has left our list; otherwise it was refused as the queue
-    /// ran it, or was still there three seconds later. It runs on the command
-    /// queue's thread, so nothing waits for it. Never told when the radio went
-    /// away first.
+    /// when our removal was sent and the slice has left our list,
+    /// <see cref="SliceReleaseAnswer.GoneBefore"/> when it went by itself before
+    /// that; otherwise it was refused as the queue ran it, or was still there
+    /// three seconds later. It runs on the command queue's thread, so nothing
+    /// waits for it. Never told once the connection it was asked on has ended,
+    /// even when the same radio is connected again by then.
     /// </param>
     public SliceReleaseAnswer ReleaseActiveSlice(out string letter, Action<SliceReleaseAnswer, string>? ended = null)
     {
@@ -101,10 +113,10 @@ public partial class FlexBase
         }
         RXVFO = SliceToVFO(to);
         string asked = letter;
-        Radio radio = theRadio;
+        Func<bool> stillUp = ConnectionStillUp();
         Action<SliceReleaseAnswer>? tell = ended == null ? null : came =>
         {
-            if (_IsConnected && !Disconnecting && ReferenceEquals(radio, theRadio)) ended(came, asked);
+            if (stillUp()) ended(came, asked);
         };
         if (RemoveSlice(leaving, move, tell)) return SliceReleaseAnswer.Asked;
 
@@ -113,6 +125,19 @@ public partial class FlexBase
         RXVFO = SliceToVFO(leaving);
         if (move != null) TXVFO = SliceToVFO(leaving);
         return SliceReleaseAnswer.Refused;
+    }
+
+    /// <summary>
+    /// The connection of this moment, to ask later whether it is still up: the
+    /// same radio on the same command connection, and nobody closing it. A
+    /// radio that dropped and came back is not the connection it was (#1597).
+    /// </summary>
+    public Func<bool> ConnectionStillUp()
+    {
+        Radio radio = theRadio;
+        object? connection = radio?.CurrentCommandConnection;
+        return () => radio != null && _IsConnected && !Disconnecting && ReferenceEquals(radio, theRadio)
+            && ReferenceEquals(radio.CurrentCommandConnection, connection);
     }
 
     /// <summary>
@@ -163,14 +188,14 @@ public partial class FlexBase
     /// The queued removal: the same question once more. The door that asked is
     /// told why, and says it (#1597). Releasing the extras has no such door, and
     /// has said "released" by now, so there it is said here. A slice that has
-    /// gone already is released.
+    /// gone already is not one we released.
     /// </summary>
     private bool RemovalRefusedAtItsRun(Slice slice, TransmitMoveForRelease? move, Action<SliceReleaseAnswer>? ended)
     {
         if (!StillOurs(slice))
         {
             Tracing.TraceLine("ReleaseSlice: slice " + slice.Letter + " has gone already, nothing sent", System.Diagnostics.TraceLevel.Info);
-            ended?.Invoke(SliceReleaseAnswer.Released);
+            ended?.Invoke(SliceReleaseAnswer.GoneBefore);
             return true;
         }
         if (move is { Refused: true, Keyed: false })

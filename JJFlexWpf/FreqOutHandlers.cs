@@ -3091,9 +3091,11 @@ public class FreqOutHandlers
         if (answer != SliceReleaseAnswer.Asked) Say(answer, asked, atThePress: true);
 
         // Said when the slice has gone, or has not (#1597). What is told after
-        // the press is queued: by then something newer may be being said.
+        // the press is queued: by then something newer may be being said. Of a
+        // slice that went by itself, the count says it.
         void Say(SliceReleaseAnswer came, string letter, bool atThePress)
         {
+            if (came == SliceReleaseAnswer.GoneBefore) return;
             if (came == SliceReleaseAnswer.Released)
                 Radios.ScreenReaderOutput.Speak(
                     SliceSentence.Released(rig, Lexicon.Get("settings.slice.released",

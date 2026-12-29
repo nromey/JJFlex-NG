@@ -2676,25 +2676,30 @@ public partial class NativeMenuBar : IDisposable
                     // rows do; it was said before that sentence and again after.
                     var noiseAnswer = _window.Noise.HoldModeAnswer();
                     bool wasSplit = rig.IsSplit;
-                    var answer = rig.ReleaseActiveSlice(out string asked, Say);
-                    if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked);
+                    // What is told after the press is about this connection, and
+                    // is asked again once the menu has closed.
+                    var stillUp = rig.ConnectionStillUp();
+                    var answer = rig.ReleaseActiveSlice(out string asked, (came, letter) => Say(came, letter, atThePress: false));
+                    if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked, atThePress: true);
 
                     // Said when the slice has gone, or has not (#1597).
-                    void Say(Radios.SliceReleaseAnswer came, string letter)
+                    void Say(Radios.SliceReleaseAnswer came, string letter, bool atThePress)
                     {
                         if (came == Radios.SliceReleaseAnswer.Released)
                         {
                             SaySliceAfterMenuClose(SliceSentence.Released(rig, Radios.Lexicon.Get("settings.slice.released",
-                                ("letter", letter), ("count", rig.MyNumSlices)), wasSplit), rig, noiseAnswer);
+                                ("letter", letter), ("count", rig.MyNumSlices)), wasSplit), rig, noiseAnswer, stillUp);
                             return;
                         }
                         // Not through the slice row's own sentence: a key pressed
                         // since would drop it, and a release that failed is said.
                         _window.Dispatcher.BeginInvoke(noiseAnswer.Dispose);
+                        // It went by itself: the count says that, and nothing here does.
+                        if (came == Radios.SliceReleaseAnswer.GoneBefore) return;
                         SpeakAfterMenuClose(came == Radios.SliceReleaseAnswer.WhileTransmitting
                                 ? Radios.FlexBase.ReleaseWhileTransmittingRefusal
                                 : Radios.Lexicon.Get("settings.slice.cannot_release_this"),
-                            Radios.VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.Split);
+                            Radios.VerbosityLevel.Critical, atThePress ? null : stillUp, Radios.Speech.SpeechSubject.Split);
                     }
                 });
             }
@@ -3864,11 +3869,13 @@ public partial class NativeMenuBar : IDisposable
     /// controller's answer to a change of mode group held from the click and
     /// joined to it (#1123; Sprint 49 Track H2): the path the mode rows use, so
     /// the slice is said first and the noise sentence once.
+    /// <paramref name="stillUp"/> is asked when it is said: the connection it is
+    /// about can end while the menu closes (#1597).
     /// </summary>
-    private void SaySliceAfterMenuClose(string sentence, FlexBase rig, JJFlexWpf.IModeAnswerHold noiseAnswer) =>
+    private void SaySliceAfterMenuClose(string sentence, FlexBase rig, JJFlexWpf.IModeAnswerHold noiseAnswer, Func<bool> stillUp) =>
         _window.Dispatcher.BeginInvoke(() => MenuModeSentence.SayWhenTheMenuHasClosed(
             sentence,
-            stillCurrent: () => ReferenceEquals(Rig, rig),
+            stillCurrent: () => ReferenceEquals(Rig, rig) && stillUp(),
             noiseAnswer,
             delay: ms => System.Threading.Tasks.Task.Delay(ms),
             sayNow: (text, level) => Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Interrupt, level,

@@ -165,13 +165,80 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         string menu = File.ReadAllText(Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "NativeMenuBar.cs")).Replace("\r\n", "\n");
         int at = menu.IndexOf("AddWired(selSub, \"Release Active Slice\"", StringComparison.Ordinal);
         string row = menu.Substring(at, menu.IndexOf("Transmit Slice submenu", at, StringComparison.Ordinal) - at);
-        Assert.Contains("rig.ReleaseActiveSlice(out string asked, Say);", row);
-        Assert.Contains("if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked);", row);
+        Assert.Contains("rig.ReleaseActiveSlice(out string asked, (came, letter) => Say(came, letter, atThePress: false));", row);
+        Assert.Contains("if (answer != Radios.SliceReleaseAnswer.Asked) Say(answer, asked, atThePress: true);", row);
+        // Both ways it is said later ask the connection again (the next test), and a slice that went by itself is not claimed.
+        Assert.True(row.IndexOf("var stillUp = rig.ConnectionStillUp();", StringComparison.Ordinal) is > 0 and var asks
+            && asks < row.IndexOf("rig.ReleaseActiveSlice(", StringComparison.Ordinal));
+        Assert.Contains("wasSplit), rig, noiseAnswer, stillUp);", row);
+        Assert.Contains("atThePress ? null : stillUp, ", row);
+        Assert.True(row.IndexOf("came == Radios.SliceReleaseAnswer.GoneBefore) return;", StringComparison.Ordinal) is > 0 and var by
+            && by < row.IndexOf("SpeakAfterMenuClose(came == ", StringComparison.Ordinal));
         int gone = row.IndexOf("if (came == Radios.SliceReleaseAnswer.Released)", StringComparison.Ordinal);
         int said = row.IndexOf("SaySliceAfterMenuClose(SliceSentence.Released(", StringComparison.Ordinal);
         int failed = row.IndexOf("SpeakAfterMenuClose(came == Radios.SliceReleaseAnswer.WhileTransmitting", StringComparison.Ordinal);
         Assert.True(gone > 0 && said > gone && failed > said);
     }
+
+    /// <summary>
+    /// It dropped and came back before the queue ran: the same radio, and
+    /// another connection. The answer belonged to the one that ended.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Nothing_is_said_when_the_radio_dropped_and_came_back_meanwhile(int door) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        s.R.Transport.Reconnect();
+        Assert.True(s.Rig.IsConnected);
+        Assert.Empty(ThenSaid(s));
+    }, goes: _ => false);
+
+    private sealed class NoNoise : IModeAnswerHold
+    {
+        public bool Ended;
+        public (string Text, VerbosityLevel Level)? TakeJoined(string subject) => null;
+        public bool OutlivedByANewerAnswer => false;
+        public void Dispose() => Ended = true;
+    }
+
+    /// <summary>
+    /// The menu's two late ways to say it, with the connection ending while the
+    /// menu closes: by a drop, and by a drop the radio came back from.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("drops")]
+    [InlineData("drops and comes back")]
+    public void The_menus_row_says_nothing_of_a_connection_that_ended_while_it_closed(string meanwhile) => On(3, rx: 0, tx: 1, (s, _) =>
+    {
+        var main = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        typeof(System.Windows.Threading.DispatcherObject).GetField("_dispatcher", Any)!.SetValue(main, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        main.RigControl = s.Rig;
+        var menu = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(NativeMenuBar));
+        typeof(NativeMenuBar).GetField("_window", Any)!.SetValue(menu, main);
+        var hold = new NoNoise();
+        Func<bool> stillUp = s.Rig.ConnectionStillUp();
+        Assert.True(stillUp());
+
+        var said = FrequencyRowRig.Said(() =>
+        {
+            typeof(NativeMenuBar).GetMethod("SaySliceAfterMenuClose", Any)!.Invoke(menu, new object[] { "it went", s.Rig, hold, stillUp });
+            typeof(NativeMenuBar).GetMethod("SpeakAfterMenuClose", Any)!.Invoke(menu, new object?[] { "it stayed", VerbosityLevel.Critical, stillUp, null });
+            if (meanwhile == "drops") typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(s.Rig, false);
+            else if (meanwhile.Length > 0) s.R.Transport.Reconnect();
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var wait = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3 * MenuModeSentence.AfterMenuCloseMs) };
+            wait.Tick += (_, _) => { wait.Stop(); frame.Continue = false; };
+            wait.Start();
+            System.Threading.SynchronizationContext.SetSynchronizationContext(
+                new System.Windows.Threading.DispatcherSynchronizationContext(System.Windows.Threading.Dispatcher.CurrentDispatcher));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        });
+        Assert.Equal(meanwhile.Length == 0 ? new[] { "it stayed", "it went" } : Array.Empty<string>(), said.Order());
+        Assert.True(hold.Ended);   // said or not, the noise answer is let go
+    });
 
     /// <summary>You listen on A and transmit on B: A goes, transmit stays on B, and split is off because you are on B now.</summary>
     [Fact]
@@ -311,11 +378,13 @@ public sealed class SliceReleaseDoorsTests : IDisposable
 
     /// <summary>Listening on A, transmitting on B. The slice that has A's number by then transmits, and is not ours to remove.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_slice_that_went_after_the_press_is_not_removed_again(bool replaced) => On(3, rx: 0, tx: 1, (s, button) =>
+    [InlineData(true, 0)]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    [InlineData(false, 1)]
+    public void A_slice_that_went_after_the_press_is_not_removed_again_nor_claimed(bool replaced, int door) => On(3, rx: 0, tx: 1, (s, button) =>
     {
-        Press(button);
+        Doors(s, button)[door].Press();
         Gone(s, 0, replaced);
         if (replaced)
         {
@@ -323,7 +392,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
             typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(s.Rig, 0);
             Keyed(s, "the radio transmits");
         }
-        Assert.StartsWith("Slice A released, ", Assert.Single(ThenSaid(s)));   // it is gone
+        Assert.Empty(ThenSaid(s));   // it went by itself: not our doing, and the count says that a slice went
         Assert.Empty(Removed(s));
     });
 

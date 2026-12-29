@@ -265,12 +265,12 @@ namespace Radios
                 // first one's removal said yes for the second (#1597).
                 if (!await(() => { lock (mySlices) return !mySlices.Contains(slc); }, 3000))
                 {
-                    Tracing.TraceLine("RemoveSlice:slice removal not confirmed within timeout", TraceLevel.Error);
+                    Tracing.TraceLine("RemoveSlice:the slice was still in our list three seconds after its removal was sent", TraceLevel.Error);
                     ended?.Invoke(SliceReleaseAnswer.Refused);
                 }
                 else
                 {
-                    Tracing.TraceLine($"RemoveSlice:confirmed, new count={MyNumSlices}", TraceLevel.Info);
+                    Tracing.TraceLine($"RemoveSlice:sent, and the slice has left our list, new count={MyNumSlices}", TraceLevel.Info);
                     ended?.Invoke(SliceReleaseAnswer.Released);
                 }
             }));
