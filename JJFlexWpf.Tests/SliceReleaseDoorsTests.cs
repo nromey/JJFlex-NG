@@ -195,6 +195,21 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         Assert.Empty(ThenSaid(s));
     }, goes: _ => false);
 
+    /// <summary>
+    /// The connection has ended and the rig has not been told yet: FlexLib marks
+    /// the connection first and tells after.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Nothing_is_said_from_the_moment_the_connection_itself_has_ended(int door) => On(3, rx: 0, tx: 1, (s, button) =>
+    {
+        Doors(s, button)[door].Press();
+        s.R.Transport.Fall();
+        Assert.True(s.Rig.IsConnected);
+        Assert.Empty(ThenSaid(s));
+    }, goes: _ => false);
+
     private sealed class NoNoise : IModeAnswerHold
     {
         public bool Ended;
@@ -211,6 +226,7 @@ public sealed class SliceReleaseDoorsTests : IDisposable
     [InlineData("")]
     [InlineData("drops")]
     [InlineData("drops and comes back")]
+    [InlineData("drops, and the rig is not told yet")]
     public void The_menus_row_says_nothing_of_a_connection_that_ended_while_it_closed(string meanwhile) => On(3, rx: 0, tx: 1, (s, _) =>
     {
         var main = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
@@ -227,7 +243,8 @@ public sealed class SliceReleaseDoorsTests : IDisposable
             typeof(NativeMenuBar).GetMethod("SaySliceAfterMenuClose", Any)!.Invoke(menu, new object[] { "it went", s.Rig, hold, stillUp });
             typeof(NativeMenuBar).GetMethod("SpeakAfterMenuClose", Any)!.Invoke(menu, new object?[] { "it stayed", VerbosityLevel.Critical, stillUp, null });
             if (meanwhile == "drops") typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(s.Rig, false);
-            else if (meanwhile.Length > 0) s.R.Transport.Reconnect();
+            else if (meanwhile == "drops and comes back") s.R.Transport.Reconnect();
+            else if (meanwhile.Length > 0) { s.R.Transport.Fall(); Assert.True(s.Rig.IsConnected); }
             var frame = new System.Windows.Threading.DispatcherFrame();
             var wait = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3 * MenuModeSentence.AfterMenuCloseMs) };
             wait.Tick += (_, _) => { wait.Stop(); frame.Continue = false; };

@@ -130,13 +130,14 @@ public partial class FlexBase
     /// <summary>
     /// The connection of this moment, to ask later whether it is still up: the
     /// same radio on the same command connection, and nobody closing it. A
-    /// radio that dropped and came back is not the connection it was (#1597).
+    /// radio that dropped and came back is not the connection it was (#1597),
+    /// and the connection's own word that it ended comes before the rig's.
     /// </summary>
     public Func<bool> ConnectionStillUp()
     {
         Radio radio = theRadio;
-        object? connection = radio?.CurrentCommandConnection;
-        return () => radio != null && _IsConnected && !Disconnecting && ReferenceEquals(radio, theRadio)
+        CommandConnection? connection = radio?.CurrentCommandConnection;
+        return () => radio != null && connection?.State == CommandConnectionState.Connected && _IsConnected && !Disconnecting && ReferenceEquals(radio, theRadio)
             && ReferenceEquals(radio.CurrentCommandConnection, connection);
     }
 
