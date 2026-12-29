@@ -46,11 +46,14 @@ public sealed class NvidiaStandInTests
                 LookAgain = then => (Look ?? (t => Runtime.LookBecauseChosen(t)))(then),
                 AfterLook = then => Runtime.AfterLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
+                StandInsWhen = reason => Runtime.StandInsWhen(reason),
+                NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),
             };
             F = new NoiseFixture(nvidia: row, writer: _writer);
             F.Noise.PresetStore = new NoiseControllerTests.RoundTwoPresetStore();
             F.Pipeline.SelectionResult += (_, r) => { lock (_results) _results.Add(r); };
             F.Noise.Attach("USB");
+            Runtime.Look("the app started");    // the card was there in this run: these tests are about one that went
         }
 
         public PcDenoiseSlot Slot => F.Pipeline.NeuralSlot;
@@ -230,9 +233,9 @@ public sealed class NvidiaStandInTests
         }
     }
 
-    /// <summary>The card was already away when JJ Flexible put the saved choice back: nobody pressed anything.</summary>
+    /// <summary>The card had gone when JJ Flexible put the saved choice back: nobody pressed anything.</summary>
     [Fact]
-    public void A_saved_choice_whose_card_is_away_at_the_start_gets_its_stand_in_once_however_often_the_mode_changes()
+    public void A_saved_choice_whose_card_is_away_when_it_is_put_back_gets_its_stand_in_once_however_often_the_mode_changes()
     {
         using var r = new Rig();
         r.TakeTheCardOut();
@@ -409,7 +412,7 @@ public sealed class NvidiaStandInTests
         Assert.Equal("", r.Slot.StandInEngineId);
         Assert.False(Assert.Single(r.Results, x => x.SlotStopped).Processing);
         foreach (var other in Enum.GetValues<Unavailability>())
-            Assert.Equal(other is Unavailability.CardLost or Unavailability.NoSupportedGpu, NvidiaRuntime.StandInsWhen(other) != null);
+            Assert.Equal(other is Unavailability.CardLost or Unavailability.NoSupportedGpu or Unavailability.GpuTooOld, r.Runtime.StandInsWhen(other) != null);
     }
 
     /// <summary>The card is taken out and its engine has noticed nothing: Windows' word is enough.</summary>

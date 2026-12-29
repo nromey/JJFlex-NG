@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -8,11 +9,30 @@ using System.Threading.Tasks;
 
 namespace JJFlexWpf
 {
-    /// <summary>One display adapter Windows lists: its PCI vendor and the driver's Windows version, or null when Windows did not say.</summary>
-    internal readonly record struct DisplayAdapter(string InstanceId, string? DriverVersion)
+    /// <summary>One display adapter Windows lists: its PCI vendor and device, the driver's Windows version, or null when Windows did not say, and whether it is switched off in Device Manager.</summary>
+    internal readonly record struct DisplayAdapter(string InstanceId, string? DriverVersion, bool SwitchedOff = false)
     {
         /// <summary>Whether this is an NVIDIA adapter, by the PCI vendor in its Windows instance id.</summary>
         public bool IsNvidia => InstanceId.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// An NVIDIA card known, by the PCI device number in its instance id, to
+        /// have no Tensor Cores, which the runtime needs: everything before Volta,
+        /// and the two chips of the GTX 16 family (TU117 and TU116). The numbers are
+        /// those of the public PCI ID list, version 2026.12.27. Any other number is
+        /// not known to be too old, and only the runtime can say so.
+        /// </summary>
+        public bool KnownTooOld
+        {
+            get
+            {
+                const string mark = "DEV_";
+                int at = IsNvidia ? InstanceId.IndexOf(mark, StringComparison.OrdinalIgnoreCase) : -1;
+                return at >= 0 && at + mark.Length + 4 <= InstanceId.Length
+                    && int.TryParse(InstanceId.AsSpan(at + mark.Length, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int device)
+                    && device is < 0x1D80 or >= 0x1F80 and < 0x2000 or >= 0x2180 and < 0x2200;
+            }
+        }
     }
 
     /// <summary>
@@ -23,7 +43,7 @@ namespace JJFlexWpf
     /// </summary>
     internal interface INvidiaEnvironment
     {
-        /// <summary>The display adapters Windows can use now, or null when it could not be asked. Null is never "no card".</summary>
+        /// <summary>The display adapters in the computer now, those switched off in Device Manager among them, or null when Windows could not be asked. Null is never "no card".</summary>
         IReadOnlyList<DisplayAdapter>? DisplayAdapters();
 
         /// <summary>An environment variable as this process sees it, or as the registry holds it for the machine or the user.</summary>
@@ -68,9 +88,16 @@ namespace JJFlexWpf
     /// <para>
     /// <b>The first reason that matches wins</b>, in the order an operator would
     /// have to put them right: a card, one that answers, one new enough, its
-    /// driver, the runtime, its version, its model. Two of those cannot be seen
-    /// by looking: that a card stopped answering, and that it is too old, are
-    /// known only from an engine that tried (<see cref="NoteFailure"/>).
+    /// driver, the runtime, its version, its model. That a card stopped answering
+    /// is known only from an engine that tried (<see cref="NoteFailure"/>), and so
+    /// is that one is too old whose number does not say so
+    /// (<see cref="DisplayAdapter.KnownTooOld"/>).
+    /// </para>
+    /// <para>
+    /// <b>No card and a card that went are two things</b> (ruled 2026-12-28):
+    /// <see cref="NotOnThisComputer"/> is the first, and the engine is then
+    /// unavailable; <see cref="StandInsWhen"/> is the second, and another runs in
+    /// its place.
     /// </para>
     /// <para>
     /// <b>"Could not tell" is never "not there".</b> What Windows does not answer
@@ -136,6 +163,7 @@ namespace JJFlexWpf
         /// The catalog's probe: the last answer, at once. With nothing known yet
         /// it starts the first look and answers None, because not knowing is not
         /// a reason; whoever then tries is told the true one.
+        /// <see cref="ReasonChanged"/> says when the answer is another.
         /// </summary>
         public Unavailability Probe()
         {
@@ -155,14 +183,20 @@ namespace JJFlexWpf
         /// again may put right is forgotten at once, so the engine about to be
         /// built really tries; then it looks again on another thread and calls
         /// <paramref name="then"/>, once, on another thread too: when it has looked,
-        /// or when that has taken too long (<see cref="Overdue"/>). A card known to
-        /// be too old stays so until the adapters change.
+        /// or when that has taken too long (<see cref="Overdue"/>). A card the runtime
+        /// has refused stays refused until the adapters change, or a row would be
+        /// available again at every press. With no <paramref name="then"/> it is a slot
+        /// that asks, because they have.
         /// </summary>
         public void LookBecauseChosen(Action? then)
         {
             Interlocked.Exchange(ref _lookedOrLooking, 1);
             lock (_state)
-                if (_failure is { Reason: not Unavailability.GpuTooOld }) { _failure = null; _asOf = ++_number; }
+                if (_failure is { Reason: not Unavailability.GpuTooOld } failure && (failure.Reason != Unavailability.NoSupportedGpu || _ran || then == null))
+                {
+                    _failure = null;
+                    _asOf = ++_number;
+                }
             var look = Begin("the engine was chosen");
             _ = Task.WhenAny(look.Answer, Task.Delay(LookWait)).ContinueWith(_ =>
             {
@@ -184,6 +218,7 @@ namespace JJFlexWpf
                 _failure = new Failure(reason, detail, null);
                 _last = new NvidiaAnswer(reason, null, detail);
                 _asOf = ++_number;
+                if (reason == Unavailability.GpuTooOld) _fitted = false; // it was thought to fit, and does not
             }
             Volatile.Write(ref _noted, Begin("the engine failed").Answer);
         }
@@ -193,6 +228,7 @@ namespace JJFlexWpf
         {
             lock (_state)
             {
+                _ran = true;
                 if (_failure == null) return;
                 _failure = null;
                 _last = new NvidiaAnswer(Unavailability.None, null, "an engine runs");
@@ -201,12 +237,49 @@ namespace JJFlexWpf
             Begin("the engine is running");
         }
 
-        // ── The adapters come and go ──
+        // ── A card that went, and no card that fits at all ──
 
-        /// <summary>The engines that stand in, best first, while the card is gone or has stopped answering; null for any other reason, which the operator puts right.</summary>
-        public static IReadOnlyList<string>? StandInsWhen(Unavailability reason) =>
-            reason is Unavailability.NoSupportedGpu or Unavailability.CardLost ? s_standIns : null;
+        /// <summary>In this run of the app: an engine ran; a card not known to be too old was seen; and one was listed, and not switched off, at the last look.</summary>
+        private bool _ran, _fitted, _listed;
+
+        /// <summary>The two reasons that are about which card there is.</summary>
+        private static bool IsRefusal(Unavailability reason) => reason is Unavailability.NoSupportedGpu or Unavailability.GpuTooOld;
+
+        /// <summary>
+        /// A card that fits was here in this run and is not now, or there is one
+        /// that is switched off. While one is still listed that has never run, the
+        /// runtime's refusal is about that one, and nothing went.
+        /// </summary>
+        private bool Went { get { lock (_state) return _ran || (_fitted && !_listed); } }
+
+        /// <summary>
+        /// This computer cannot run it, and there is nothing the operator can put
+        /// right while it stands: no NVIDIA card, or one that is too old, and no
+        /// better one seen since the app started. An arriving card changes the answer.
+        /// </summary>
+        public bool NotOnThisComputer(Unavailability reason) => IsRefusal(reason) && !Went;
+
+        /// <summary>The engines that stand in, best first, while the card is gone or has stopped answering; null for any other reason, which the operator puts right, and on a computer that never had one.</summary>
+        public IReadOnlyList<string>? StandInsWhen(Unavailability reason) =>
+            reason == Unavailability.CardLost || (IsRefusal(reason) && Went) ? s_standIns : null;
         private static readonly string[] s_standIns = { "deepfilternet3", "rnnoise" };
+
+        /// <summary>What <see cref="Probe"/> answers has changed since this was last called, for a surface that shows it all the time. Called on the thread that looked.</summary>
+        public event Action? ReasonChanged;
+        private Unavailability _toldReason;
+
+        private void TellReasonChanged()
+        {
+            lock (_state)
+            {
+                if (_last is not { } last || last.Reason == _toldReason) return;
+                _toldReason = last.Reason;
+            }
+            try { ReasonChanged?.Invoke(); }
+            catch (Exception ex) { Trace.WriteLine("NvidiaRuntime: that the reason changed could not be passed on: " + ex); }
+        }
+
+        // ── The adapters come and go ──
 
         /// <summary>How long the adapters must have been quiet before they are looked at: one card coming back is several events, and its driver starts among them.</summary>
         internal TimeSpan AdapterSettle { get; init; } = TimeSpan.FromSeconds(3);
@@ -307,13 +380,15 @@ namespace JJFlexWpf
                 _asOf = number;
             }
             Trace.WriteLine("NvidiaRuntime: a look at the computer has not ended, and is left alone");
+            TellReasonChanged();
             return answer;
         }
 
         private NvidiaAnswer Inspect(long number, Failure? failure, string why)
         {
             EnsureWatching(); // before the adapters are read, so no change falls between
-            var adapters = SafeAdapters();
+            var all = SafeAdapters();
+            var adapters = all?.Where(a => !a.SwitchedOff).ToList();
             string listed = Signature(adapters);
             // The first look after a failure: these are the adapters it is about. A later one: they have changed, and it is over.
             var now = failure == null ? null
@@ -330,10 +405,20 @@ namespace JJFlexWpf
                     _failure = now;
                     _last = answer;
                     _asOf = number;
+                    if (all != null)
+                    {
+                        _listed = adapters!.Any(MayFit);
+                        // One that is switched off counts: the operator can switch it on.
+                        // One the runtime refuses while Windows lists it never fitted; when
+                        // Windows lists none, it was refused because it had just gone.
+                        if (now is not { } known || !IsRefusal(known.Reason)) _fitted |= all.Any(MayFit);
+                        else if (_listed) _fitted = false;
+                    }
                     changed = _traced != answer;
                     _traced = answer;
                 }
             }
+            TellReasonChanged();
             // Something newer is known, and it stands. When that is that an engine
             // runs, this one's asker still has to be told where the runtime is.
             if (newer is { Reason: Unavailability.None, Folder: null })
@@ -360,6 +445,8 @@ namespace JJFlexWpf
             catch (Exception ex) { Trace.WriteLine("NvidiaRuntime: Windows' display adapters could not be read: " + ex.Message); return null; }
         }
 
+        private static bool MayFit(DisplayAdapter a) => a.IsNvidia && !a.KnownTooOld;
+
         private static string Signature(IReadOnlyList<DisplayAdapter>? adapters) => adapters == null ? "?"
             : string.Join("|", adapters.Where(a => a.IsNvidia).Select(a => a.InstanceId + "=" + a.DriverVersion).OrderBy(s => s, StringComparer.OrdinalIgnoreCase));
 
@@ -372,6 +459,7 @@ namespace JJFlexWpf
             NvidiaAnswer Is(Unavailability reason, string detail) => new(reason, folder, detail);
 
             if (cards is { Count: 0 }) return Is(Unavailability.NoSupportedGpu, "Windows lists no NVIDIA display adapter it can use");
+            if (cards != null && cards.All(c => c.KnownTooOld)) return Is(Unavailability.GpuTooOld, "every NVIDIA display adapter Windows lists is older than the runtime needs");
             if (failure is { Reason: Unavailability.CardLost or Unavailability.GpuTooOld }) return Is(failure.Reason, failure.Detail);
 
             // Every NVIDIA card runs on the one installed driver, so the newest
@@ -379,6 +467,9 @@ namespace JJFlexWpf
             // or that does not read as one of NVIDIA's, is passed over.
             int? driver = cards?.Max(c => DriverNumber(c.DriverVersion));
             if (driver is int d && d < LeastDriver) return Is(Unavailability.DriverTooOld, "driver " + DriverText(d) + ", older than " + DriverText(LeastDriver));
+
+            // The runtime finds no card it can use: nothing on NVIDIA's page mends that.
+            if (failure is { Reason: Unavailability.NoSupportedGpu }) return Is(failure.Reason, failure.Detail);
 
             string found = "driver " + (driver is int known ? DriverText(known) : "not known");
             folder = FindFolder();

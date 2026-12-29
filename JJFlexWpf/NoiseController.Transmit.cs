@@ -333,7 +333,7 @@ namespace JJFlexWpf
         /// <summary>Point the cursor at an engine in a direction (an operator's action, now).</summary>
         private void Point(string? id, DenoiseDirection direction)
         {
-            if (NotInThisVersion(id)) return;   // never the cursor, and its direction is not taken either (bench round 2)
+            if (NeverTheCursor(id)) return;   // never the cursor, and its direction is not taken either (bench round 2)
             Current = id;
             _currentDirection = direction;
         }
@@ -341,7 +341,7 @@ namespace JJFlexWpf
         /// <summary>Point the cursor from work scheduled at <paramref name="epoch"/>, only if nothing has moved the cursor's ownership since.</summary>
         private void PointLater(string id, DenoiseDirection direction, long epoch)
         {
-            if (epoch != _cursorEpoch || NotInThisVersion(id)) return;
+            if (epoch != _cursorEpoch || NeverTheCursor(id)) return;
             Point(id, direction);
             CurrentLeverIndex = 0;
         }
@@ -427,8 +427,7 @@ namespace JJFlexWpf
             if (e == null) return id;
             string? marker = e.Factory == null ? Lexicon.Get("audio.noise_surface.marker.not_in_version")
                 : TransmitAvailability(e) is var reason && reason != Unavailability.None ? Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)) : null;
-            string name = NameOf(id);
-            return string.IsNullOrEmpty(marker) ? name : name + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(NameOf(id), marker);
         }
 
         /// <summary>Whether an engine can run on transmit, judged on the model its TRANSMIT slot holds (an RNNoise model is per direction).</summary>
@@ -470,7 +469,7 @@ namespace JJFlexWpf
             // An engine this version cannot run is refused and never becomes the
             // arrows' engine (bench round, item 9): its levers and favourite would
             // then act on something that is not there.
-            if (e.Factory != null) { Point(id, DenoiseDirection.Transmit); CurrentLeverIndex = 0; }
+            if (!NeverTheCursor(id)) { Point(id, DenoiseDirection.Transmit); CurrentLeverIndex = 0; }
             if (TransmitIsOn(id)) TxTurnOff(e, source, speak: true);
             else TxTurnOn(e, source, speak: true, model: null, out _, mayOffer: true);
         }
@@ -554,12 +553,12 @@ namespace JJFlexWpf
         /// <paramref name="timing"/> what the chain answered (repair round 1,
         /// item 4: a caller that speaks for itself aggregates this, never the
         /// key state). An engine that cannot run is still chosen, as an intent,
-        /// and says why.
+        /// and says why; one this computer cannot run at all is refused.
         /// </summary>
         private string? TxTurnOn(DenoiseEngineEntry e, string source, bool speak, string? model, out TxChangeResult timing, bool mayOffer = false)
         {
             timing = TxChangeResult.Now;
-            if (_txChain() is not { } chain) return null;
+            if (_txChain() is not { } chain || RefuseNotHere(e, DenoiseDirection.Transmit, speak)) return null;
             var family = e.Family!.Value;
             CancelTransmitSettle(family);
             if (e.Factory == null)
@@ -686,6 +685,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.not_in_version", ("engine", TxName(id))), SpeechSubject.TransmitNoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             // Off: kept for when the slot turns on. Said only when it waits (item 4).
             SayAtUnkey(chain.ChooseEngine(family, id));
         }
@@ -867,6 +867,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.tx.receive_only", ("engine", NameOf(id))), SpeechSubject.TransmitNoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             Point(id, DenoiseDirection.Transmit);
             var slot = chain.SlotFor(id)!;
             var changes = new List<NoiseJournalChange>();
@@ -1050,6 +1051,8 @@ namespace JJFlexWpf
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
+            // Refused before the one stepped from is touched; the next press moves on.
+            if (RefuseNotHere(e, DenoiseDirection.Transmit)) return;
             Point(e.Id, DenoiseDirection.Transmit); CurrentLeverIndex = 0;
             if (e.Factory == null)
             {

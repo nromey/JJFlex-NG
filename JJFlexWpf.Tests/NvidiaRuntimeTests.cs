@@ -69,6 +69,160 @@ public sealed class NvidiaRuntimeTests
         Assert.True(looked.Wait(10_000));
     }
 
+    // ── No card that fits, and a card that went (ruled 2026-12-28) ──
+
+    private const string OldCard = @"PCI\VEN_10DE&DEV_1C03&SUBSYS_00000000&REV_A1\4&0&0&0008";
+    private static DisplayAdapter Fits(bool switchedOff = false) => new(PretendNvidiaEnvironment.Card, PretendNvidiaEnvironment.GoodDriver, switchedOff);
+
+    [Theory]
+    [InlineData("0040", true)]
+    [InlineData("1C03", true)]    // GTX 10
+    [InlineData("1D7F", true)]
+    [InlineData("1D81", false)]   // Volta, the first with Tensor Cores
+    [InlineData("1E02", false)]   // the first RTX
+    [InlineData("1F06", false)]
+    [InlineData("1F82", true)]    // GTX 16
+    [InlineData("1f82", true)]
+    [InlineData("2182", true)]    // GTX 16
+    [InlineData("2204", false)]
+    [InlineData("2684", false)]
+    [InlineData("FFFF", false)]   // not known to anybody yet
+    [InlineData("", false)]
+    [InlineData("1C", false)]
+    public void Only_a_device_number_known_to_be_too_old_reads_so(string device, bool old)
+    {
+        Assert.Equal(old, new DisplayAdapter(@"PCI\VEN_10DE&DEV_" + device, null).KnownTooOld);
+        Assert.False(new DisplayAdapter(@"PCI\VEN_8086&DEV_" + device, null).KnownTooOld);
+    }
+
+    [Fact]
+    public void A_card_known_to_be_too_old_is_said_before_a_driver_or_a_runtime_that_would_not_help()
+    {
+        var e = new PretendNvidiaEnvironment { Adapters = new() { new(OldCard, "31.0.15.0001") } };
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.GpuTooOld, Reason(r));
+        Assert.True(r.NotOnThisComputer(r.Probe()));
+        // With one beside it that may fit, it is that one's driver and runtime.
+        e.Adapters.Add(new(PretendNvidiaEnvironment.Card, PretendNvidiaEnvironment.GoodDriver));
+        Assert.Equal(Unavailability.RuntimeMissing, Reason(r));
+        Assert.False(r.NotOnThisComputer(r.Probe()));
+    }
+
+    /// <summary>What was listed at the start, what is listed now, whether an engine ran in between, and whether that is a card that went.</summary>
+    [Theory]
+    [InlineData("none", "none", false, false)]
+    [InlineData("none", "old", false, false)]
+    [InlineData("old", "old", false, false)]
+    [InlineData("old", "none", false, false)]
+    [InlineData("fits", "none", false, true)]
+    [InlineData("fits", "old", false, true)]
+    [InlineData("fits", "none", true, true)]
+    [InlineData("fits", "old", true, true)]
+    [InlineData("off", "off", false, true)]     // the operator can switch it on
+    [InlineData("off", "none", false, true)]
+    [InlineData("fits", "off", false, true)]
+    [InlineData("not told", "none", false, false)]
+    [InlineData("not told", "none", true, true)]
+    public void A_card_that_was_here_in_this_run_and_went_is_not_a_computer_that_never_had_one(string start, string now, bool ran, bool went)
+    {
+        static System.Collections.Generic.List<DisplayAdapter>? List(string what) => what switch
+        {
+            "none" => new() { new(PretendNvidiaEnvironment.OtherAdapter, null) },
+            "old" => new() { new(OldCard, null) },
+            "fits" => new() { Fits() },
+            "off" => new() { Fits(switchedOff: true) },
+            _ => null,
+        };
+        var e = PretendNvidiaEnvironment.Ready();
+        e.Adapters = List(start);
+        var r = new NvidiaRuntime(e);
+        r.Look("test");
+        if (ran) r.NoteRunning();
+        e.Adapters = List(now);
+        var reason = Reason(r);
+        Assert.Equal(now == "old" ? Unavailability.GpuTooOld : Unavailability.NoSupportedGpu, reason);
+        Assert.Equal(!went, r.NotOnThisComputer(reason));
+        Assert.Equal(went, r.StandInsWhen(reason) != null);
+        // These two do not turn on it: a card that stops answering was there, and what the operator can mend is his.
+        Assert.NotNull(r.StandInsWhen(Unavailability.CardLost));
+        Assert.All(Enum.GetValues<Unavailability>().Where(x => x is not (Unavailability.NoSupportedGpu or Unavailability.GpuTooOld)), x => Assert.False(r.NotOnThisComputer(x)));
+        Assert.All(Enum.GetValues<Unavailability>().Where(x => x is not (Unavailability.NoSupportedGpu or Unavailability.GpuTooOld or Unavailability.CardLost)), x => Assert.Null(r.StandInsWhen(x)));
+    }
+
+    /// <summary>A card nobody knows to be too old, which the runtime refuses: from then on this computer cannot run it, whatever else is missing, and a press does not undo that. Another card does.</summary>
+    [Theory]
+    [InlineData(Unavailability.GpuTooOld)]
+    [InlineData(Unavailability.NoSupportedGpu)]
+    public void What_the_runtime_refuses_stays_refused_until_the_adapters_change(Unavailability refusal)
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        Assert.Equal(Unavailability.None, Reason(r));
+        Assert.Equal(refusal, Failed(r, refusal, "refused"));
+        Assert.True(r.NotOnThisComputer(refusal));
+        Assert.Null(r.StandInsWhen(refusal));
+        AskedAgain(r);
+        Assert.Equal(refusal, r.Probe());
+        e.Files.Clear();                                    // and nothing on NVIDIA's page mends it
+        Assert.Equal(refusal, Reason(r));
+        Assert.True(r.NotOnThisComputer(r.Probe()));
+        // It is taken out: nothing that fitted went with it.
+        e.Adapters = new();
+        Assert.True(r.NotOnThisComputer(Reason(r)));
+        e.Install();
+        e.Adapters = new() { new(PretendNvidiaEnvironment.Card + "9", PretendNvidiaEnvironment.GoodDriver) };
+        Assert.Equal(Unavailability.None, Reason(r));
+    }
+
+    /// <summary>The runtime found no card because it had that moment been pulled out: it is a card that went.</summary>
+    [Fact]
+    public void A_card_pulled_out_just_before_the_runtime_looked_for_it_went()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        r.Look("test");
+        e.Adapters = new();
+        Assert.Equal(Unavailability.NoSupportedGpu, Failed(r, Unavailability.NoSupportedGpu, "refused"));
+        Assert.False(r.NotOnThisComputer(r.Probe()));
+        Assert.NotNull(r.StandInsWhen(r.Probe()));
+    }
+
+    [Fact]
+    public void A_refusal_after_it_has_run_is_a_card_that_went()
+    {
+        var r = new NvidiaRuntime(PretendNvidiaEnvironment.Ready());
+        r.Look("test");
+        r.NoteRunning();
+        Assert.Equal(Unavailability.NoSupportedGpu, Failed(r, Unavailability.NoSupportedGpu, "refused"));
+        Assert.False(r.NotOnThisComputer(r.Probe()));
+        Assert.NotNull(r.StandInsWhen(r.Probe()));
+        AskedAgain(r);                                      // and a press gives it another chance, as before
+        Assert.Equal(Unavailability.None, r.Probe());
+    }
+
+    [Fact]
+    public void A_surface_that_shows_the_reason_is_told_when_it_changes_and_not_otherwise()
+    {
+        var e = PretendNvidiaEnvironment.Ready();
+        var r = new NvidiaRuntime(e);
+        var told = new System.Collections.Generic.List<Unavailability>();
+        r.ReasonChanged += () => { lock (told) told.Add(r.Probe()); };
+        r.Look("test");
+        r.Look("test");
+        Assert.Empty(told);
+        var card = e.Adapters!;
+        e.Adapters = new();
+        r.Look("test");
+        r.Look("test");
+        Assert.Equal(new[] { Unavailability.NoSupportedGpu }, told);
+        e.Adapters = card;
+        r.Look("test");
+        Assert.Equal(new[] { Unavailability.NoSupportedGpu, Unavailability.None }, told);
+        r.ReasonChanged += () => throw new InvalidOperationException("a listener that fails");
+        Failed(r, Unavailability.CardLost, "status 14");
+        Assert.Equal(Unavailability.CardLost, told[^1]);    // and one that fails stops nothing
+    }
+
     [Fact]
     public void A_card_that_is_gone_outranks_the_failure_it_caused_and_the_failure_goes_with_it()
     {

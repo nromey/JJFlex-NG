@@ -237,7 +237,7 @@ namespace JJFlexWpf
                 // favourite would act on something that is not there. An engine that
                 // is only unavailable now (no helper, a model missing) stays a valid
                 // intent and may be.
-                if (NotInThisVersion(value)) return;
+                if (NeverTheCursor(value)) return;
                 _current = value;
                 _currentDirection = DenoiseDirection.Receive;
                 // A newer cursor assignment, by any action, makes an older delayed
@@ -247,8 +247,8 @@ namespace JJFlexWpf
         }
         private string? _current;
 
-        /// <summary>A computer engine this build has no factory for (none today): refused, never a choice or the cursor.</summary>
-        private bool NotInThisVersion(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc, Factory: null };
+        /// <summary>A computer engine this build has no factory for (none today), or that this computer cannot run at all (#768): refused, never a choice or the cursor.</summary>
+        private bool NeverTheCursor(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc } e && (e.Factory == null || NotOnThisComputer(e));
 
         /// <summary>Which lever of <see cref="Current"/> the layer's arrows adjust; 0 is the primary lever.</summary>
         public int CurrentLeverIndex { get; private set; }
@@ -318,10 +318,12 @@ namespace JJFlexWpf
         /// </summary>
         public string MarkedName(string id)
         {
-            string name = NameOf(id);
-            string? marker = Marker(id);
-            return string.IsNullOrEmpty(marker) ? name : name + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(NameOf(id), Marker(id));
         }
+
+        /// <summary>A row's text and, when there is one, the marker that says why it cannot run.</summary>
+        private static string Marked(string text, string? marker) =>
+            string.IsNullOrEmpty(marker) ? text : text + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
 
         /// <summary>
         /// Whether an engine can run here, probing nothing that starts. An engine
@@ -934,7 +936,7 @@ namespace JJFlexWpf
             // An engine this version cannot run is refused and never becomes the
             // arrows' engine (Sprint 49 Track H2 bench round, item 9; the transmit
             // twin was seen at the bench, and receive had the same line).
-            if (e.Side == DenoiseSide.Radio || e.Factory != null) { Current = id; CurrentLeverIndex = 0; }
+            if (!NeverTheCursor(id)) { Current = id; CurrentLeverIndex = 0; }
             if (e.Side == DenoiseSide.Radio) { ToggleRadio(e, source); return; }
             bool on = IsOn(id);
             if (on) TurnComputerOff(e, source, speak: true);
@@ -1063,7 +1065,8 @@ namespace JJFlexWpf
         /// <summary>
         /// Turn a computer engine on in its family's slot, replacing whatever
         /// engine of that family was on there. Returns the id it replaced.
-        /// An engine that cannot run is still chosen, as an intent, and says why.
+        /// An engine that cannot run is still chosen, as an intent, and says why;
+        /// one this computer cannot run at all is refused (<see cref="RefuseNotHere"/>).
         /// <paramref name="mayOffer"/>: the operator pressed this engine's own
         /// switch, rather than reaching it by moving through a list, so what it
         /// needs may be offered (#768).
@@ -1078,6 +1081,7 @@ namespace JJFlexWpf
                 if (speak) Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return null;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Receive, speak)) return null;
             string? replaced = slot.Enabled && slot.ChosenEngineId != e.Id && slot.ChosenEngineId.Length > 0 ? slot.ChosenEngineId : null;
             RetireHelperNotice("a computer noise engine was chosen", slot: e.Family);
             if (model != null) SetModelQuietly(e, slot, model, source);
@@ -1247,7 +1251,7 @@ namespace JJFlexWpf
         /// </summary>
         public void ChooseSlotEngine(DenoiseFamily family, string id, string source)
         {
-            if (_settling.TryGetValue(family, out var pending)) { pending.Dispose(); _settling.Remove(family); }
+            CancelSettle(family, keepShown: true);
             // The cursor is pointed later only if no layer session or T has moved
             // its ownership since (Track H2 repair round 1, item 2).
             long epoch = _cursorEpoch;
@@ -1265,6 +1269,13 @@ namespace JJFlexWpf
 
         public void NoteSlotChoicePending(DenoiseFamily family, string id) => _pendingChoice[family] = id;
 
+        /// <summary>A choice still settling is not made; unless <paramref name="keepShown"/>, the field shows the slot's own again.</summary>
+        private void CancelSettle(DenoiseFamily family, bool keepShown = false)
+        {
+            if (_settling.TryGetValue(family, out var pending)) { pending.Dispose(); _settling.Remove(family); }
+            if (!keepShown) _pendingChoice.Remove(family);
+        }
+
         private void ApplySlotChoice(DenoiseFamily family, string id, string source, long epoch)
         {
             using var oneUtterance = OneUtterance();
@@ -1280,6 +1291,7 @@ namespace JJFlexWpf
                 Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return;
             }
+            if (RefuseNotHere(e, DenoiseDirection.Receive)) return;
             // Off: remembered for when it is turned on. Selecting builds, so a
             // choice is only selected once it has settled. The mode group
             // remembers it too (repair round 1, B5): a choice made with the

@@ -60,6 +60,8 @@ public sealed class NvidiaTransmitTests : IDisposable
                 LookAgain = then => Runtime.LookBecauseChosen(then),
                 AfterLook = then => Runtime.AfterLook(then),
                 TellHardware = slot => Runtime.Tell(slot),
+                StandInsWhen = reason => Runtime.StandInsWhen(reason),
+                NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),
             };
             F = new NoiseFixture(nvidia: row);
             Chain.KeySource = () => Keyed;
@@ -536,7 +538,7 @@ public sealed class NvidiaTransmitTests : IDisposable
         {
             var card = new PretendNvidiaRuntime { Delay = 100 };
             var runtime = card.Computer(out var computer);
-            if (cardAway) { computer.Adapters = computer.Adapters!.Where(a => !a.IsNvidia).ToList(); runtime.Look("the test"); }
+            if (cardAway) { runtime.Look("the test"); computer.Adapters = computer.Adapters!.Where(a => !a.IsNvidia).ToList(); runtime.Look("the test"); }
             var catalog = new DenoiseEngineCatalog(new[]
             {
                 new DenoiseEngineCatalog().Find(Id)! with
@@ -544,6 +546,7 @@ public sealed class NvidiaTransmitTests : IDisposable
                     Factory = (initial, direction) => new NvidiaNoiseEngine(runtime, initial, new NvidiaNoiseEngine.Options
                     { WaitForAnswers = true, FramesBehind = NvidiaNoiseEngine.FramesBehindIn(direction) }),
                     Probe = _ => runtime.Probe(), LookAgain = null, AfterLook = null, TellHardware = null,
+                    StandInsWhen = reason => runtime.StandInsWhen(reason),
                 },
                 new DenoiseEngineEntry(First, DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise." + First, new[] { DenoiseDirection.Transmit },
                     (_, _) => new ChainAuditionTwinTests.Fake(), _ => Unavailability.None),

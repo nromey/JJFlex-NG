@@ -136,6 +136,15 @@ namespace JJFlexWpf
         /// </summary>
         internal Func<Unavailability, IReadOnlyList<string>?>? StandInsWhen { get; init; }
 
+        /// <summary>
+        /// For the same engine (ruled 2026-12-28): whether this reason means that
+        /// this computer cannot run it at all and nothing the operator does with JJ
+        /// Flexible open would change that. Its rows then say that it is unavailable,
+        /// and asking for it says why and changes nothing. The property is null for
+        /// every other engine, whose choice is kept until it can run.
+        /// </summary>
+        internal Func<Unavailability, bool>? NotOnThisComputer { get; init; }
+
         /// <summary>For the same engine: tell this listener, for as long as it lives, when the hardware comes, goes or changes.</summary>
         internal Action<IDenoiseHardwareListener>? TellHardware { get; init; }
 
@@ -417,7 +426,8 @@ namespace JJFlexWpf
                 ReductionSetting: NvidiaNoiseEngine.StrengthSetting)
             { OfflineFactory = NvidiaOffline, LookAgain = then => NvidiaRuntime.Default.LookBecauseChosen(then),
                 AfterLook = then => NvidiaRuntime.Default.AfterLook(then),
-                StandInsWhen = NvidiaRuntime.StandInsWhen, TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot),
+                StandInsWhen = reason => NvidiaRuntime.Default.StandInsWhen(reason),
+                NotOnThisComputer = reason => NvidiaRuntime.Default.NotOnThisComputer(reason), TellHardware = offlineWait ? null : slot => NvidiaRuntime.Default.Tell(slot),
                 TellFrameCost = offlineWait ? null : nanos => TxCallbackRate.SetUnsharedFrameCost(nanos, EngineTimings.Note) };
 
             // ── Noise Blankers and Notches: the radio's ──

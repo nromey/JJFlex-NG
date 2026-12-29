@@ -545,7 +545,7 @@ namespace JJFlexWpf
             var to = list[next];
             var e = _catalog.Find(to.EngineId);
             if (e == null) return;
-            Current = e.Id; CurrentLeverIndex = 0;
+            if (!NeverTheCursor(e.Id)) { Current = e.Id; CurrentLeverIndex = 0; }
 
             // Judged on the model the favourite lands on, not the one chosen now, so a
             // favourite on a healthy model recovers from a missing one, and one on a
@@ -628,6 +628,7 @@ namespace JJFlexWpf
                 speakWhy = () => Say(L("audio.noise_surface.not_in_version", ("engine", Lexicon.Get(e.LabelKey))), SpeechSubject.NoiseUnavailable);
                 return false;
             }
+            if (NotOnThisComputer(e)) { speakWhy = () => RefuseNotHere(e, DenoiseDirection.Receive); return false; }
             var reason = SafeAvailability(e, model);
             if (reason is Unavailability.None or Unavailability.HelperNotRunning) return true; // not running yet: choosing it starts it
             speakWhy = () => SpeakUnavailable(e, reason, kept: false);

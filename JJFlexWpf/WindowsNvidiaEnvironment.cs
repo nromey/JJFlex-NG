@@ -72,9 +72,10 @@ namespace JJFlexWpf
         private static extern uint CM_Get_DevNode_PropertyW(uint node, in PropertyKey key, out uint type, [Out] byte[] buffer, ref uint size, uint flags);
 
         /// <summary>
-        /// The adapters present and not switched off in Device Manager. One
-        /// Windows reports some other trouble with stays listed: whether it works
-        /// is for the engine to find out.
+        /// The adapters present, each with whether it is switched off in Device
+        /// Manager. One Windows reports some other trouble with is listed as any
+        /// other: whether it works is for the engine to find out. One that is not
+        /// connected is not listed: it cannot be told from none.
         /// </summary>
         public IReadOnlyList<DisplayAdapter>? DisplayAdapters()
         {
@@ -85,7 +86,7 @@ namespace JJFlexWpf
                 // A device may arrive between the two calls: ask again for the new length.
                 if (CM_Get_Device_ID_ListW(DisplayClass, buffer, (uint)buffer.Length, FilterClass | FilterPresent) != Success) continue;
                 return new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                    .Where(id => !IsSwitchedOff(id)).Select(id => new DisplayAdapter(id, DriverVersion(id))).ToList();
+                    .Select(id => new DisplayAdapter(id, DriverVersion(id), IsSwitchedOff(id))).ToList();
             }
             return null;
         }

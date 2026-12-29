@@ -151,8 +151,7 @@ namespace JJFlexWpf
             if (option.Probe is not { } probe) return label;
             var reason = SafeProbe(probe, option.Name);
             if (reason == Unavailability.None) return label;
-            string marker = Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason));
-            return string.IsNullOrEmpty(marker) ? label : label + ", " + char.ToLowerInvariant(marker[0]) + marker.Substring(1);
+            return Marked(label, Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(reason)));
         }
 
         /// <summary>The option a choice lever holds now, or null.</summary>
@@ -660,7 +659,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(lever.EngineId);
-            if (e == null) return;
+            if (e == null || RefuseNotHere(e, lever.Direction)) return;
             Point(e.Id, lever.Direction);
             if (lever.Direction == DenoiseDirection.Transmit) { MoveTransmit(lever, e, source, to, direction); return; }
             if (e.Side == DenoiseSide.Radio)
@@ -973,7 +972,7 @@ namespace JJFlexWpf
             using var oneUtterance = OneUtterance();
             using var ownedRx = OwnRx(source); // the layer's own receive change, for its Escape (#1150)
             var e = _catalog.Find(id);
-            if (e == null) return;
+            if (e == null || RefuseNotHere(e, DenoiseDirection.Receive)) return;
             Current = id;
             string name = Lexicon.Get(e.LabelKey);
             if (e.Side == DenoiseSide.Radio)
@@ -1113,6 +1112,11 @@ namespace JJFlexWpf
             bool transmit = direction == DenoiseDirection.Transmit;
             if (e.Side == DenoiseSide.Radio) return ValueSubLayer.OnOffName(name, IsOn(id));
             bool selected = transmit ? TransmitIsOn(id) : IsOn(id);
+            // This computer cannot run it: that it is unavailable, chosen or not, and why (#768).
+            if (NotOnThisComputer(e))
+                return Marked(selected ? L("audio.noise_surface.tx.active.cannot_run", ("engine", name))
+                    : L("leader.help.list.name_state", ("name", name), ("state", Lexicon.Get("audio.noise_availability.unavailable"))),
+                    Lexicon.Get(DenoiseEngineCatalog.UnavailabilityKey(SafeAvailability(e))));
             if (selected)
             {
                 var running = transmit ? _txChain()?.SlotOf(e.Family!.Value) : SlotFor(e);

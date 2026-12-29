@@ -1,0 +1,438 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Radios.Speech;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #768, ruled 2026-12-28: on a computer that cannot run NVIDIA noise reduction
+/// (no NVIDIA graphics card, or one that is too old) it is unavailable, and a
+/// key that is pressed says why and changes nothing. A card that was there and
+/// went is another thing: <see cref="NvidiaStandInTests"/>.
+/// </summary>
+[Collection(NvidiaTransmitTests.CostCollection)]
+public sealed class NvidiaNotHereTests : IDisposable
+{
+    private const string Id = NvidiaRuntime.EngineId, Before = "rnnoise", StandIn = "deepfilternet3";
+    private const string OldCard = @"PCI\VEN_10DE&DEV_1C03&SUBSYS_00000000&REV_A1\4&0&0&0008";
+    private readonly long? _costWas = TxCallbackRate.HelperFrameCostP99Nanos;
+    public NvidiaNotHereTests() => NoiseReductionPerChannelTests.AssertWindowless();
+    public void Dispose() => TxCallbackRate.HelperFrameCostP99Nanos = _costWas;
+
+    public enum Card { None, TooOld, TooOldAndNothingInstalled, NoneAndNothingInstalled, Fits, FitsAndNothingInstalled, SwitchedOff }
+
+    /// <summary>The app's controller, receive pipeline and transmit chain, over the real engine and a computer the test describes.</summary>
+    private sealed class Rig : IDisposable
+    {
+        public readonly PretendNvidiaRuntime Runs = new() { Delay = 100 };
+        public readonly PretendNvidiaEnvironment Computer;
+        public readonly NvidiaRuntime Runtime;
+        public readonly NoiseFixture F;
+        public readonly List<string> Asked = new();
+        public readonly List<NoiseJournalEntry> Journal = new();
+        private readonly System.Collections.Concurrent.ConcurrentQueue<DenoiseSelectionResult> _results = new();
+        private readonly float[] _audio = new float[960], _spoken = new float[960];
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+
+        public Rig(Card card, string? on = Before)
+        {
+            Runs.Computer(out Computer);
+            Put(card);
+            Runtime = new NvidiaRuntime(Computer) { AdapterSettle = TimeSpan.FromMilliseconds(20) };
+            Runtime.Look("the test");
+            var row = new DenoiseEngineCatalog().Find(Id)! with
+            {
+                Factory = (initial, direction) => new NvidiaNoiseEngine(Runtime, initial, new NvidiaNoiseEngine.Options { WaitForAnswers = true }),
+                Probe = _ => Runtime.Probe(),
+                LookAgain = then => Runtime.LookBecauseChosen(then),
+                AfterLook = then => Runtime.AfterLook(then),
+                TellHardware = slot => Runtime.Tell(slot),
+                StandInsWhen = reason => Runtime.StandInsWhen(reason),
+                NotOnThisComputer = reason => Runtime.NotOnThisComputer(reason),
+            };
+            F = new NoiseFixture(nvidia: row);
+            F.Noise.PresetStore = new NoiseControllerTests.RoundTwoPresetStore();
+            F.Noise.PageOffer = (why, _) => { Asked.Add(why); return NvidiaPageAnswer.Declined; };
+            F.Pipeline.SelectionResult += (_, r) => _results.Enqueue(r);
+            F.Transmit.SelectionResult += _results.Enqueue;
+            F.Noise.Attach("USB");
+            if (on != null)
+            {
+                F.Noise.Toggle(on, "before");
+                F.Noise.TransmitToggle(on, "before");
+                PlayUntil(() => Rx.ProcessingEngineId == on && Tx.ProcessingEngineId == on, on + " to run");
+            }
+            F.Spoken.Clear();
+            NoiseSettingsJournal.Recorded += Note;
+        }
+
+        private void Note(NoiseJournalEntry e) { if (Environment.CurrentManagedThreadId == _thread) Journal.Add(e); }
+
+        public void Put(Card card)
+        {
+            const string other = PretendNvidiaEnvironment.OtherAdapter;
+            Computer.Adapters = new() { new(other, "31.0.101.5590") };
+            if (card is Card.TooOld or Card.TooOldAndNothingInstalled) Computer.Adapters.Add(new(OldCard, "31.0.15.0001")); // and its driver too, which mends nothing
+            if (card is Card.Fits or Card.FitsAndNothingInstalled) Computer.Adapters.Add(new(PretendNvidiaEnvironment.Card, PretendNvidiaEnvironment.GoodDriver));
+            if (card is Card.TooOldAndNothingInstalled or Card.NoneAndNothingInstalled or Card.FitsAndNothingInstalled) Computer.Files.Clear();
+        }
+
+        public PcDenoiseSlot Rx => F.Pipeline.NeuralSlot;
+        public PcDenoiseSlot Tx => F.Transmit.NeuralSlot;
+        public PcDenoiseSlot Slot(bool transmit) => transmit ? Tx : Rx;
+        public bool On(bool transmit) => transmit ? F.Transmit.WantsEnabled(DenoiseFamily.Neural) : Rx.Enabled;
+        public string Chosen(bool transmit) => transmit ? F.Transmit.ChosenEngineId(DenoiseFamily.Neural) : Rx.ChosenEngineId;
+        public string[] Said => F.Spoken.Said.Select(s => s.Text).ToArray();
+
+        public void Play(int buffers = 1)
+        {
+            for (int b = 0; b < buffers; b++)
+            {
+                Array.Fill(_audio, 0.1f);
+                Array.Fill(_spoken, 0.1f);
+                F.Pipeline.Process(_audio);
+                F.Transmit.Process(_spoken, 960, 48000, false);
+                while (_results.TryDequeue(out var r)) F.Noise.OnSelectionResult(r);
+                F.Clock.RunAll();
+            }
+        }
+        public void PlayUntil(Func<bool> done, string what) => PretendNvidiaRuntime.Until(() => { Play(); return done(); }, what);
+        public void PlayOn() { for (int i = 0; i < 25; i++) { Play(4); Thread.Sleep(5); } }
+
+        /// <summary>Windows says the adapters changed, and the look that follows has ended.</summary>
+        public void Changed()
+        {
+            int looks = Computer.Looks;
+            Computer.AdaptersChanged!();
+            PlayUntil(() => Computer.Looks > looks, "the adapters to be looked at");
+        }
+
+        public void Dispose()
+        {
+            NoiseSettingsJournal.Recorded -= Note;
+            F.Transmit.SpectralSlot.CloseAdmission();
+            Tx.CloseAdmission();
+            F.Dispose();
+        }
+    }
+
+    private static string Name(bool transmit = false)
+    {
+        string name = Lexicon.Get("audio.denoise.nvidia_afx");
+        return transmit ? Lexicon.Get("audio.noise_surface.tx.engine", ("engine", name)) : name;
+    }
+    private static bool Old(Card card) => card is Card.TooOld or Card.TooOldAndNothingInstalled;
+    private static string Marker(Card card) => Lexicon.Get(Old(card) ? "audio.denoise.unavailable.gputooold" : "audio.denoise.unavailable.nosupportedgpu");
+    private static string Why(Card card, bool transmit) =>
+        Lexicon.Get(Old(card) ? "audio.noise_surface.unavailable.gputooold" : "audio.noise_surface.unavailable.nosupportedgpu", ("engine", Name(transmit)));
+
+    // ── A press says why, and changes nothing ──
+
+    public static IEnumerable<object[]> Presses()
+    {
+        foreach (var card in new[] { Card.None, Card.TooOld, Card.TooOldAndNothingInstalled, Card.NoneAndNothingInstalled })
+            foreach (string road in new[] { "the layer's key", "the menu", "a switch set to on", "Home's list" })
+                foreach (bool transmit in new[] { false, true })
+                    yield return new object[] { card, road, transmit, true };
+        foreach (string road in new[] { "the layer's key", "Home's list", "the slot's own switch", "Home's On box" })
+            foreach (bool transmit in new[] { false, true })
+                yield return new object[] { Card.None, road, transmit, false };
+        yield return new object[] { Card.None, "the Noise Profiles window's switch", false, false };   // receive alone
+        foreach (bool transmit in new[] { false, true }) yield return new object[] { Card.TooOld, "the favourites", transmit, true };
+    }
+
+    /// <param name="card">What is wrong with this computer.</param>
+    /// <param name="road">How the engine is asked for.</param>
+    /// <param name="transmit">On transmit, or on receive.</param>
+    /// <param name="otherRuns">Another engine runs in the slot; otherwise the slot is off.</param>
+    [Theory]
+    [MemberData(nameof(Presses))]
+    public void It_says_why_and_changes_nothing(Card card, string road, bool transmit, bool otherRuns)
+    {
+        using var r = new Rig(card, otherRuns ? Before : null);
+        var noise = r.F.Noise;
+        bool saved = road is "the slot's own switch" or "Home's On box" or "the Noise Profiles window's switch";
+        if (saved)
+        {
+            // Used before here (else a first switch-on takes the mode's starting point);
+            // then chosen on another computer, and off.
+            noise.Toggle(Before, "test");
+            r.PlayUntil(() => r.Rx.ProcessingEngineId == Before, "the engine used before");
+            noise.Toggle(Before, "test");
+            r.Rx.Select(Id, out _);
+            r.F.Transmit.ChooseEngine(DenoiseFamily.Neural, Id);
+            // A receive slot tries its engine while it is off, and says why it cannot run, as for any engine.
+            r.PlayUntil(() => r.Said.Any(s => s.StartsWith(Why(card, false), StringComparison.Ordinal)), "the choice to be tried");
+            r.PlayOn();
+        }
+        if (road == "the favourites") foreach (string id in new[] { Before, Id, "nnr" }) r.F.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = id });
+        var keys = new NoiseLayerKeys(noise);
+        if (transmit && road == "the layer's key") keys.Handle(NoiseLayerKeys.DirectionKey);
+        if (transmit && road == "the favourites") noise.TransmitStep(+1, "layer");  // onto the one that runs
+        r.F.Spoken.Clear();
+        r.Journal.Clear();
+        string? current = noise.Current;
+        string chosen = r.Chosen(transmit);
+        int persisted = r.F.Persisted, built = r.F.Built.Count;
+        bool on = r.On(transmit);
+        Assert.Equal(otherRuns, on);
+        if (saved) Assert.Equal(Id, chosen);
+
+        switch (road)
+        {
+            case "the layer's key": Assert.True(keys.Handle(Keys.G | Keys.Control)); break;
+            case "the menu": if (transmit) noise.TransmitToggle(Id, "menu"); else noise.Toggle(Id, "menu"); break;
+            case "a switch set to on": if (transmit) noise.TransmitSetOn(Id, true, "home"); else noise.SetOn(Id, true, "home"); break;
+            case "the slot's own switch":
+                if (transmit) noise.TransmitSetSlotOn(DenoiseFamily.Neural, true, "home"); else noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+                break;
+            case "Home's On box":
+                if (transmit) noise.TransmitSetShownOn(DenoiseFamily.Neural, Id, true, "home"); else noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+                break;
+            case "the Noise Profiles window's switch":                      // which answers with a tone when all is well
+                noise.Quietly(() => noise.SetSlotOn(DenoiseFamily.Neural, true, "noise profiles"));
+                break;
+            case "Home's list":
+                if (transmit) { noise.TransmitNoteSlotChoicePending(DenoiseFamily.Neural, Id); noise.TransmitChooseSlotEngine(DenoiseFamily.Neural, Id, "home"); }
+                else { noise.NoteSlotChoicePending(DenoiseFamily.Neural, Id); noise.ChooseSlotEngine(DenoiseFamily.Neural, Id, "home"); }
+                r.F.Clock.RunAll();
+                break;
+            case "the favourites": if (transmit) noise.TransmitStep(+1, "layer"); else noise.Step(+1, "layer"); break;
+        }
+
+        Assert.Equal(Why(card, transmit), Assert.Single(r.Said));       // and not that the choice is kept: it was not taken
+        r.PlayOn();
+        Assert.Single(r.Said);
+        Assert.Empty(r.Asked);
+        Assert.Empty(r.Journal);
+        Assert.Equal((on, chosen, current, persisted), (r.On(transmit), r.Chosen(transmit), noise.Current, r.F.Persisted));
+        Assert.True(built == r.F.Built.Count, "built: " + string.Join(", ", r.F.Built.Skip(built)));
+        Assert.Equal("", r.Slot(transmit).StandInEngineId);
+        if (otherRuns) Assert.Equal(Before, r.Slot(transmit).ProcessingEngineId);
+        // What Home shows is what the slot holds.
+        Assert.Equal(chosen, transmit ? noise.TransmitSlotEngine(DenoiseFamily.Neural) : noise.SlotEngine(DenoiseFamily.Neural));
+
+        if (road != "the favourites") return;
+        r.F.Spoken.Clear();
+        if (transmit) noise.TransmitStep(+1, "layer"); else noise.Step(+1, "layer");
+        Assert.Equal("nnr", r.Chosen(transmit));                        // the next press goes on past it
+    }
+
+    /// <summary>Home's list was still settling when its On box was pressed: refused once, not again when the list settles.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_press_on_what_the_list_still_shows_is_answered_once(bool transmit)
+    {
+        using var r = new Rig(Card.None);
+        var noise = r.F.Noise;
+        if (transmit)
+        {
+            noise.TransmitNoteSlotChoicePending(DenoiseFamily.Neural, Id);
+            noise.TransmitChooseSlotEngine(DenoiseFamily.Neural, Id, "home");
+            noise.TransmitSetShownOn(DenoiseFamily.Neural, Id, true, "home");
+        }
+        else
+        {
+            noise.NoteSlotChoicePending(DenoiseFamily.Neural, Id);
+            noise.ChooseSlotEngine(DenoiseFamily.Neural, Id, "home");
+            noise.SetOn(Id, true, "home");
+        }
+        r.PlayOn();
+        Assert.Equal(Why(Card.None, transmit), Assert.Single(r.Said));
+        Assert.Equal(Before, transmit ? noise.TransmitSlotEngine(DenoiseFamily.Neural) : noise.SlotEngine(DenoiseFamily.Neural));
+    }
+
+    /// <summary>Its own controls say the same: the menu's rows for its strength, Home's fields, and Return to defaults.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Its_controls_say_why_and_change_nothing(bool transmit)
+    {
+        using var r = new Rig(Card.TooOld);
+        var noise = r.F.Noise;
+        var lever = noise.Levers(Id, includeAdvanced: false, transmit ? DenoiseDirection.Transmit : DenoiseDirection.Receive)[0];
+        var slot = r.Slot(transmit);
+        slot.TrySetSetting(Id, NvidiaNoiseEngine.StrengthSetting, new EngineSettingValue(0.5));
+        var was = slot.GetSetting(Id, NvidiaNoiseEngine.StrengthSetting);
+        string? current = noise.Current;
+        r.Journal.Clear();
+        noise.Adjust(lever, -1, "menu");
+        noise.Set(lever, 10, null, "home");
+        if (transmit) noise.TransmitReturnToDefaults(Id, "menu"); else noise.ReturnToDefaults(Id, "menu");
+        Assert.Equal(Enumerable.Repeat(Why(Card.TooOld, transmit), 3), r.Said);
+        Assert.Equal(was, slot.GetSetting(Id, NvidiaNoiseEngine.StrengthSetting));
+        Assert.Equal(current, noise.Current);
+        Assert.Empty(r.Journal);
+    }
+
+    // ── In a list it is there, and says that it is unavailable and why ──
+
+    [Theory]
+    [InlineData(Card.None)]
+    [InlineData(Card.TooOldAndNothingInstalled)]
+    public void Every_list_has_it_and_says_that_it_is_unavailable_and_why(Card card)
+    {
+        using var r = new Rig(card);
+        var noise = r.F.Noise;
+        string marker = Marker(card);
+        Assert.Contains(noise.Engines(DenoiseGroup.NoiseReduction), e => e.Id == Id);
+        Assert.Contains(noise.TransmitEngines(DenoiseFamily.Neural), e => e.Id == Id);
+        foreach (string row in new[] { noise.MarkedName(Id), noise.TransmitMarkedName(Id) })
+        {
+            Assert.StartsWith(Name() + ", ", row);
+            Assert.EndsWith(marker, row, StringComparison.OrdinalIgnoreCase);
+        }
+        // The layer's own list, which says a state where the others give a name.
+        foreach (var direction in new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit })
+        {
+            string row = noise.EngineRowText(Id, direction)!;
+            Assert.StartsWith(Name(), row);
+            Assert.Contains(Lexicon.Get("audio.noise_availability.unavailable"), row, StringComparison.Ordinal);
+            Assert.EndsWith(marker, row, StringComparison.OrdinalIgnoreCase);
+            // The control: an engine that can run says whether it is selected.
+            Assert.DoesNotContain(Lexicon.Get("audio.noise_availability.unavailable"), noise.EngineRowText("nnr", direction)!, StringComparison.Ordinal);
+        }
+        Assert.Contains(noise.ComputerAvailabilityLines(), l => l.Contains(Lexicon.Get(Old(card) ? "audio.noise_availability.reason.gputooold" : "audio.noise_availability.reason.nosupportedgpu"), StringComparison.Ordinal));
+    }
+
+    // ── A choice that is already saved ──
+
+    /// <summary>As for any other engine that cannot run: it stays chosen, it is said why nothing runs, and nothing takes its place.</summary>
+    [Theory]
+    [InlineData(Card.None, false)]
+    [InlineData(Card.TooOldAndNothingInstalled, false)]
+    [InlineData(Card.None, true)]
+    public void A_saved_choice_stays_and_says_why_and_nothing_takes_its_place(Card card, bool transmit)
+    {
+        using var r = new Rig(card);
+        var noise = r.F.Noise;
+        var preset = new AudioChainPreset("from another computer");
+        if (transmit) preset.TransmitNoise = new TxNoiseSetup { Neural = new TxNoiseSlotSetup { EngineId = Id, Enabled = true } };
+        else preset.ReceiveNoise = new ReceiveNoisePresetSection { Neural = new NoisePresetSlot { EngineId = Id, On = true } };
+        var store = noise.PresetStore!.Load();
+        store.NoisePresets.Add(preset);
+        if (transmit) noise.TransmitToggle(Id, "test"); else noise.Toggle(Id, "test");  // refused, which is not an answer to what comes later
+        for (int time = 0; time < 2; time++)
+        {
+            if (time > 0) { r.F.Noise.Toggle(Before, "test"); r.F.Noise.TransmitToggle(Before, "test"); r.PlayUntil(() => r.Slot(transmit).ProcessingEngineId == Before, "the other engine"); }
+            r.F.Spoken.Clear();
+            noise.ApplyPreset(preset.Name, "test", transmit ? DenoiseDirection.Transmit : DenoiseDirection.Receive);
+            string reason = Why(card, transmit);
+            r.PlayUntil(() => r.Said.Any(s => s.StartsWith(reason, StringComparison.Ordinal)), "the reason to be said");
+            r.PlayOn();
+            Assert.Single(r.Said, s => s.StartsWith(reason, StringComparison.Ordinal));
+            Assert.Equal((true, Id), (r.On(transmit), r.Chosen(transmit)));
+            Assert.Equal("", r.Slot(transmit).StandInEngineId);
+            Assert.DoesNotContain(StandIn, r.F.Built);
+            Assert.Empty(r.Asked);
+        }
+        // Its key turns it off, and then it is refused as any press is.
+        r.F.Spoken.Clear();
+        if (transmit) noise.TransmitToggle(Id, "test"); else noise.Toggle(Id, "test");
+        Assert.False(r.On(transmit));
+        Assert.Equal(Lexicon.Get("audio.noise_surface.off", ("engine", Name(transmit))), Assert.Single(r.Said));
+        if (transmit) noise.TransmitToggle(Id, "test"); else noise.Toggle(Id, "test");
+        Assert.False(r.On(transmit));
+        Assert.Equal(Why(card, transmit), r.Said[1]);
+    }
+
+    // ── What the operator can put right is not this ──
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void With_a_card_that_fits_it_is_chosen_and_explained_and_the_page_is_offered(bool transmit, bool oldDriver)
+    {
+        using var r = new Rig(Card.FitsAndNothingInstalled);
+        if (oldDriver) { r.Computer.Adapters = new() { new(PretendNvidiaEnvironment.Card, "31.0.15.0001") }; r.Runtime.Look("the test"); }
+        if (transmit) r.F.Noise.TransmitToggle(Id, "test"); else r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Asked.Count > 0, "the page to be offered");
+        r.PlayOn();
+        Assert.StartsWith(Lexicon.Get(oldDriver ? "audio.noise_surface.unavailable.drivertooold" : "audio.noise_surface.unavailable.runtimemissing", ("engine", Name(transmit))), Assert.Single(r.Asked));
+        Assert.Equal((true, Id), (r.On(transmit), r.Chosen(transmit)));
+        Assert.Equal("", r.Slot(transmit).StandInEngineId);
+    }
+
+    // ── A card that went, and one that arrives ──
+
+    /// <summary>It was seen in this run and never used: once it is gone a press is taken, and the stand-in runs.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_card_that_was_seen_and_went_gives_the_stand_in_and_is_not_refused(bool transmit)
+    {
+        using var r = new Rig(Card.Fits);
+        r.Put(Card.None);
+        r.Changed();
+        r.PlayUntil(() => r.Runtime.Probe() == Unavailability.NoSupportedGpu, "the card to be gone");
+        if (transmit) r.F.Noise.TransmitToggle(Id, "test"); else r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Slot(transmit).StandInEngineId == StandIn, "the stand-in");
+        Assert.Equal((true, Id), (r.On(transmit), r.Chosen(transmit)));
+        r.Put(Card.Fits);
+        r.Changed();
+        r.PlayUntil(() => r.Slot(transmit).ProcessingEngineId == Id, "the engine itself");
+    }
+
+    /// <summary>The same with an old card left in the computer: what is found is another reason, and it is still the card that went.</summary>
+    [Fact]
+    public void A_card_that_went_and_left_an_old_one_gives_the_stand_in()
+    {
+        using var r = new Rig(Card.Fits);
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Rx.ProcessingEngineId == Id, "the engine");
+        r.Put(Card.TooOld);
+        r.Changed();
+        r.PlayUntil(() => r.Rx.StandInEngineId == StandIn, "the stand-in");
+        Assert.Equal(Unavailability.GpuTooOld, r.Runtime.Probe());
+        r.F.Noise.Toggle(Id, "test");
+        r.F.Spoken.Clear();
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Rx.StandInEngineId == StandIn, "the stand-in again");
+        Assert.Equal((true, Id), (r.On(false), r.Chosen(false)));
+    }
+
+    /// <summary>No card at the start, and one arrives: the rows are available without a restart, and a choice that was saved runs.</summary>
+    [Theory]
+    [InlineData(Card.None, false)]
+    [InlineData(Card.None, true)]
+    [InlineData(Card.TooOld, false)]
+    public void A_card_that_arrives_makes_it_available_and_a_saved_choice_runs(Card card, bool transmit)
+    {
+        using var r = new Rig(card);
+        if (transmit) { r.F.Transmit.ChooseEngine(DenoiseFamily.Neural, Id); r.F.Transmit.SetEnabled(DenoiseFamily.Neural, true); }
+        else { r.Rx.Select(Id, out _); r.Rx.Enabled = true; }
+        r.PlayOn();
+        Assert.NotEqual(Id, r.Slot(transmit).ProcessingEngineId);
+        r.F.Spoken.Clear();
+        r.Put(Card.Fits);
+        r.Changed();
+        r.PlayUntil(() => r.Slot(transmit).ProcessingEngineId == Id, "the saved choice to run");
+        Assert.Equal(Name(), transmit ? r.F.Noise.TransmitMarkedName(Id) : r.F.Noise.MarkedName(Id));
+        // And in the other direction, where nothing was saved, its key is an ordinary one now.
+        if (transmit) r.F.Noise.Toggle(Id, "test"); else r.F.Noise.TransmitToggle(Id, "test");
+        r.PlayUntil(() => r.Slot(!transmit).ProcessingEngineId == Id, "the key to turn it on");
+    }
+
+    /// <summary>Windows never says that the adapters changed: a press that is refused still makes the computer be looked at, so the next one finds the card.</summary>
+    [Fact]
+    public void A_refused_press_looks_again_so_an_arrival_nobody_reported_is_found()
+    {
+        using var r = new Rig(Card.None);
+        r.Put(Card.Fits);
+        r.F.Noise.Toggle(Id, "test");
+        Assert.Equal(Why(Card.None, false), Assert.Single(r.Said));
+        PretendNvidiaRuntime.Until(() => r.Runtime.Probe() == Unavailability.None, "the look");
+        Assert.Equal(Before, r.Chosen(false));
+        r.F.Noise.Toggle(Id, "test");
+        r.PlayUntil(() => r.Rx.ProcessingEngineId == Id, "the engine");
+    }
+}

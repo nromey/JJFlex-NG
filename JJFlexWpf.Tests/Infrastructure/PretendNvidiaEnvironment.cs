@@ -14,7 +14,7 @@ namespace JJFlexWpf.Tests.Infrastructure;
 /// </summary>
 internal sealed class PretendNvidiaEnvironment : INvidiaEnvironment
 {
-    public const string Card = @"PCI\VEN_10DE&DEV_0001&SUBSYS_00000000&REV_A1\4&0&0&0008";
+    public const string Card = @"PCI\VEN_10DE&DEV_2684&SUBSYS_00000000&REV_A1\4&0&0&0008";
     public const string OtherAdapter = @"PCI\VEN_8086&DEV_0002&SUBSYS_00000000&REV_04\3&0&0&10";
     public const string Folder = @"X:\Pretend\Audio Effects";
     public const string GoodDriver = "32.0.15.7261";

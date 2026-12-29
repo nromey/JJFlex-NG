@@ -7,8 +7,8 @@ namespace JJFlexWpf
     /// <summary>
     /// The noise controller's part of NVIDIA noise reduction (#768): what a
     /// press says when the engine could not run the last time anybody looked,
-    /// the offer to open NVIDIA's page, the delay said once it runs, and the
-    /// reason said when it stops.
+    /// the offer to open NVIDIA's page, the delay said once it runs, the reason
+    /// said when it stops, and the refusal on a computer that cannot run it.
     /// </summary>
     public sealed partial class NoiseController
     {
@@ -39,6 +39,48 @@ namespace JJFlexWpf
         private bool _asking;
         /// <summary>How the offer is made: the app's window, unless a test gives its own.</summary>
         internal NvidiaPageOffer.Offer? PageOffer { get; set; }
+
+        // ── On a computer that cannot run it (ruled 2026-12-28) ──
+
+        /// <summary>What keeps it from running now, for a surface that has to follow it; the same in both directions.</summary>
+        internal Unavailability CardReason => _catalog.Find(NvidiaRuntime.EngineId) is { } e ? SafeAvailability(e) : Unavailability.None;
+
+        private bool NotOnThisComputer(DenoiseEngineEntry e) => e.NotOnThisComputer?.Invoke(SafeAvailability(e)) == true;
+
+        /// <summary>
+        /// The operator asked for an engine, or one of its controls, that this
+        /// computer cannot run whatever he does: say why, and change nothing. True
+        /// when it was refused. What Home still showed as being chosen is forgotten,
+        /// so it is not refused a second time when that settles. The computer is
+        /// looked at once more, in case a card came and nobody was told. A surface
+        /// whose control says its own state (<see cref="Quietly"/>) cannot say this,
+        /// so it is said for that one too.
+        /// </summary>
+        private bool RefuseNotHere(DenoiseEngineEntry e, DenoiseDirection direction, bool speak = true)
+        {
+            if (!NotOnThisComputer(e)) return false;
+            if (e.Family is { } family)
+            {
+                bool transmit = direction == DenoiseDirection.Transmit;
+                if ((transmit ? _txPendingChoice : _pendingChoice).TryGetValue(family, out var pending) && pending == e.Id)
+                {
+                    if (transmit) CancelTransmitSettle(family); else CancelSettle(family);
+                }
+            }
+            if (speak)
+            {
+                int quiet = _quiet;
+                _quiet = 0;
+                try
+                {
+                    Say(UnavailableSentence(e, SafeAvailability(e), kept: false, replaced: null, direction),
+                        direction == DenoiseDirection.Transmit ? SpeechSubject.TransmitNoiseUnavailable : SpeechSubject.NoiseUnavailable);
+                }
+                finally { _quiet = quiet; }
+            }
+            e.LookAgain?.Invoke(() => { });
+            return true;
+        }
 
         /// <summary>
         /// The operator turned on an engine whose computer is looked at again
@@ -118,6 +160,7 @@ namespace JJFlexWpf
             if (slot is { } one && one != _catalog.Find(NvidiaRuntime.EngineId)?.Family) return;
             side.LookOwesAnswer = false;
             side.LookAsked++;
+            side.ReasonSaid = Unavailability.None; // it was the reason for a choice that is over
         }
 
         /// <summary>A slot says an engine processes: when it is NVIDIA noise reduction it needs no offer, and its delay is known now.</summary>
