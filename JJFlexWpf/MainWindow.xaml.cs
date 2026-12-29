@@ -1572,7 +1572,7 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void ApplyPanadapterVisibility()
     {
-        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter)
+        PanadapterPanel.Visibility = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -2119,10 +2119,11 @@ public partial class MainWindow : UserControl
     /// Home has no radio: start the countdown to the rescue page.
     ///
     /// <para>Called from <see cref="RestoreNoRadioShell"/>, which is the single
-    /// point where Home becomes a no-radio Home once its radio is closed.
+    /// point where Home becomes a no-radio Home.
     /// A failed connect waits here, and so does any close that is not the
-    /// operator's own Disconnect. A connection that falls on its own does not
-    /// come here today. His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
+    /// operator's own Disconnect. A connection that falls on its own waits here
+    /// too, with its radio not closed yet (<see cref="RadioFellFromHome"/>,
+    /// #1596). His own Disconnect does not wait (#1337, ruled by Noel 2026-12-07): see
     /// <see cref="DisconnectForOperator"/>.</para>
     /// </summary>
     private void BeginRescueCountdown()
@@ -2140,6 +2141,47 @@ public partial class MainWindow : UserControl
         Tracing.TraceLine(
             $"Rescue Home: no radio on Home — rescue page in {RescueGracePeriod.TotalMinutes} minutes unless one arrives",
             TraceLevel.Info);
+    }
+
+    /// <summary>This radio has been on since it was chosen: its connection falling is a loss, not a connect that failed.</summary>
+    private bool _radioWasOnHome;
+
+    /// <summary>The radio whose connection fell under Home. It stays assigned until something closes it.</summary>
+    private FlexBase? _fallenRig;
+
+    /// <summary>
+    /// Home's radio is still assigned but its connection fell, and it has not
+    /// come back (#1596). To the no-radio page that is no radio. A radio still
+    /// being connected is not this: it never was on Home.
+    /// </summary>
+    private bool HomeRadioFell =>
+        _fallenRig != null && ReferenceEquals(_fallenRig, RigControl) && !_fallenRig.IsConnected;
+
+    /// <summary>
+    /// The connection fell with nobody closing the radio (#1596): Home becomes
+    /// the no-radio Home every close makes, and the wait for the page starts.
+    /// Layout only. The radio is not closed, and nothing that releases a key or
+    /// says so is touched here: the radio's own notice of the fall, queued
+    /// ahead of this one, has done that (<see cref="TransmitDroppedWithConnectionHandler"/>).
+    /// </summary>
+    private void RadioFellFromHome(FlexBase rig)
+    {
+        if (!_radioWasOnHome || ReferenceEquals(_fallenRig, rig)) return;
+        _fallenRig = rig;
+        // Off already: the line says why (a restart he confirmed), and that is truer.
+        if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_ready_no_radio");
+        RestoreNoRadioShell();
+    }
+
+    /// <summary>The same radio is connected again: Home is as it was before the fall, by the road a reconnect takes.</summary>
+    private void FallenRadioBack(FlexBase rig)
+    {
+        if (!ReferenceEquals(_fallenRig, rig)) return;
+        _fallenRig = null;
+        HideDisconnectedRecorderStop();
+        ExitRescueMode();
+        ConfigureVariableControls();
+        if (_radioPowerOn) StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_on");
     }
 
     /// <summary>True while the operator's own Disconnect is taking the radio down, and only then.</summary>
@@ -2219,7 +2261,7 @@ public partial class MainWindow : UserControl
         _rescueGraceTimer?.Stop();
         // Re-check rather than trust the timer: a radio may have arrived
         // between the last tick scheduling and now.
-        if (RigControl != null) return;
+        if (RigControl != null && !HomeRadioFell) return;
         EnterRescueMode("The radio has been gone for three minutes.");
     }
 
@@ -2244,8 +2286,9 @@ public partial class MainWindow : UserControl
     /// </summary>
     public void EnterRescueMode(string lead)
     {
-        if (_rescueMode || RigControl != null) return;
+        if (_rescueMode || (RigControl != null && !HomeRadioFell)) return;
         _rescueMode = true;
+        _rescueGraceTimer?.Stop();   // the page is here; nothing is left to wait for
         _rescueReason = "mid-session: " + (lead.Length == 0 ? "the operator disconnected" : lead);
         Tracing.TraceLine("Rescue Home: entering " + _rescueReason, TraceLevel.Info);
 
@@ -4606,6 +4649,7 @@ public partial class MainWindow : UserControl
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
         if (!rig.IsConnected) StopStrandedTuneNotice("the connection fell");   // #1452 repair round 3: teardown, not the answer
         if (!rig.IsConnected) ConnectionFell();
+        if (rig.IsConnected) FallenRadioBack(rig); else RadioFellFromHome(rig);   // #1596
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
     }
 
@@ -4729,6 +4773,8 @@ public partial class MainWindow : UserControl
     public void WireRadioEvents()
     {
         HideDisconnectedRecorderStop();
+        _radioWasOnHome = false;
+        _fallenRig = null;
         if (RigControl == null) return;
 
         // Sprint 42 Track D (#395): a connect is genuinely starting — this is
@@ -5339,11 +5385,16 @@ public partial class MainWindow : UserControl
     /// FieldsPanel / MetersPanel / PanadapterPanel Collapsed (so they
     /// drop out of layout AND tab order), focus returned to FreqOut so
     /// the next Tab press lands somewhere meaningful.
-    /// Called from UnwireRadioEvents on disconnect.
+    /// Called from UnwireRadioEvents on disconnect, and from
+    /// <see cref="RadioFellFromHome"/> when the connection falls on its own.
     /// </summary>
     private void RestoreNoRadioShell()
     {
         ShowDisconnectedRecorderStop();
+        // Nobody asked for a drop, so it may come under a dialog or another
+        // program: Home takes the focus only if it had it. Read before
+        // anything is hidden.
+        bool mayTakeFocus = !HomeRadioFell || IsKeyboardFocusWithin;
         try
         {
             // #500, and this is the SECOND collapse route — the one the
@@ -5393,7 +5444,7 @@ public partial class MainWindow : UserControl
             //
             // Through FocusHome, which lands on the no-radio page when that is
             // what is up.
-            if (!logging) FocusHome();
+            if (!logging && mayTakeFocus) FocusHome();
 
             // Sprint 31 Track R — it adopted it. This shell is the interim
             // state now, not the destination: three minutes from here, with no
@@ -6797,6 +6848,7 @@ public partial class MainWindow : UserControl
         bool wasOff = !_radioPowerOn;
         _radioPowerOn = true;
         _powerOffCauses.Boundary();   // #564: the radio is back on; no earlier cause applies
+        _radioWasOnHome = true;
         Tracing.TraceLine($"MainWindow PowerNowOn wasOff={wasOff}", TraceLevel.Info);
         if (wasOff && RigControl != null)
         {
@@ -7471,7 +7523,7 @@ public partial class MainWindow : UserControl
                 // re-enabling is instant — but we skip auto-showing the panel and
                 // suppress the braille push so we don't spam a braille display the user
                 // isn't looking at.
-                bool showPan = PanadapterShown(_radioPowerOn, CurrentAudioConfig?.ShowPanadapter);
+                bool showPan = PanadapterShown(_radioPowerOn && !HomeRadioFell, CurrentAudioConfig?.ShowPanadapter);
                 if (showPan && PanadapterPanel.Visibility != Visibility.Visible)
                     PanadapterPanel.Visibility = Visibility.Visible;
 

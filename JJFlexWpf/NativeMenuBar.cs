@@ -3938,7 +3938,8 @@ public partial class NativeMenuBar : IDisposable
 
         if (!_window.InRescueMode)
         {
-            // EnterRescueMode declines while a rig object still exists, and one
+            // EnterRescueMode declines while a rig object still exists, unless
+            // it is one whose connection fell (#1596), and one
             // survives a cancelled picker without ever having connected — the
             // exact state Track A documented in SelectRadio. Rather than let an
             // item the operator deliberately chose do nothing at all, say so.

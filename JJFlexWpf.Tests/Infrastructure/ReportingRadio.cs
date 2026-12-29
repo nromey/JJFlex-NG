@@ -230,5 +230,12 @@ internal sealed class ReportingRadio : IDisposable
             var connection = CurrentConnection;
             if (connection != null) PublishDisconnected(connection);
         }
+
+        /// <summary>The same transport connects again: a NEW command connection, as a same-radio reconnect makes.</summary>
+        public void Reconnect()
+        {
+            Fall();
+            PublishConnected(BeginConnection());
+        }
     }
 }
