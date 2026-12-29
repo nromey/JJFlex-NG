@@ -1408,6 +1408,13 @@ public static class KeyInventory
         new(NoiseLayerContext, "Noise layer", "Backspace", "Return the level you are on to its default",
             new[] { "backspace", "default", "level", "reset", "return" }, "Radio", "DSP")
             { ListName = Radios.Lexicon.Get("leader.help.name.noise_level_default") },
+        // WORDING PLACEHOLDER (#1608): awaiting Codex.
+        new(NoiseLayerContext, "Noise layer", "Ctrl+Backspace", "Save the level you are on as your own default, the one Backspace goes to; again on that level, clear it",
+            new[] { "backspace", "default", "level", "save", "own", "my", "clear" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_level_default_save") },
+        new(NoiseLayerContext, "Noise layer", "Shift+Backspace", "Return the level you are on to its built-in default",
+            new[] { "backspace", "default", "level", "built-in", "reset", "return", "factory" }, "Radio", "DSP")
+            { ListName = Radios.Lexicon.Get("leader.help.name.noise_level_default_built_in") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+] / Shift+Alt+[", "Next or previous noise preset",
             new[] { "preset", "presets", "next", "previous", "step", "apply" }, "Radio", "DSP"),
         // WORDING PLACEHOLDER (#1605): awaiting Codex.

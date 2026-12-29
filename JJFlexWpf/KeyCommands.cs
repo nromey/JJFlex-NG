@@ -6600,7 +6600,10 @@ public partial class KeyCommands
             WrongAxisHint = () => Radios.Lexicon.Get(noise.SwitchesOnlyKey),
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
-            HostKeys = k => LayerSliceJump(k) || keys.Handle(k),
+            // A held key saves a default once: its repeats would clear it and save it again.
+            HostKeys = k => LayerSliceJump(k)
+                || (k == NoiseLayerKeys.SaveDefaultKey && _context.GetMainWindow()?.RegistryKeyIsRepeat == true)
+                || keys.Handle(k),
             AltKeys = keys.HandleShiftAlt,
             StatedNameNow = keys.StatedName,
             MeansSomethingOutside = MeansSomethingOutsideTheLayer,

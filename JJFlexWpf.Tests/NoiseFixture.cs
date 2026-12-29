@@ -226,6 +226,8 @@ internal sealed class NoiseFixture : IDisposable
         // picture now holds the transmit gate, and another test class changing
         // TxAudioConditioning's statics must not make a receive Escape see a change).
         Noise.TransmitGate = new TransmitNoiseSurfaceTests.FakeGate();
+        // The operator's own defaults stay in this fixture's settings, never the file.
+        Noise.KeepOwnDefault = change => { change(Config); return true; };
     }
 
     /// <summary>
