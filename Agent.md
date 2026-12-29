@@ -9,6 +9,38 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-28 (COVERS 2026-12-25 09:10 TO 2026-12-28 23:50, MEASURED FROM `8264bca35`; NO SEAL ON 2026-12-26 OR 2026-12-27) — THE 4.3 REPAIR ROUND, THE 4.3 INSTALLER, NVIDIA NOISE REDUCTION, JUNK BOX BATCHES 37 TO 39 AND THE SIDE-BY-SIDE TEST RUN IN MAIN AND PUSHED; BATCH 40 STARTED; THE TWENTY-FOURTH NIGHT MODE
+
+*Night mode began 2026-12-28 20:48; this seal was made inside it, on Noel's word of that evening, with the push. One window: the junk box orchestrator. No work on 2026-12-26.*
+
+**Main (`bcdcd5089` plus this seal; origin was at `38e44ae5f`):**
+- **The 4.3 repair round** (2026-12-27 and 28; lanes 1, 2, 3, 4, 4b, 5 and 5b): what Noel and the bench found in the guided 4.3 sheet. Layers, keys and noise levels; 60 meters, split and cancelled connects; sends, checks and profiles; one name for the program (#851); layers opened from another program (#749).
+- **The 4.3 installer** (2026-12-28 10:37), after it had been run in Windows Sandbox.
+- **NVIDIA noise reduction** on receive and transmit (`bcdcd5089`, 23:40; #768): twelve rounds, 14 of 14 on the real card, recorded voices through receive in the app, overs at 2 W. NNR stays the default. Grey, with the reason, where the computer cannot run it.
+- **Junk box batches 37, 38 and 39.** Batch 39, tonight: Home after a drop (#1596), recorded messages while another station transmits (#1590), releases (#1597), system-wide keys (#1598), the inner window name (#1606), saving one audio choice at a time (#1583, #1599), the no-speech box (#1591), missing test rows (#1609), the helper's source in the debug zip (#1522), the solution in a fresh folder (#1610).
+- **The test run in groups, side by side** (#1561), and its repaired tests (#1354, #1563): every window-free test with one command.
+- Two new seal steps: keep every transcript for good, back up Codex's folder.
+
+**Tests:** the merged tree 20,700 passed, none failed, all listed tests ran. Window classes on batch 39: 40 known failures in `DialogInvariantTests` (#1402, #1297) and 1 in `LayerNearMissTests` (#1589), nothing new.
+
+**Built, not in main:** the two code checkers updated (`maintenance/2026-12-28-code-checkers`, #867), whole run passed; question J1. `bench/nvidia-rx-voice` is a bench tool and is never merged.
+
+**Running over the seal:** junk box batch 40, lane A (computer noise: NNR first for voice on receive #1604, the operator's own defaults #1608, #1605, #1603, #1599's last road) and lane B (slices, the drop, JJ Clarity: #1617, #1618, #1619, #1566 with #1539).
+
+**Bench tonight on the 8600** (22:09 to 22:24, dummy load, 2 W set, peak 1.97 W, worst reflected 10 percent): 11 overs. NNR on transmit was bypassed in two of five while builds ran on the computer (#1611). Radio, NVDA and settings put back.
+
+**Found and filed:** #1541 to #1623. High: when the radio drops by itself nothing says so (#1615, question J2). 829 open, 386 junk box entries, 0 unprioritized; every new entry has a target.
+
+**Rulings this span, the larger ones:** the program is "JJ Flexible Radio Access" on the title, installer and About, "JJ Flexible" elsewhere; complete junk box batches go into local main without asking; NNR first for voice on receive; the noise helper's source inside the debug zip; the operator's own noise defaults; a recorded message refuses while another station transmits; "Transmitting" only when it is really on the air; NVIDIA disabled where it cannot run; the test plan's map starts as a trial on one group. All in the register.
+
+**Seal checks:** no vulnerable packages in the solution or in the tracked projects outside it (`ComPortPTT` cannot restore, so it was not read). Dependency sweep current (`2026-12-28.md`). Codex can read its instructions, sandbox healthy. No tester names in the outgoing commits. **No nightly promote and no publish:** Noel gave no word for one, and batches 38, 39 and the final NVIDIA rounds have not been pressed in the app. Unpushed elsewhere: Freight Fate 16, rigmeter 13 (no remote), jjf-data 1.
+
+**CLAUDE.md to correct, not changed here:** the current version (4.1.16; the project file says 4.3.0) and the installer's size (50 to 55 MB; now about 89).
+
+**Rigmeter, from 2026-12-25:** work done across 251 commits, +51,074 / -7,299 (net +43,775); repository size change +43,799 lines. C# 46,812 lines added, a large part of it tests.
+
+**Next:** the quiet test timing (test plan step 4), with no agents running. In the morning a session with Noel's own voice, NVIDIA and NNR, the card off and on, and the missing-download window (`for-noel/2026-12-29-your-voice-and-nvidia.md`); then the questions, the words sheet, the tester build.
+
 ## END-OF-DAY SEAL — 2026-12-25 (COVERS 2026-12-22 05:50 TO 2026-12-25 09:05, MEASURED FROM `e3f237620`; NO SEAL ON 2026-12-23 OR 2026-12-24) — ALL FIVE 4.3 UPDATES IN MAIN AND PUSHED; THE SPRINT 49 WORDS IN LOCAL MAIN; THE 4.3 INSTALLER BUILT AND CHECKED BUT NEVER RUN; THE 4.3 SHEET'S HARNESS BENCH, 56 OF 66; THE TWENTY-SECOND NIGHT
 
 *No work on 2026-12-23. The night ran from 02:51 on 2026-12-25 to 09:04 ("morning"). Two windows: the 4.3 orchestrator (this seal) and audio processing, which did no work in this span (wrapped up 09:05). Every main merge and the push were on Noel's word.*
