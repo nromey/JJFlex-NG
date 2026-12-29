@@ -42,7 +42,7 @@ REM   9  NAS archive incomplete — this version has no bisectable copy
 REM  10  a helper script under scripts\ is missing — see PREFLIGHT below
 REM  11  the compiled help (JJFlexRadio.chm) is missing or stale — nothing was
 REM      zipped, archived or published. Run docs\help\build-help.bat.
-REM  12  the WDSP helper could not be staged, or is not in the build - nothing
+REM  12  the WDSP helper or its source is not in the build - nothing
 REM      was zipped, archived or published. See scripts\stage-wdsp-helper.ps1.
 REM
 REM NOTES FILE
@@ -349,6 +349,15 @@ echo Checking the WDSP helper...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" -Mode Check -OutputDir "%CD%\%BIN_DIR%" || (
     echo.
     echo REFUSING TO ZIP: the WDSP helper did not pass the check above.
+    echo   Nothing was archived and nothing was published.
+    exit /b 12
+)
+REM Its source goes inside the same zip (ruled 2026-12-28): who gets the program
+REM gets the source with it. Written into the build output, so the zip step
+REM below carries it like any other file.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" -Mode Source -OutputDir "%CD%\%BIN_DIR%" || (
+    echo.
+    echo REFUSING TO ZIP: the WDSP helper's source could not be put in the build.
     echo   Nothing was archived and nothing was published.
     exit /b 12
 )

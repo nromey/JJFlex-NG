@@ -18,6 +18,13 @@ script refuses rather than stage a helper nobody else could rebuild.
   -Mode Check   at package time, on a build's output folder. Checks that every
                 file is there and is the one the pin records.
 
+  -Mode Source  at package time, for the zip we hand to testers. Writes the
+                pinned commit's whole source, from git archive, as
+                jjflex-wdsp-helper-source.zip at the top of the build's output
+                folder. The zip carries the program, so it carries the source
+                too, with no link that can go stale. A copy is only counted when
+                it names the pinned commit and holds every file of it.
+
 The pin is runtimes\win-x64\native\wdsp-helper-pin.txt. It holds the commit and
 the SHA-256 of the exe and of each notice, and it is tracked. Nothing in the
 output folder is believed: the SOURCE file there is compared with what the pin
@@ -44,16 +51,18 @@ EXIT CODES
   6  a copy failed, or a notice is not the text the pin records
   7  Check: a staged file is missing from the output
   8  Check: a file in the output is not the pinned one
+  9  Source: the source zip could not be made, or is not the whole commit
 
 Usage:
   stage-wdsp-helper.ps1 [-HelperRepo <folder>]
   stage-wdsp-helper.ps1 -Mode Check -OutputDir <build output>
+  stage-wdsp-helper.ps1 -Mode Source -OutputDir <build output> [-HelperRepo <folder>]
 
 The helper's repository is -HelperRepo, else the environment variable
 JJFLEX_WDSP_HELPER_REPO, else jjflex-wdsp-helper beside this one.
 #>
 param(
-  [ValidateSet('Stage', 'Check')] [string] $Mode = 'Stage',
+  [ValidateSet('Stage', 'Check', 'Source')] [string] $Mode = 'Stage',
   [string] $HelperRepo = '',
   [string] $OutputDir = '',
   [string] $NativeDir = ''
@@ -114,10 +123,10 @@ function Get-SourceText {
   return ($lines -join "`r`n") + "`r`n"
 }
 
+if ($Mode -ne 'Stage' -and (-not $OutputDir -or -not (Test-Path -LiteralPath $OutputDir))) {
+  Stop-Refused 1 @("no such build output folder: '$OutputDir'")
+}
 if ($Mode -eq 'Check') {
-  if (-not $OutputDir -or -not (Test-Path -LiteralPath $OutputDir)) {
-    Stop-Refused 1 @("no such build output folder: '$OutputDir'")
-  }
   $folder = Join-Path $OutputDir 'runtimes\win-x64\native'
   $missing = @($allFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $folder $_)) })
   if ($missing.Count -gt 0) {
@@ -134,7 +143,6 @@ if ($Mode -eq 'Check') {
   exit 0
 }
 
-# --- Stage ------------------------------------------------------------------
 if (-not $HelperRepo) { $HelperRepo = $env:JJFLEX_WDSP_HELPER_REPO }
 if (-not $HelperRepo) { $HelperRepo = Join-Path (Split-Path -Parent $root) 'jjflex-wdsp-helper' }
 
@@ -145,6 +153,35 @@ function Invoke-HelperGit {
   return [pscustomobject]@{ Code = $LASTEXITCODE; Text = (@($out) -join "`n").Trim() }
 }
 
+# --- Source -----------------------------------------------------------------
+if ($Mode -eq 'Source') {
+  $sourceZip = Join-Path (Resolve-Path -LiteralPath $OutputDir).ProviderPath 'jjflex-wdsp-helper-source.zip'
+  try {
+    if (Test-Path -LiteralPath $sourceZip) { Remove-Item -LiteralPath $sourceZip -Force }
+    $listed = Invoke-HelperGit ls-tree -r --name-only $pin['commit']
+    if ($listed.Code -ne 0 -or -not $listed.Text) { throw "the pinned commit is not in $HelperRepo" }
+    $made = Invoke-HelperGit -c core.autocrlf=false archive --format=zip "--output=$sourceZip" $pin['commit']
+    if ($made.Code -ne 0) { throw 'git archive failed' }
+    # git writes the commit as the zip's comment, which ends the file.
+    $bytes = [System.IO.File]::ReadAllBytes($sourceZip)
+    if ([System.Text.Encoding]::ASCII.GetString($bytes, $bytes.Length - 40, 40) -cne $pin['commit']) { throw 'the zip does not name the pinned commit' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($sourceZip)
+    try { $held = @($archive.Entries | Where-Object { -not $_.FullName.EndsWith('/') }).Count } finally { $archive.Dispose() }
+    # Fewer: a submodule, or a path .gitattributes keeps out of archives.
+    $wanted = @($listed.Text -split "`n").Count
+    if ($held -ne $wanted) { throw "the zip holds $held files and the commit $wanted" }
+  }
+  catch {
+    $why = $_.Exception.Message
+    Remove-Item -LiteralPath $sourceZip -Force -ErrorAction SilentlyContinue
+    Stop-Refused 9 @('the WDSP helper''s source could not be put in this build.', $why, ('Pinned commit: ' + $pin['commit']))
+  }
+  Write-Host ('WDSP helper source: ' + $held + ' files, commit ' + $pin['commit'])
+  exit 0
+}
+
+# --- Stage ------------------------------------------------------------------
 $exe = Join-Path $HelperRepo "build\x64-Release\$exeName"
 if (-not (Test-Path -LiteralPath $exe)) {
   Stop-Refused 2 @('the WDSP helper has not been built.', "Looked for $exe",

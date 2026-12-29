@@ -183,6 +183,61 @@ namespace Radios.Tests
             Assert.Empty(Directory.GetFiles(native));
         }
 
+        [Fact]
+        public void The_debug_zip_gets_the_helpers_source_before_it_is_made_and_refuses_without_it()
+        {
+            string text = Read("build-debug.bat").Replace("\r\n", "\n");
+            var source = Regex.Match(text, @"stage-wdsp-helper\.ps1"" -Mode Source -OutputDir ""%CD%\\%BIN_DIR%"" \|\| \(\n(?:    echo[^\n]*\n)+    exit /b 12\n\)");
+            Assert.True(source.Success, "build-debug.bat does not refuse with exit code 12 when the source is not there");
+            Assert.True(source.Index < text.IndexOf(@"scripts\build-debug-zip.ps1"" -SourceDir", StringComparison.Ordinal));
+        }
+
+        /// <summary>The real script and real git, over a throwaway helper with a pin of its own.</summary>
+        [Fact]
+        public void Source_writes_the_whole_pinned_commit_and_refuses_anything_less()
+        {
+            string tree = Path.Combine(_scratch, "tree"), repo = Path.Combine(_scratch, "helper"), dest = Path.Combine(_scratch, "out");
+            string zip = Path.Combine(dest, "jjflex-wdsp-helper-source.zip");
+            foreach (string d in new[] { Path.Combine(tree, "scripts"), Path.Combine(tree, Native), Path.Combine(repo, "src"), dest }) Directory.CreateDirectory(d);
+            foreach (string f in new[] { "stage-wdsp-helper.ps1", "wdsp-helper-source-notice.txt" })
+                File.Copy(Path.Combine(Root, "scripts", f), Path.Combine(tree, "scripts", f));
+            string Commit()
+            {
+                Assert.Equal(0, Run("git", repo, "add", "-A").Exit);
+                var c = Run("git", repo, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "t");
+                Assert.True(c.Exit == 0, c.Output);
+                return Run("git", repo, "rev-parse", "HEAD").Output.Trim();
+            }
+            void PinTo(string commit) => File.WriteAllText(Path.Combine(tree, Native, "wdsp-helper-pin.txt"), "repository=https://example.invalid/helper\ncommit=" + commit + "\n"
+                + string.Concat(Staged.Where(f => !f.EndsWith("SOURCE.txt")).Select(f => f + "=" + Sha(f) + "\n")));
+            (int Exit, string Output) Source() => ScriptAt(tree, "-Mode", "Source", "-OutputDir", dest, "-HelperRepo", repo);
+
+            Assert.Equal(0, Run("git", repo, "init", "-q").Exit);
+            File.WriteAllText(Path.Combine(repo, "COPYING"), "licence");
+            File.WriteAllText(Path.Combine(repo, "src", "main.c"), "pinned\n");
+            string pinned = Commit();
+            File.WriteAllText(Path.Combine(repo, "src", "main.c"), "later\n");
+            Commit();
+            PinTo(pinned);
+            var good = Source();
+            Assert.True(good.Exit == 0, good.Output);
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                Assert.Equal(new[] { "COPYING", "src/main.c" }, archive.Entries.Select(e => e.FullName).Where(n => !n.EndsWith('/')).OrderBy(n => n, StringComparer.Ordinal));
+                using var reader = new StreamReader(archive.GetEntry("src/main.c")!.Open());
+                Assert.Equal("pinned\n", reader.ReadToEnd());
+            }
+
+            // A commit git leaves a file out of when it archives, then a commit that is not there. Neither leaves the last zip behind.
+            File.WriteAllText(Path.Combine(repo, ".gitattributes"), "src/main.c export-ignore\n");
+            PinTo(Commit());
+            Assert.Equal(9, Source().Exit);
+            Assert.False(File.Exists(zip));
+            PinTo(new string('a', 40));
+            Assert.Equal(9, Source().Exit);
+            Assert.False(File.Exists(zip));
+        }
+
         private static (int Exit, string Output) Script(params string[] args) => ScriptAt(Root, args);
 
         private static (int Exit, string Output) ScriptAt(string tree, params string[] args) =>
