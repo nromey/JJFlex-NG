@@ -6,7 +6,8 @@ namespace JJFlexWpf;
 /// Creating a slice and releasing all the extra ones, for every door that does
 /// it: Home's buttons, the Slice and Operations menus, the period and comma
 /// keys. What happened is said when it has happened, and so is what did not
-/// (#1617): at the press the radio has only been asked. Releasing the one slice
+/// (#1617): at the press the radio has only been asked. Of a release,
+/// "happened" is that the slice has left our list. Releasing the one slice
 /// you are on is <see cref="FlexBase.ReleaseActiveSlice"/>'s.
 /// </summary>
 internal static class SliceDoors

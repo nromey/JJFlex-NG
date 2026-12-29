@@ -901,8 +901,8 @@ public sealed class CheckRouteClaimTests : IDisposable
     // ── Repair round seven, step 5: three cleanups ─────────────────────────
 
     private static void QueueDesignation(RouteRadio r, Slice s, bool transmit) =>
-        typeof(FlexBase).GetMethod("QueueTransmitDesignation", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(r.Rig, new object[] { s, transmit, "a test" });
+        typeof(FlexBase).GetMethod("QueueTransmitDesignationUnless", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(r.Rig, new object?[] { s, transmit, "a test", null });
 
     [Fact]
     public void A_designation_the_queue_refuses_leaves_no_pending_record()

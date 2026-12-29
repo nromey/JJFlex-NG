@@ -82,6 +82,8 @@ public partial class FlexBase
         public bool Refused;
         /// <summary>Refused because of a transmission; otherwise because there was nowhere to move to.</summary>
         public bool Keyed;
+        /// <summary>The choice of transmit slice this move is: once there is a newer one, the move is not undone (#1617).</summary>
+        public SliceChoice? Choice;
         public TransmitMoveForRelease(Slice leaving) => Leaving = leaving;
     }
 
@@ -129,6 +131,7 @@ public partial class FlexBase
             if (move == null) return SliceReleaseAnswer.Refused;   // an Audio Check holds the transmitter, and has said so
         }
         RXVFO = SliceToVFO(to);
+        SliceChoice landed = _rxChosen;
         string asked = letter;
         Func<bool> stillUp = ConnectionStillUp();
         if (RemoveSlice(leaving, move, Tell)) return SliceReleaseAnswer.Asked;
@@ -143,12 +146,12 @@ public partial class FlexBase
         {
             if (!stillUp()) return;
             // Refused as it ran, so nothing was sent: back to the slice you were
-            // on, unless you have moved since, or transmit had moved to the new
-            // one, where you stay with it.
+            // on, unless you have chosen since (that same slice too), or
+            // transmit had moved to the new one, where you stay with it.
             if (came is SliceReleaseAnswer.Refused or SliceReleaseAnswer.WhileTransmitting
                 && move is null or { Refused: true }
                 && StillOurs(leaving) && ReferenceEquals(VFOToSlice(RXVFO), to))
-                RXVFO = SliceToVFO(leaving);
+                SetReceiveVFO(SliceToVFO(leaving), landed);
             ended?.Invoke(came, asked);
         }
     }
@@ -177,8 +180,9 @@ public partial class FlexBase
     /// </summary>
     /// <param name="ended">
     /// Only if true was returned: told once, when every one of them has been
-    /// answered for (#1617), how many went by our removal and what came of the
-    /// rest: <see cref="SliceReleaseAnswer.Released"/> when there is no rest to
+    /// answered for (#1617), how many left our list once their removal was sent
+    /// (the radio's own answer is not heard), and what came of the rest:
+    /// <see cref="SliceReleaseAnswer.Released"/> when there is no rest to
     /// speak of. On the command queue's thread, so nothing waits for it; never
     /// once the connection it was asked on has ended.
     /// </param>
@@ -274,17 +278,36 @@ public partial class FlexBase
     /// The queued designation of a release: whether the transmitter came into
     /// use since it was asked, or the slice it was to move to has gone. If so
     /// nothing is sent, and our own record goes back to the slice that does
-    /// transmit.
+    /// transmit. When another choice of transmit slice was made since, that one
+    /// is sent here in its place, once (#1617).
     /// </summary>
     private bool TransmitMoveRefusedAtItsRun(TransmitMoveForRelease move, Slice to)
     {
         bool keyed = TransmittingOrAboutTo;
+        SliceChoice latest = _txChosen;
+        if (!keyed && !ReferenceEquals(latest, move.Choice))
+        {
+            // Not onto one that is itself about to be released, nor back onto this one.
+            bool usable;
+            lock (mySlices) usable = latest.Slice != null && !ReferenceEquals(latest.Slice, move.Leaving) && !_slicesGoing.Contains(latest.Slice);
+            if (usable && StillOurs(latest.Slice))
+            {
+                DesignateTransmitSlice(latest.Slice!, true, "the transmit slice designation");
+                return true;
+            }
+            if (latest.Cleared && StillOurs(move.Leaving))
+            {
+                DesignateTransmitSlice(move.Leaving, false, "clearing the transmit slice");
+                return true;
+            }
+        }
         if (!keyed && StillOurs(to)) return false;
         move.Refused = true;
         move.Keyed = keyed;
         // Unless transmit has been put somewhere else since.
-        if (PendingTransmitDesignation is { Transmit: true } last && ReferenceEquals(last.Target, to) && StillOurs(move.Leaving))
-            _TXVFO = SliceToVFO(move.Leaving);
+        lock (mySlices)
+            if (ReferenceEquals(_txChosen, move.Choice) && PendingTransmitDesignation is { Transmit: true } last && ReferenceEquals(last.Target, to) && StillOurs(move.Leaving))
+                _TXVFO = SliceToVFO(move.Leaving);
         Tracing.TraceLine("ReleaseSlice: transmit was not moved off slice " + move.Leaving.Letter
             + (keyed ? ", the radio is transmitting or about to" : ", the slice it was to move to has gone"), System.Diagnostics.TraceLevel.Info);
         return true;

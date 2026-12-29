@@ -48,7 +48,9 @@ public sealed class SliceCreateAndExtrasDoorsTests : IDisposable
     /// A radio that answers a request for a slice, or not: each request brings
     /// the next letter, up to <paramref name="arrivals"/> of them.
     /// </summary>
-    private static void Creates(Station s, int arrivals)
+    /// <param name="takes">The new slice comes as the one you listen on and transmit on.</param>
+    /// <param name="meanwhile">Done as the radio is asked and again once the slice is there, told which.</param>
+    private static void Creates(Station s, int arrivals, bool takes = false, Action<bool>? meanwhile = null)
     {
         typeof(Radio).GetField("_model", Any)!.SetValue(s.R.Radio, "FLEX-6600");
         var pans = (List<Panadapter>)typeof(FlexBase).GetField("myPanAdapters", Any)!.GetValue(s.Rig)!;
@@ -56,12 +58,140 @@ public sealed class SliceCreateAndExtrasDoorsTests : IDisposable
         while (pans.Count < s.Rig.MyNumSlices) pans.Add(Pan());
         s.R.Transport.AfterWrite = wire =>
         {
+            // One slice transmits and one is listened on: the radio says so of the others at once.
+            if (System.Text.RegularExpressions.Regex.Match(wire, @"\|slice set (\d+) (tx|active)=1") is { Success: true } set)
+                foreach (Slice other in s.Slices.Where(slice => slice.Index != int.Parse(set.Groups[1].Value)))
+                    typeof(Slice).GetField(set.Groups[2].Value == "tx" ? "_isTransmitSlice" : "_active", Any)!.SetValue(other, false);
             if (!wire.Contains("panafall create", StringComparison.Ordinal) || arrivals-- <= 0) return;
+            meanwhile?.Invoke(false);
             pans.Add(Pan());
             int index = s.Rig.MyNumSlices;
-            typeof(Station).GetMethod("Add", Any)!.Invoke(s, new object[] { index, false, false, 7.150 });
+            foreach (Slice other in takes ? s.Slices : new())   // the radio has one of each
+            {
+                typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(other, false);
+                typeof(Slice).GetField("_active", Any)!.SetValue(other, false);
+            }
+            typeof(Station).GetMethod("Add", Any)!.Invoke(s, new object[] { index, takes, takes, 7.150 });
+            meanwhile?.Invoke(true);
         };
     }
+
+    /// <summary>What the radio was told about which slice to listen on ("active") or transmit on ("tx"), in order.</summary>
+    private static string[] Told(Station s, string what)
+    {
+        lock (s.R.Transport.Written)
+            return s.R.Transport.Written.Select(w => System.Text.RegularExpressions.Regex.Match(w, @"\|slice set (\d+) " + what + @"=(\d)"))
+                .Where(m => m.Success).Select(m => (char)('A' + int.Parse(m.Groups[1].Value)) + (m.Groups[2].Value == "1" ? "" : " off")).ToArray();
+    }
+
+    /// <summary>
+    /// A choice of slice made after the new one was asked for stands, whenever
+    /// it was made and whether or not the new slice came as the one in use; and
+    /// nothing older is sent to the radio on the way (#1617).
+    /// </summary>
+    [Theory]
+    [InlineData("tx", "at once", false)]
+    [InlineData("tx", "at once", true)]
+    [InlineData("tx", "asked", false)]
+    [InlineData("tx", "asked", true)]
+    [InlineData("tx", "there", false)]
+    [InlineData("tx", "there", true)]
+    [InlineData("tx", "put back", true)]
+    [InlineData("active", "at once", false)]
+    [InlineData("active", "at once", true)]
+    [InlineData("active", "asked", false)]
+    [InlineData("active", "asked", true)]
+    [InlineData("active", "there", false)]
+    [InlineData("active", "there", true)]
+    [InlineData("active", "put back", true)]
+    public void A_choice_made_since_stands_and_nothing_older_is_sent(string what, string when, bool takes) => On(2, rx: 0, tx: 0, (s, _) =>
+    {
+        bool tx = what == "tx";
+        void Choose() { if (tx) s.Rig.TXVFO = 1; else s.Rig.RXVFO = 1; }
+        Creates(s, arrivals: 1, takes, there => { if (when == (there ? "there" : "asked")) Choose(); });
+        CreateDoor(s, 1).Press();
+        if (when == "at once") Choose();
+        if (when == "put back") { RunOne(s); Choose(); }   // what was put back is on the queue, not sent
+        s.RunQueue();
+        Assert.Equal(new[] { "B" }, Told(s, what));
+        // The other one was not chosen anew: put back if the new slice took it, and otherwise not touched.
+        Assert.Equal(takes ? new[] { "A" } : Array.Empty<string>(), Told(s, tx ? "active" : "tx"));
+        Assert.Equal(tx ? (0, 1) : (1, 0), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>Nothing chosen since: what the new slice took is put back, by identity.</summary>
+    [Fact]
+    public void What_the_new_slice_took_is_put_back_when_nothing_was_chosen_since() => On(2, rx: 1, tx: 0, (s, _) =>
+    {
+        Creates(s, arrivals: 1, takes: true);
+        CreateDoor(s, 1).Press();
+        s.RunQueue();
+        Assert.Equal(new[] { "B" }, Told(s, "active"));
+        Assert.Equal(new[] { "A" }, Told(s, "tx"));
+        Assert.Equal((1, 0), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>Another program moved you, by the radio's own report, to a slice that was there before: the new one did not do that, so it is not undone.</summary>
+    [Fact]
+    public void What_the_radio_moved_meanwhile_is_left_alone() => On(2, rx: 0, tx: 0, (s, _) =>
+    {
+        void Reports(int slice, string what, bool on) => typeof(Slice).GetMethod("_Update" + what, Any)!.Invoke(s.Slices[slice], new object[] { on, false });
+        Creates(s, arrivals: 1, takes: false, there =>
+        {
+            if (there) return;
+            Reports(0, "IsTransmitSlice", false);
+            Reports(1, "IsTransmitSlice", true);
+            typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(s.Rig, 1);
+        });
+        CreateDoor(s, 1).Press();
+        s.RunQueue();
+        Assert.Empty(Told(s, "active").Concat(Told(s, "tx")));
+        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>The new slice itself chosen, before the request is finished with: that is a choice too.</summary>
+    [Fact]
+    public void The_new_slice_can_be_chosen_as_soon_as_it_is_there() => On(2, rx: 0, tx: 0, (s, _) =>
+    {
+        Creates(s, arrivals: 1, takes: true, there => { if (there) { s.Rig.RXVFO = 2; s.Rig.TXVFO = 2; } });
+        CreateDoor(s, 1).Press();
+        s.RunQueue();
+        Assert.Empty(Told(s, "active").Concat(Told(s, "tx")));
+        Assert.Equal((2, 2), (s.Rig.RXVFO, s.Rig.TXVFO));
+    });
+
+    /// <summary>Chosen that no slice transmits, before the request or after it: a new slice does not end that.</summary>
+    [Theory]
+    [InlineData("before", false)]
+    [InlineData("before", true)]
+    [InlineData("at once", false)]
+    [InlineData("at once", true)]
+    [InlineData("asked", false)]
+    [InlineData("asked", true)]
+    public void No_transmit_slice_stays_chosen(string when, bool takes) => On(2, rx: 0, tx: 0, (s, _) =>
+    {
+        Creates(s, arrivals: 1, takes, there => { if (!there && when == "asked") s.Rig.ClearTransmitSlice(); });
+        if (when == "before") s.Rig.ClearTransmitSlice();
+        CreateDoor(s, 1).Press();
+        if (when == "at once") s.Rig.ClearTransmitSlice();
+        s.RunQueue();
+        Assert.DoesNotContain(Told(s, "tx"), t => t.Length == 1);
+        Assert.False(s.Rig.HasTransmitSlice);
+        Assert.DoesNotContain(s.Slices, slice => slice.IsTransmitSlice);
+    });
+
+    /// <summary>The extras of A are asked to go, B transmits, and before the queue runs C or A itself is chosen to transmit.</summary>
+    [Theory]
+    [InlineData(2)]   // C is going too, so transmit goes to A, which stays
+    [InlineData(0)]
+    public void Releasing_the_extras_never_sends_transmit_to_one_that_is_going(int chosen) => On(3, rx: 0, tx: 1, (s, _) =>
+    {
+        ExtrasDoor(s, 1)();
+        s.Rig.TXVFO = chosen;
+        s.RunQueue();
+        Assert.Equal(new[] { "A" }, Told(s, "tx"));
+        Assert.Equal((0, 0, 1), (s.Rig.RXVFO, s.Rig.TXVFO, s.Rig.MyNumSlices));
+    });
 
     /// <summary>Home's button and the period key, with each one's own words.</summary>
     private static (Func<List<string>> Press, Func<int, string> Created, string Full) CreateDoor(Station s, int door)
