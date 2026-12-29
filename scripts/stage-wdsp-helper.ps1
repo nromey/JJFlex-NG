@@ -22,8 +22,11 @@ script refuses rather than stage a helper nobody else could rebuild.
                 pinned commit's whole source, from git archive, as
                 jjflex-wdsp-helper-source.zip at the top of the build's output
                 folder. The zip carries the program, so it carries the source
-                too, with no link that can go stale. A copy is only counted when
-                it names the pinned commit and holds every file of it.
+                too, with no link that can go stale. Every file in it is compared
+                with the commit's own hash, because git archive passes files
+                through whatever filters this computer's git settings name.
+                Batch files keep the line endings a checkout gives them (CRLF,
+                the helper's .gitattributes): they do not run without.
 
 The pin is runtimes\win-x64\native\wdsp-helper-pin.txt. It holds the commit and
 the SHA-256 of the exe and of each notice, and it is tracked. Nothing in the
@@ -158,19 +161,49 @@ if ($Mode -eq 'Source') {
   $sourceZip = Join-Path (Resolve-Path -LiteralPath $OutputDir).ProviderPath 'jjflex-wdsp-helper-source.zip'
   try {
     if (Test-Path -LiteralPath $sourceZip) { Remove-Item -LiteralPath $sourceZip -Force }
-    $listed = Invoke-HelperGit ls-tree -r --name-only $pin['commit']
+    $listed = Invoke-HelperGit -c core.quotePath=false ls-tree -r $pin['commit']
     if ($listed.Code -ne 0 -or -not $listed.Text) { throw "the pinned commit is not in $HelperRepo" }
     $made = Invoke-HelperGit -c core.autocrlf=false archive --format=zip "--output=$sourceZip" $pin['commit']
     if ($made.Code -ne 0) { throw 'git archive failed' }
-    # git writes the commit as the zip's comment, which ends the file.
-    $bytes = [System.IO.File]::ReadAllBytes($sourceZip)
-    if ([System.Text.Encoding]::ASCII.GetString($bytes, $bytes.Length - 40, 40) -cne $pin['commit']) { throw 'the zip does not name the pinned commit' }
+    $wanted = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($line in $listed.Text -split "`n") {
+      if ($line -notmatch '^\d+ blob ([0-9a-f]{40})\t(.+)$') { throw "not a file in the pinned commit: $line" }
+      $wanted[$Matches[2]] = $Matches[1]
+    }
+    $held = $wanted.Count
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    # git's name for a file's content: the SHA-1 of "blob <length>", a zero byte and the bytes.
+    $blobName = {
+      param([byte[]] $Content)
+      $head = [System.Text.Encoding]::ASCII.GetBytes("blob $($Content.Length)`0")
+      [void]$sha1.TransformBlock($head, 0, $head.Length, $null, 0)
+      [void]$sha1.TransformFinalBlock($Content, 0, $Content.Length)
+      $name = ([BitConverter]::ToString($sha1.Hash) -replace '-', '').ToLowerInvariant()
+      $sha1.Initialize()
+      return $name
+    }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [System.IO.Compression.ZipFile]::OpenRead($sourceZip)
-    try { $held = @($archive.Entries | Where-Object { -not $_.FullName.EndsWith('/') }).Count } finally { $archive.Dispose() }
-    # Fewer: a submodule, or a path .gitattributes keeps out of archives.
-    $wanted = @($listed.Text -split "`n").Count
-    if ($held -ne $wanted) { throw "the zip holds $held files and the commit $wanted" }
+    try {
+      foreach ($entry in $archive.Entries) {
+        $name = $entry.FullName
+        if ($name.EndsWith('/')) { continue }
+        if (-not $wanted.ContainsKey($name)) { throw "the zip holds a file the commit does not: $name" }
+        $memory = New-Object System.IO.MemoryStream
+        $stream = $entry.Open()
+        try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+        $content = $memory.ToArray()
+        $got = & $blobName $content
+        if ($got -cne $wanted[$name] -and $name -like '*.cmd') {
+          $got = & $blobName $latin1.GetBytes($latin1.GetString($content).Replace("`r`n", "`n"))
+        }
+        if ($got -cne $wanted[$name]) { throw "$name is not what the commit holds; look at this computer's git filters and attributes" }
+        [void]$wanted.Remove($name)
+      }
+    }
+    finally { $archive.Dispose(); $sha1.Dispose() }
+    if ($wanted.Count -gt 0) { throw "the zip leaves out $($wanted.Count) files of the commit, such as $(@($wanted.Keys)[0])" }
   }
   catch {
     $why = $_.Exception.Message

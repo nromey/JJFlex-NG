@@ -484,6 +484,15 @@ REM lock from a running app - was wrong. The real mechanism needs BOTH halves
 REM and neither on its own does it; see the header of that helper, which now
 REM carries the measurements. -ExecutionPolicy Bypass is required for the helper
 REM itself to run, exactly as for the NOTES helper above.
+REM The build wrote its manifest before the harness, BUILD-INFO.txt and the
+REM helper's source were added, and the app reports what is not listed as an
+REM unexpected file. Write it again over what the zip will really hold.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0generate-install-manifest.ps1" -OutputDir "%CD%\%BIN_DIR%" -Configuration Debug -Platform x64 || (
+    echo.
+    echo ERROR: writing install-manifest.json again failed. Nothing was zipped.
+    exit /b 5
+)
+
 echo Creating zip: %ZIP_PATH%
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build-debug-zip.ps1" -SourceDir "%CD%\%BIN_DIR%" -DestPath "%ZIP_PATH%"
 if errorlevel 1 (
