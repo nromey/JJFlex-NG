@@ -783,6 +783,7 @@ namespace JJFlexWpf
                 {
                     var slot = SlotFor(e)!;
                     float was = slot.GetStrength(e.Id);
+                    OperatorChangedSlot(slot);
                     slot.SetStrength(e.Id, NoiseFloor.ToStrength(value.Number));
                     NoiseSettingsJournal.Record(NoiseJournalKind.Floor, source, e.Id, FloorKey, FloorText(was), FloorText(slot.GetStrength(e.Id)));
                     _persist();
@@ -799,6 +800,7 @@ namespace JJFlexWpf
                     var slot = SlotFor(e)!;
                     var d = lever.Descriptor!;
                     var was = slot.GetSetting(e.Id, d.Name);
+                    OperatorChangedSlot(slot);
                     if (!slot.TrySetSetting(e.Id, d.Name, value)) return false;
                     NoiseSettingsJournal.Record(d.Name == "model" ? NoiseJournalKind.Model : NoiseJournalKind.Lever, source, e.Id, d.Name,
                         Describe(was), Describe(value));
@@ -956,6 +958,7 @@ namespace JJFlexWpf
             }
             var slot = SlotFor(e);
             if (slot == null) { NoRadio(); return; }
+            OperatorChangedSlot(slot);
             var changes = new List<NoiseJournalChange>();
             var said = new List<string>();
             float strength = DefaultStrength(id);

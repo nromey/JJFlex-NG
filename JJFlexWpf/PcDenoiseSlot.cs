@@ -17,6 +17,8 @@ namespace JJFlexWpf
         public bool SlotStopped { get; init; }
         /// <summary>The engine that processes in place of <see cref="EngineId"/>, whose hardware is gone (#768); null when that one runs itself.</summary>
         public string? StandIn { get; init; }
+        /// <summary>The selection this is the result of, for <see cref="PcDenoiseSlot.IsForChoiceNow"/>; null for one made by hand.</summary>
+        internal object? Choice { get; init; }
     }
 
     /// <summary>
@@ -248,6 +250,27 @@ namespace JJFlexWpf
             set { if (value) HasBeenEnabled = true; Volatile.Write(ref _enabled, value ? 1 : 0); }
         }
         public event EventHandler<DenoiseSelectionResult>? SelectionResult;
+
+        /// <summary>
+        /// Whether a result is of the selection this slot holds now. It was when it
+        /// was raised, and it may have waited for the UI thread since, while the slot
+        /// was asked for something else or another pipeline took this one's place.
+        /// </summary>
+        internal bool IsForChoiceNow(DenoiseSelectionResult result) =>
+            result.Choice == null || ReferenceEquals(result.Choice, Volatile.Read(ref _choice));
+
+        private int _keepsRunningWhenAStartFails;
+        /// <summary>
+        /// Receive only. While true, an engine that cannot be started leaves the one
+        /// that is heard where it is, and the failure is only told of: whoever set
+        /// this chooses another engine at once (#1604). Back to false, the slot stops
+        /// at its next buffer, as after any failed start.
+        /// </summary>
+        internal bool KeepsRunningWhenAStartFails
+        {
+            get => Volatile.Read(ref _keepsRunningWhenAStartFails) != 0;
+            set => Volatile.Write(ref _keepsRunningWhenAStartFails, value ? 1 : 0);
+        }
 
         private static int _crossFadeOff;
         /// <summary>
@@ -529,6 +552,9 @@ namespace JJFlexWpf
                 : !entry.Serves(Direction) ? "wrong-direction" : entry.Family != Family ? "wrong-family"
                 : entry.Factory == null ? "not-in-build" : null;
             if (refusal != null) return false;
+            // Built from other settings than those chosen now, the running bank is not
+            // this selection: what it processes is no answer to it (#1604).
+            force |= !RunningIsCurrent(id);
             Choice choice;
             lock (_control)
             {
@@ -545,7 +571,7 @@ namespace JJFlexWpf
             // while another engine was chosen, so nothing has rebuilt it yet.
             // Nor when that bank has given up (#768): choosing it again is how
             // the operator asks for another try.
-            if (!force && RunningIsCurrent(id) && !RunningGaveUp) return true;
+            if (!force && !RunningGaveUp) return true;
             RequestBuild(choice);
             return true;
         }
@@ -901,7 +927,7 @@ namespace JJFlexWpf
         {
             if (audio.Length != _nextAudio.Length) _scratchMaker.Request(audio.Length);
             var choice = Volatile.Read(ref _choice);
-            if (Volatile.Read(ref choice.Failure) != null)
+            if (Volatile.Read(ref choice.Failure) != null && !KeepsRunningAfter(choice))
             {
                 StopFailedChoice(choice);
                 return;
@@ -1044,6 +1070,7 @@ namespace JJFlexWpf
                     Retire(failedBuild.Bank);
                     if (StoppedWarming(failedBuild)) { RunAlone(audio, choice, run, cls); return; }
                     Volatile.Write(ref failedBuild.Choice.Failure, "processing-failed");
+                    if (KeepsRunningAfter(failedBuild.Choice)) { RunAlone(audio, choice, run, cls); return; }
                     StopFailedChoice(failedBuild.Choice);
                     return;
                 }
@@ -1299,6 +1326,15 @@ namespace JJFlexWpf
         /// </summary>
         private static string? ProcessedBy(PerChannelDenoiserBank bank, string id, long tookBefore, long failedBefore) =>
             bank.FallbackFrames != failedBefore ? "" : bank.EngineFrames != tookBefore ? id : null;
+
+        /// <summary>The start failed and is told of, and what is heard carries on (<see cref="KeepsRunningWhenAStartFails"/>). False when nothing runs, or it is not to.</summary>
+        private bool KeepsRunningAfter(Choice failed)
+        {
+            if (!KeepsRunningWhenAStartFails || Volatile.Read(ref _runningBuild)?.Bank == null) return false;
+            if (Interlocked.Exchange(ref failed.FailureReported, 1) == 0)
+                Publish(failed, false, Volatile.Read(ref failed.Failure), slotStopped: true);
+            return true;
+        }
 
         private void StopFailedChoice(Choice choice)
         {
@@ -1854,6 +1890,7 @@ namespace JJFlexWpf
                 Retire(warming.Bank);
                 if (StoppedWarming(warming)) { RunAlone(audio, choice, run, cls); return; }
                 Volatile.Write(ref warming.Choice.Failure, "processing-failed");
+                if (KeepsRunningAfter(warming.Choice)) { RunAlone(audio, choice, run, cls); return; }
                 StopFailedChoice(warming.Choice);
                 return;
             }
@@ -2380,7 +2417,7 @@ namespace JJFlexWpf
                 }
                 // A listener may marshal to the UI, which may be disconnecting.
                 // Never hold the admission lock while invoking external code.
-                handler?.Invoke(this, new(choice.Direction, Family, choice.Id, r.Processing, r.Failure) { SlotStopped = r.SlotStopped, StandIn = r.StandIn });
+                handler?.Invoke(this, new(choice.Direction, Family, choice.Id, r.Processing, r.Failure) { SlotStopped = r.SlotStopped, StandIn = r.StandIn, Choice = choice });
             }
         }
 

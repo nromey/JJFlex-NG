@@ -126,8 +126,237 @@ public sealed class NoiseModeMemoryTests
         Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(f.Spoken.Said).Text);
     }
 
-    private static DenoiseSelectionResult StartFailed =>
-        new(DenoiseDirection.Receive, DenoiseFamily.Neural, "nnr", false, "the helper did not start") { SlotStopped = true };
+    /// <summary>NNR in CW is another model: that it runs is no proof that voice's can be built (found by Codex, repair round 2).</summary>
+    [Fact]
+    public void CWs_NNR_running_does_not_end_the_programs_choice_for_voice()
+    {
+        using var f = new NoiseFixture();
+        using var results = new Results(f);
+        bool fail = true;
+        f.BeforeBuild = id => { if (id == "nnr" && fail) throw new InvalidOperationException("voice build failed"); };
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        var old = results.Next("nnr", failed: true);
+        fail = false;
+        f.Radio.Mode = "CW"; f.Noise.OnModeChanged("CW");
+        var cw = results.Next("nnr", than: old);
+        Assert.True(cw.Processing);
+        f.Noise.OnSelectionResult(cw);
+        fail = true;
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        var voice = results.Next("nnr", than: old, failed: true);
+        f.Noise.OnSelectionResult(voice);
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+    }
+
+    private static DenoiseSelectionResult StartFailed => Failed("nnr");
+    private static DenoiseSelectionResult Failed(string id) =>
+        new(DenoiseDirection.Receive, DenoiseFamily.Neural, id, false, "it did not start") { SlotStopped = true };
+    private static string FellBack(string failed, string next) => Lexicon.Get("audio.noise_surface.start_voice_fell_back", ("engine", failed), ("other", next));
+
+    /// <summary>The program does not forget that it chose the engine: not on a visit to another mode group, and not when the audio stops and starts.</summary>
+    [Theory]
+    [InlineData("another mode group and back")]
+    [InlineData("the audio stops and starts")]
+    public void An_engine_the_program_chose_for_voice_is_still_its_own_after(string what)
+    {
+        using var f = new NoiseFixture();
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        if (what == "the audio stops and starts") { f.Noise.Detach(); f.Noise.Attach("USB"); }
+        else foreach (string mode in new[] { "DIGU", "USB" }) { f.Radio.Mode = mode; f.Noise.OnModeChanged(mode); }
+        Assert.True(f.Noise.IsOn("nnr"));
+        f.Spoken.Clear();
+        f.Noise.OnSelectionResult(StartFailed);
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+        Assert.Equal(FellBack("NNR", "DeepFilterNet3"), Assert.Single(f.Spoken.Said).Text);
+    }
+
+    /// <summary>Whichever of the three it was: the next one takes over, down to RNNoise, whose own failure is said as any engine's is.</summary>
+    [Fact]
+    public void Each_engine_the_program_chooses_for_voice_is_followed_by_the_next_when_it_cannot_be_built()
+    {
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+        f.Noise.OnSelectionResult(Failed("deepfilternet3"));
+        Assert.True(f.Noise.IsOn("rnnoise"));
+        Assert.Equal("rnnoise", f.Config.NoiseModeMemory.Voice.Neural.EngineId);
+        Assert.Equal(FellBack("DeepFilterNet3", "RNNoise"), f.Spoken.Last);
+        f.Noise.OnSelectionResult(Failed("rnnoise"));
+        Assert.True(f.Noise.IsOn("rnnoise"));
+        Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), f.Spoken.Last);
+        Assert.False(f.Pipeline.NeuralSlot.KeepsRunningWhenAStartFails); // unprocessed audio, as that sentence says
+    }
+
+    /// <summary>Anything the operator changes in the slot while the engine starts makes it theirs, and a failure leaves it where it is.</summary>
+    [Theory]
+    [InlineData("the model")]
+    [InlineData("another setting")]
+    [InlineData("a setting back to its default")]
+    [InlineData("every setting back to its default")]
+    [InlineData("off and on")]
+    [InlineData("0 and 0 again")]
+    [InlineData("a favourite")]
+    [InlineData("a preset")]
+    public void A_change_the_operator_makes_while_the_engine_starts_makes_the_choice_theirs(string change)
+    {
+        using var f = new NoiseFixture();
+        var n = f.Noise;
+        n.Attach("USB");
+        n.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        var model = n.Levers("nnr", true).Single(l => l.Key == "model");
+        var depth = n.Levers("nnr", true).Single(l => l.Key == "mask_floor_db");
+        switch (change)
+        {
+            case "the model": n.Set(model, null, "premium", "test"); break;
+            case "another setting": n.Adjust(depth, 1, "test"); break;
+            case "a setting back to its default": n.ReturnCurrentToDefault("test"); break;
+            case "every setting back to its default": n.ReturnToDefaults("nnr", "test"); break;
+            case "off and on": n.SetSlotOn(DenoiseFamily.Neural, false, "home"); n.SetSlotOn(DenoiseFamily.Neural, true, "home"); break;
+            case "0 and 0 again": n.ComputerOffAndBack("test"); n.ComputerOffAndBack("test"); break;
+            case "a favourite":
+                f.Config.NoiseFavourites = new() { new NoiseFavourite { EngineId = "nnr", Model = "standard" }, new NoiseFavourite { EngineId = "nnr", Model = "premium" } };
+                n.Step(1, "test");
+                break;
+            default:
+                n.ApplyNoiseSectionsForWorkshop(new AudioChainPreset { Name = "mine", ReceiveNoise = new ReceiveNoisePresetSection { Neural = new NoisePresetSlot { On = true, EngineId = "nnr" } } }, "test");
+                break;
+        }
+        Assert.True(n.IsOn("nnr"));
+        f.Spoken.Clear();
+        n.OnSelectionResult(StartFailed);
+        Assert.True(n.IsOn("nnr"));
+        Assert.Equal(Lexicon.Get("audio.noise_surface.start_failed"), Assert.Single(f.Spoken.Said).Text);
+    }
+
+    /// <summary>
+    /// The slot's own results, delivered late, as the window's queue can: one of a
+    /// selection replaced since, or of another pipeline, changes nothing and ends
+    /// nothing, whether it says the engine failed or that it runs.
+    /// </summary>
+    [Theory]
+    [InlineData("failed, and the slot was asked again since")]
+    [InlineData("runs, and the slot was asked again since")]
+    [InlineData("failed, in another pipeline")]
+    public void A_late_result_of_an_older_choice_neither_ends_the_programs_choice_nor_replaces_it(string late)
+    {
+        using var other = new NoiseFixture();
+        using var f = new NoiseFixture();
+        using var results = new Results(late.EndsWith("pipeline") ? other : f);
+        using var now = new Results(f);
+        var from = late.EndsWith("pipeline") ? other : f;
+        bool fails = late.StartsWith("failed");
+        from.BeforeBuild = id => { if (id == "nnr" && fails) throw new InvalidOperationException("it did not start"); };
+        from.Noise.Attach("USB");
+        from.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        var old = results.Next("nnr");
+        Assert.Equal(!fails, old.Processing);
+
+        if (from != f) { f.BeforeBuild = from.BeforeBuild; f.Noise.Attach("USB"); f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home"); }
+        else
+        {
+            // NNR on CW's model, which starts, and back to voice, where it does not.
+            fails = false;
+            f.Radio.Mode = "CW"; f.Noise.OnModeChanged("CW");
+            Assert.True(now.Next("nnr", than: old).Processing);
+            fails = true;
+            f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        }
+        f.Spoken.Clear();
+        f.Noise.OnSelectionResult(old);
+        Assert.True(f.Noise.IsOn("nnr"));
+        Assert.Empty(f.Spoken.Said);
+        f.Noise.OnSelectionResult(now.Next("nnr", than: old, failed: true));
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+        Assert.Equal(FellBack("NNR", "DeepFilterNet3"), f.Spoken.Last);
+    }
+
+    /// <summary>
+    /// Between an engine that could not be built and the next one, what ran before is
+    /// heard, never the unprocessed audio. The last buffers before the change are
+    /// CW's NNR or RNNoise; the fake engines halve what they are given. NNR running on
+    /// CW's model is no proof that the one for voice was built.
+    /// </summary>
+    [Theory]
+    [InlineData("rnnoise")]
+    [InlineData("nnr")]
+    public void What_ran_before_is_heard_until_the_next_engine_is_ready(string before)
+    {
+        using var f = new NoiseFixture();
+        using var results = new Results(f);
+        f.Noise.Attach("CW");
+        f.Noise.Toggle(before, "test");
+        for (int i = 0; i < 40 || f.Pipeline.NeuralSlot.ProcessingEngineId != before; i++) results.Feed();
+        while (results.Take() is { } r) f.Noise.OnSelectionResult(r);
+        using var tried = new System.Threading.ManualResetEventSlim();
+        f.BeforeBuild = id => { if (id == "nnr") { tried.Wait(5000); throw new InvalidOperationException("it did not start"); } };
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        Assert.True(f.Noise.IsOn("nnr"));
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; f.Pipeline.NeuralSlot.ProcessingEngineId != "deepfilternet3" && time.ElapsedMilliseconds < 5000; i++)
+        {
+            if (i == 20) tried.Set();   // it fails only after a while of what ran before
+            Assert.InRange(results.Feed(), 0.03f, 0.07f); // 0.1 is the unprocessed audio
+            while (results.Take() is { } r) f.Noise.OnSelectionResult(r);
+        }
+        Assert.Equal("deepfilternet3", f.Pipeline.NeuralSlot.ProcessingEngineId);
+        Assert.Contains(f.Spoken.Said, s => s.Text == FellBack("NNR", "DeepFilterNet3"));
+    }
+
+    /// <summary>It failed while a digital mode had the slot off: nothing is said there, and coming back to voice starts the next one and says why.</summary>
+    [Fact]
+    public void An_engine_that_fails_while_the_slot_is_off_in_digital_is_replaced_on_coming_back_to_voice()
+    {
+        using var f = new NoiseFixture();
+        using var results = new Results(f);
+        using var gate = new System.Threading.ManualResetEventSlim();
+        f.BeforeBuild = id => { if (id == "nnr") { gate.Wait(5000); throw new InvalidOperationException("it did not start"); } };
+        f.Noise.Attach("USB");
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        f.Radio.Mode = "DIGU"; f.Noise.OnModeChanged("DIGU");
+        gate.Set();
+        f.Spoken.Clear();
+        f.Noise.OnSelectionResult(results.Next("nnr"));
+        Assert.Empty(f.Spoken.Said);
+        f.Radio.Mode = "USB"; f.Noise.OnModeChanged("USB");
+        Assert.True(f.Noise.IsOn("deepfilternet3"));
+        string said = Assert.Single(f.Spoken.Said).Text;
+        Assert.EndsWith(FellBack("NNR", "DeepFilterNet3"), said);
+        Assert.DoesNotContain("NNR on", said);
+    }
+
+    /// <summary>A fixture's own selection results, in the order the slot raised them, held as the window's queue holds them.</summary>
+    private sealed class Results : IDisposable
+    {
+        private readonly NoiseFixture _f;
+        private readonly System.Collections.Concurrent.ConcurrentQueue<DenoiseSelectionResult> _all = new();
+        public Results(NoiseFixture f) { _f = f; f.Pipeline.SelectionResult += Add; }
+        private void Add(object? sender, DenoiseSelectionResult r) => _all.Enqueue(r);
+        public DenoiseSelectionResult? Take() => _all.TryDequeue(out var r) ? r : null;
+        /// <summary>One buffer of 0.1 through the pipeline; what its last sample became.</summary>
+        public float Feed()
+        {
+            var audio = new float[960];
+            Array.Fill(audio, 0.1f);
+            _f.Pipeline.Process(audio);
+            System.Threading.Thread.Sleep(1);
+            return audio[^1];
+        }
+        public DenoiseSelectionResult Next(string id, DenoiseSelectionResult? than = null, bool failed = false)
+        {
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            while (time.ElapsedMilliseconds < 5000)
+            {
+                Feed();
+                while (Take() is { } r) if (r.EngineId == id && !ReferenceEquals(r, than) && (!failed || !r.Processing)) return r;
+            }
+            throw new Xunit.Sdk.XunitException("no result came for " + id);
+        }
+        public void Dispose() => _f.Pipeline.SelectionResult -= Add;
+    }
 
     /// <summary>Leaving CW, NNR has its voice model back before it is put in the slot, and that is not said a second time.</summary>
     [Fact]
