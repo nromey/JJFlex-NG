@@ -425,7 +425,17 @@ namespace JJFlexWpf
                     var reason = SafeAvailability(e);
                     // The refusal still leaves NNR in the slot, so the engine it
                     // pushed out is named (repair round 1, Codex's third finding).
-                    if (reason != Unavailability.None) { SpeakUnavailable(e, reason, kept: true, replaced: replaced); sentence = null; break; }
+                    // JJ Flexible chose NNR, not the operator, so nothing is said
+                    // about their choice: what CW is left with is said (#1603). With
+                    // the spectral engine still on (the slot turned on alone) that
+                    // would be untrue, and the refusal stands by itself.
+                    if (reason != Unavailability.None)
+                    {
+                        SpeakUnavailable(e, reason, kept: false, replaced: replaced);
+                        if (!p.SpectralSlot.Enabled)
+                            Say(L("audio.noise_surface.start_cw_none", ("engine", NameOf(e.Id))), SpeechSubject.NoiseModeStart);
+                        break;
+                    }
                     sentence = L(!measured ? "audio.noise_surface.start_cw_unmeasured"
                         : fast ? "audio.noise_surface.start_cw_fast" : "audio.noise_surface.start_cw_slow");
                     break;

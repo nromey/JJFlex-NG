@@ -2951,6 +2951,7 @@ namespace Radios.Tests
                 "audio.noise_surface.start_voice_fell_back",
                 "audio.noise_surface.start_cw_fast",
                 "audio.noise_surface.start_cw_slow",
+                "audio.noise_surface.start_cw_none",
                 "audio.noise_surface.start_cw_unmeasured",
                 "audio.noise_surface.start_digital",
                 "audio.noise_surface.cw_model",

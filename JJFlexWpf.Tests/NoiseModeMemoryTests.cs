@@ -188,6 +188,46 @@ public sealed class NoiseModeMemoryTests
         Assert.Contains(f.Spoken.Said, s => s.Text.Contains("measured too slow for Premium CW"));
     }
 
+    /// <summary>
+    /// #1603, heard on the 8600: the app put NNR in for CW, its helper was missing,
+    /// and the sentence ended "Your choice is saved" though the operator had made
+    /// none. It says what CW is left with. The operator's own press still hears it.
+    /// </summary>
+    [Fact]
+    public void Going_to_CW_with_the_helper_missing_says_CW_has_none_and_claims_no_choice()
+    {
+        string none = Lexicon.Get("audio.noise_surface.start_cw_none", ("engine", "NNR")), kept = Lexicon.Get("audio.noise_surface.choice_kept");
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("USB");
+        f.Noise.Toggle("rnnoise", "test");
+        f.Spoken.Clear();
+        f.Radio.Mode = "CW"; f.Noise.OnModeChanged("CW");
+        string said = Assert.Single(f.Spoken.Said).Text;
+        Assert.Contains(Lexicon.Get("audio.noise_surface.unavailable.helpermissing", ("engine", "NNR")), said);
+        Assert.Contains(Lexicon.Get("audio.noise_surface.replaced_clause", ("other", "RNNoise")), said);
+        Assert.EndsWith(none, said);
+        Assert.DoesNotContain(kept, said);
+
+        f.Noise.SetOn("nnr", false, "test");
+        f.Noise.SetOn("nnr", true, "test");
+        Assert.Contains(kept, f.Spoken.Last);
+        Assert.DoesNotContain(none, f.Spoken.Last);
+    }
+
+    /// <summary>Home's On in an unused CW with the spectral engine running: CW does have noise reduction, so nothing says it has none.</summary>
+    [Fact]
+    public void Turning_the_neural_slot_on_in_CW_beside_a_spectral_engine_does_not_say_CW_has_none()
+    {
+        using var f = new NoiseFixture();
+        f.Unavailable["nnr"] = Unavailability.HelperMissing;
+        f.Noise.Attach("CW");
+        f.Pipeline.SpectralSlot.Enabled = true;
+        f.Noise.SetSlotOn(DenoiseFamily.Neural, true, "home");
+        Assert.True(f.Pipeline.SpectralSlot.Enabled);
+        Assert.Equal(Lexicon.Get("audio.noise_surface.unavailable.helpermissing", ("engine", "NNR")), f.Spoken.Last);
+    }
+
     [Fact]
     public void The_first_time_in_digital_turns_the_computers_engines_off_and_says_so()
     {
