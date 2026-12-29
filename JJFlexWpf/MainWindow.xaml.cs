@@ -1330,9 +1330,8 @@ public partial class MainWindow : UserControl
         if (CurrentAudioConfig == null || OpenParms == null) return;
         // With no pipeline (after a disconnect) the config still holds the choice
         // just made, the processor's for one, and nothing else would save it.
-        bool mapped = FieldsPanel?.AudioPipeline is not { } pipeline || ReceiveDenoiseConfig.Map(CurrentAudioConfig, pipeline, save: true);
-        bool saved = CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
-        _audioChoiceNotSaved.Note(mapped && saved);
+        if (FieldsPanel?.AudioPipeline is { } pipeline) ReceiveDenoiseConfig.TakeForSaving(CurrentAudioConfig, pipeline);
+        SaveAudioChoices();
     }
 
     /// <summary>

@@ -64,7 +64,12 @@ namespace JJFlexWpf
         public static void Restore(AudioOutputConfig config)
         {
             _setWithoutTheFile = config?.StandsInForSavedFile == true;
-            var saved = config?.TransmitNoise;
+            PutBack(config?.TransmitNoise);
+            _asSaved = CaptureLive();
+        }
+
+        private static void PutBack(TxNoiseSetup? saved)
+        {
             if (saved == null) return;
             try
             {
@@ -85,6 +90,13 @@ namespace JJFlexWpf
         /// none of the operator's saved choices, so it may not be saved over them later in the session (#1583).
         /// </summary>
         private static bool _setWithoutTheFile;
+
+        /// <summary>
+        /// The chain as it was last put back or saved. While the file cannot be read, a choice is told from this:
+        /// the settings that stand in can hold an older copy's, and a choice equal to those is still one that is
+        /// not saved (#1599).
+        /// </summary>
+        private static TxNoiseSetup? _asSaved;
 
         /// <summary>
         /// Save the live choices: into the session's loaded config when there is
@@ -108,11 +120,21 @@ namespace JJFlexWpf
                 NotSaved.Note(false);
                 return false;
             }
-            if (!Capture(config)) return false;
+            bool changed = Capture(config);
+            if (config.StandsInForSavedFile && _asSaved is { } last)
+            {
+                changed = !last.SameContentAs(CaptureLive());
+                if (!changed) NotSaved.Note(true);   // back to what is saved, so nothing is unsaved any more
+            }
+            if (!changed) return false;
             bool saved = config.Save(root);
             NotSaved.Note(saved);
             // The file held no transmit choices, and now holds these: from here they are the operator's.
-            if (saved) _setWithoutTheFile = false;
+            if (saved)
+            {
+                _setWithoutTheFile = false;
+                _asSaved = CaptureLive();
+            }
             return saved;
         }
     }

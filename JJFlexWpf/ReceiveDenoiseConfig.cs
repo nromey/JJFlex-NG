@@ -22,6 +22,15 @@ namespace JJFlexWpf
         /// </summary>
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RxAudioPipeline, object> SetWithoutTheFile = new();
 
+        private static readonly ChoiceNotSavedNotice NotSaved = new();
+
+        /// <summary>
+        /// The receive choices into <paramref name="config"/>, to be saved with it. That they may not be is said by a
+        /// notice of its own: the save of that config lands all the same, and so does the next one of any other
+        /// choice, and neither carried this one (#1599).
+        /// </summary>
+        internal static void TakeForSaving(AudioOutputConfig config, RxAudioPipeline pipeline) => NotSaved.Note(Map(config, pipeline, save: true));
+
         /// <summary>The single receive mapping, used by both UI call sites and offline tests.</summary>
         /// <returns>False when nothing was taken for saving, because the chain was not set from the operator's file.</returns>
         public static bool Map(AudioOutputConfig config, RxAudioPipeline pipeline, bool save)

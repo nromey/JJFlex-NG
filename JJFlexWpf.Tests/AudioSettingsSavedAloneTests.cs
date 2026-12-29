@@ -502,6 +502,67 @@ public sealed class AudioSettingsSavedAloneTests : IDisposable
     }
 
     /// <summary>
+    /// The settings that stand in can be an older copy's, with other transmit choices than the operator's. A choice
+    /// that makes the chain equal to those is still a change, and it is not saved.
+    /// </summary>
+    [Fact]
+    public void A_transmit_choice_that_equals_the_stand_ins_is_refused_and_said()
+    {
+        TxNoiseSetup With(int range) { var s = TransmitNoiseConfig.CaptureLive(); s.Gate.RangeDb = range; return s; }
+        TxNoiseSetup mine = With(17), older = With(18);
+        AnotherCopy(c => c.TransmitNoise = mine);
+        string olderFile = Path.Combine(_dir, "Radios", "audioConfig.xml");
+        Directory.CreateDirectory(Path.GetDirectoryName(olderFile)!);
+        File.WriteAllText(olderFile, File.ReadAllText(Canonical).Replace(">17<", ">18<"));
+        File.SetLastWriteTimeUtc(olderFile, File.GetLastWriteTimeUtc(Canonical).AddDays(-1));
+
+        TransmitNoiseConfig.Restore(OnDisk());                                    // an ordinary start
+        var held = WhileLocked(OnDisk);
+        Assert.True(held.StandsInForSavedFile && older.SameContentAs(held.TransmitNoise));   // positive control
+        void PersistWhileLocked() => Assert.False(WhileLocked(() => TransmitNoiseConfig.Persist(null, _dir)));
+
+        Assert.Equal(0, TimesSaid(PersistWhileLocked));                           // nothing was changed
+        TxAudioConditioning.ApplySetup(older);
+        Assert.Equal(1, TimesSaid(PersistWhileLocked));
+        Assert.Equal(0, TimesSaid(() =>                                           // and changed back at once
+        {
+            PersistWhileLocked();
+            TxAudioConditioning.ApplySetup(mine);
+            PersistWhileLocked();
+        }));
+        Assert.True(mine.SameContentAs(OnDisk().TransmitNoise));
+    }
+
+    /// <summary>The save of the settings lands without the receive choice that may not go into them, and so does the
+    /// next save of anything else. Neither is that choice's own.</summary>
+    [Fact]
+    public void A_refused_receive_choice_is_still_said_when_another_choice_is_saved_after_it()
+    {
+        using var chain = new RxAudioPipeline();
+        ReceiveDenoiseConfig.Map(WhileLocked(OnDisk), chain, save: false);        // the connect during the lock
+        var inUse = OnDisk();
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        static object Bare(Type type) => System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
+
+        Assert.Equal(1, TimesSaid(() =>
+        {
+            var main = (MainWindow)Bare(typeof(MainWindow));
+            var panel = Bare(typeof(ScreenFieldsPanel));
+            typeof(ScreenFieldsPanel).GetField("_audioPipeline", any)!.SetValue(panel, chain);
+            typeof(MainWindow).GetField("FieldsPanel", any)!.SetValue(main, panel);
+            typeof(MainWindow).GetField("_audioChoiceNotSaved", any)!.SetValue(main, new ChoiceNotSavedNotice());
+            main.OpenParms = new FlexBase.OpenParms { ConfigDirectory = _dir };
+            main.CurrentAudioConfig = inUse;
+
+            chain.RnnEnabled = true;
+            main.PersistDspSettings();
+            inUse.CwSpeedWpm = 31;
+            typeof(MainWindow).GetMethod("SaveAudioChoices", any)!.Invoke(main, null);
+        }));
+        Assert.Equal((31, false), (OnDisk().CwSpeedWpm, OnDisk().ReceiveNeural.Enabled));
+    }
+
+    /// <summary>
     /// No save of the audio settings drops its answer. Read from the built program: a call to one of the
     /// three saves whose result is thrown away on the spot.
     /// </summary>
