@@ -50,6 +50,8 @@ public sealed class SystemWideKeysAtStartTests : IDisposable
     {
         SystemWideKeys.LeaveTakenKeys(SystemWideKeySet.Off, Windows);   // nothing left, nothing to say
         SystemWideKeys.Apply(_keysWere);
+        foreach (string hosts in new[] { "_ask", "_wanted" })   // as if no host had ever had keys
+            typeof(SystemWideKeys).GetField(hosts, Any)!.SetValue(null, null);
         ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
         SpeechStateReset.Now();
     }
@@ -262,6 +264,137 @@ public sealed class SystemWideKeysAtStartTests : IDisposable
             var saved = SystemWideKeysConfig.Load(folder);
             Assert.Equal((Jj, false), ((Keys)saved.Leader, saved.LeaderChosen));
         });
+    }
+
+    /// <summary>
+    /// He chose our default, which another program has, and it was his. Reset
+    /// is no choice, so the key goes back to that program at once, not at the
+    /// next start (#1618). So does one that was switched off at start and is
+    /// switched on: nobody had asked about it either.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_default_nobody_asked_about_at_start_is_given_back_at_once(bool byReset)
+    {
+        _taken.Add(Jj);
+        var config = new SystemWideKeysConfig();
+        config.FromKeySet(byReset ? SystemWideKeySet.Defaults.Choose(SystemWideRole.Leader, Jj) : SystemWideKeySet.Defaults with { LeaderEnabled = false });
+        Start(config.ToKeySet());
+        Assert.Equal(Jj, SystemWideKeys.Current.Leader);
+        Assert.DoesNotContain(Jj, _asked);
+        InSettings(config, (panel, folder) =>
+        {
+            if (byReset) Reset(panel);
+            else ((CheckBox)typeof(SystemWideKeysPanel).GetField("_leaderEnabled", Any)!.GetValue(panel)!).IsChecked = true;
+            _asked.Clear();
+            Assert.Equal(Lexicon.Get("settings.systemwide_keys.saved_some_left", ("roles", SystemWideKeys.RoleName(SystemWideRole.Leader))),
+                panel.CommitOutcome()!.Value.Sentence);
+            Assert.Equal(new[] { Jj }, _asked);                            // the other two have been in use since the start
+            Assert.Equal((Keys.None, Ptt, Lock), (SystemWideKeys.Current.Leader, SystemWideKeys.Current.PushToTalk, SystemWideKeys.Current.TransmitLock));
+            Assert.Equal(Label("settings.systemwide_keys.role_label_left", SystemWideRole.Leader, Jj), Row(panel, SystemWideRole.Leader));
+            Assert.Equal((Jj, false), ((Keys)SystemWideKeysConfig.Load(folder).Leader, SystemWideKeysConfig.Load(folder).LeaderChosen));
+
+            // And choosing it again takes it again, unasked.
+            _asked.Clear();
+            Pick(panel, SystemWideRole.Leader, Jj);
+            panel.CommitOutcome();
+            Assert.Equal(Jj, SystemWideKeys.Current.Leader);
+            Assert.Empty(_asked);
+        });
+    }
+
+    /// <summary>One no other program has comes back into use, as it always did.</summary>
+    [Fact]
+    public void A_reset_to_a_default_nobody_has_puts_it_in_use()
+    {
+        var config = new SystemWideKeysConfig();
+        config.FromKeySet(SystemWideKeySet.Defaults.Choose(SystemWideRole.PushToTalk, Keys.K | Keys.Control | Keys.Alt));
+        Start(config.ToKeySet());
+        InSettings(config, (panel, _) =>
+        {
+            Reset(panel);
+            Assert.Equal(Lexicon.Get("settings.systemwide_keys.saved"), panel.CommitOutcome()!.Value.Sentence);
+            Assert.Equal(SystemWideKeySet.Defaults, SystemWideKeys.Current);
+        });
+    }
+
+    /// <summary>The new key is in use though it could not be saved. Put back to the key Settings opened with, that one is in use again (#1618).</summary>
+    [Fact]
+    public void A_change_that_could_not_be_saved_can_be_put_back()
+    {
+        Start(SystemWideKeySet.Defaults);
+        InSettings(new SystemWideKeysConfig(), (panel, folder) =>
+        {
+            const Keys away = Keys.K | Keys.Control | Keys.Alt;
+            Assert.False(panel.IsDirty);
+            File.WriteAllText(folder, "a file where the folder should be");
+            try
+            {
+                Pick(panel, SystemWideRole.Leader, away);
+                Assert.False(panel.CommitOutcome()!.Value.Saved);
+                Assert.Equal(away, SystemWideKeys.Current.Leader);
+            }
+            finally { File.Delete(folder); }
+            Reset(panel);
+            Assert.True(panel.IsDirty);
+            Assert.Equal(Lexicon.Get("settings.systemwide_keys.saved"), panel.CommitOutcome()!.Value.Sentence);
+            Assert.Equal(Jj, SystemWideKeys.Current.Leader);
+            Assert.False(panel.IsDirty);
+            Assert.Null(panel.CommitOutcome());                            // and only once
+        });
+    }
+
+    // ── the lists of keys say what the keys are (#1618) ──
+
+    private static (string Key, string Default, string Does) Listed(SystemWideRole role)
+    {
+        var row = KeyInventory.All().Where(e => e.Context == "SystemWide").ToList()[Array.IndexOf(SystemWideKeySet.AllRoles, role)];
+        var found = KeyInventory.CommandFinderItems().Where(i => i.Scope == "System-wide").ToList()[Array.IndexOf(SystemWideKeySet.AllRoles, role)];
+        Assert.Equal((row.KeyDisplay, $"{row.Description} (on {row.ContextLabel})"), (found.KeyDisplay, found.Description));
+        return (row.KeyDisplay, row.DefaultKeyDisplay, row.Description);
+    }
+
+    [Theory]
+    [InlineData(SystemWideRole.Leader, "The JJ key from any program: ")]
+    [InlineData(SystemWideRole.PushToTalk, "Push to talk from any program: ")]
+    [InlineData(SystemWideRole.TransmitLock, "Transmit lock from any program: ")]
+    public void The_lists_name_the_key_that_works_and_why_none_does(SystemWideRole role, string name)
+    {
+        const string where = " Change it under Tools, System-wide keys";
+        const Keys chosen = Keys.K | Keys.Control | Keys.Alt;
+        Keys usual = SystemWideKeySet.Defaults.For(role);
+        string shipped = KeyManifest.FormatKey(usual), none = KeyManifest.FormatKey(Keys.None);
+        void Is(string key, string ends, string because)
+        {
+            var (listed, byDefault, does) = Listed(role);
+            Assert.True(listed == key, because + ": listed as " + listed);
+            Assert.Equal(shipped, byDefault);
+            Assert.StartsWith(name, does, StringComparison.Ordinal);
+            Assert.EndsWith(ends, does, StringComparison.Ordinal);
+            Assert.Equal(key == shipped, does.Contains("This is the default", StringComparison.Ordinal));
+        }
+
+        typeof(SystemWideKeys).GetField("_wanted", Any)!.SetValue(null, null);
+        Is(shipped, "This is the default; change it under Tools, System-wide keys", "a tool that only reads the lists");
+        Start(SystemWideKeySet.Defaults);
+        Is(shipped, "This is the default; change it under Tools, System-wide keys", "as shipped");
+        SystemWideKeys.ApplyChosen(SystemWideKeySet.Defaults.Choose(role, chosen));
+        Is(KeyManifest.FormatKey(chosen), where, "chosen");
+        SystemWideKeys.ApplyChosen(SystemWideKeySet.Defaults.Choose(role, Keys.None));
+        Is(none, "." + where, "cleared");
+
+        var off = role == SystemWideRole.Leader ? SystemWideKeySet.Defaults with { LeaderEnabled = false } : SystemWideKeySet.Defaults with { TransmitKeysEnabled = false };
+        SystemWideKeys.ApplyChosen(off);
+        Is(none, Lexicon.Get("settings.systemwide_keys.row_switched_off", ("chord", shipped)) + where, "switched off");
+
+        _taken.Add(usual);
+        Start(SystemWideKeySet.Defaults);
+        Is(none, Left(usual, role) + " " + Where, "left to another program");
+        SystemWideKeys.ApplyChosen(off);
+        Is(none, Lexicon.Get("settings.systemwide_keys.row_switched_off", ("chord", shipped)) + where, "left at start, and switched off since");
+        SystemWideKeys.ApplyChosen(SystemWideKeySet.Defaults.Choose(role, Keys.None));
+        Is(none, "." + where, "left at start, and cleared since");
     }
 
     /// <summary>The key is left, and something else is saved: neither the sentence nor the row says that it works.</summary>

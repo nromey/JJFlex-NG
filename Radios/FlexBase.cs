@@ -11999,61 +11999,6 @@ namespace Radios
             }
         }
 
-        /// <summary>
-        /// Release every slice owned by this client except the one the user is
-        /// currently on, so the operator ends up cleanly on just their active
-        /// slice. The radio requires at least one slice at all times — "release
-        /// all" strictly means "release all the extras." If only one slice is
-        /// active, this is a no-op and returns false.
-        ///
-        /// If the transmit slice differs from the receive slice, TXVFO is moved
-        /// to the active RX slice first (so it survives the iteration) — the
-        /// user ends up on a single-slice transceive configuration.
-        /// </summary>
-        /// <returns>true if any slice was released, false if nothing to do.</returns>
-        public bool ReleaseAllExtraSlices()
-        {
-            if (theRadio == null) return false;
-            if (MyNumSlices <= 1) return false;
-
-            // Identity, not position (QB Track J): capture the slice the user
-            // is ON as an object. Positions shift as removals land, so every
-            // step below works on Slice objects — the user keeps THEIR slice,
-            // whatever its letter, not whatever ends up at their old position.
-            Slice keep = VFOToSlice(RXVFO);
-            if (keep == null) return false;
-
-            // If TX is on a different slice from RX, move TX to the kept slice
-            // so the old TX slice can be released along with the other extras.
-            // The user ends up with a single-slice transceive configuration.
-            // Never in, or just before, an over (#1431): nothing is changed then.
-            if (ReleasingExtrasWouldHitTransmit) return false;
-            Slice transmits = CanTransmit ? VFOToSlice(TXVFO) : null;
-            TransmitMoveForRelease move = null;
-            if (CanTransmit && transmits != keep)
-            {
-                if (transmits == null) TXVFO = SliceToVFO(keep);
-                else move = MoveTransmitForRelease(transmits, keep);
-            }
-
-            // Snapshot the extras, then release each by object so no list
-            // shift can retarget a removal.
-            List<Slice> extras = new List<Slice>();
-            lock (mySlices)
-            {
-                foreach (Slice s in mySlices)
-                {
-                    if (s != keep) extras.Add(s);
-                }
-            }
-            bool released = false;
-            foreach (Slice s in extras)
-            {
-                if (RemoveSlice(s, s == transmits ? move : null)) released = true;
-            }
-            return released;
-        }
-
         // Public since Sprint 44 Track N: the audio layer's slice-volume
         // target (JJFlexWpf) reads its rails from here rather than repeating
         // the numbers (#524).

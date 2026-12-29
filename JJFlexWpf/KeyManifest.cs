@@ -141,7 +141,7 @@ public static class KeyManifest
                 KeyDisplay = e.KeyDisplay,
                 Scope = e.Scope,
                 Group = e.Group,
-                DefaultKeyDisplay = e.KeyDisplay,
+                DefaultKeyDisplay = e.DefaultKeyDisplay.Length > 0 ? e.DefaultKeyDisplay : e.KeyDisplay,
                 CommandId = null,
                 Rebindable = false,
             });

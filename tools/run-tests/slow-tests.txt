@@ -34,6 +34,7 @@ project JJFlexWpf.Tests
 JJFlexWpf.Tests.DelegateSurfaceTests.Every_unconstructed_type_with_dead_hooks_is_on_the_register_and_nothing_on_it_has_gained_a_door : it reads all the source, and so do its neighbours; one reading could serve the class
 JJFlexWpf.Tests.EarconTrimReachTests.A_figure_played_later_on_a_worker_thread_keeps_its_sounds_trim : a real delay inside the sound player, twice; the player takes no clock there
 JJFlexWpf.Tests.EngineKeepUpPipelineTests.Sustained_slow_processing_must_warn_even_above_the_gap_threshold : a stand-in engine that is really slow; the measurement reads the computer's clock
+JJFlexWpf.Tests.SliceCreateAndExtrasDoorsTests.Nothing_is_said_of_extras_on_a_connection_that_ended : the app's 3 second wait for each slice's answer runs out twice
 JJFlexWpf.Tests.TxClaritySurfaceTests.The_twin_equals_a_live_shaped_conditioner_sample_for_sample_with_clarity_and_both_passband_edges : one line renders the whole take again for every sample it compares; once is enough
 project Radios.Tests
 Radios.Tests.DialogReachabilityTests.Every_dialog_is_constructed_somewhere_or_says_why_not : it reads all the source, and so do its neighbours; one reading could serve the class

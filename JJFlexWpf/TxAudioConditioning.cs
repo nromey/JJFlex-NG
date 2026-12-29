@@ -175,7 +175,10 @@ namespace JJFlexWpf
         /// are going (a toggle, a "next" row, one step of a lever), and for
         /// "is this already what was asked?".
         /// </summary>
-        internal static TxShaping AskedShaping()
+        internal static TxShaping AskedShaping() => AskedShaping(null);
+
+        /// <summary><see cref="AskedShaping()"/>, showing <paramref name="step"/> the three as in force and then after each waiting change in turn.</summary>
+        private static TxShaping AskedShaping(Action<TxShaping>? step)
         {
             var chain = _chain;
             TxShaping asked;
@@ -187,10 +190,11 @@ namespace JJFlexWpf
                 // other chain says nothing about these intents.
                 waiting = _waitingEdits.Where(w => ReferenceEquals(w.Chain, chain)).ToArray();
             }
+            step?.Invoke(asked);
             // Outside the lock: an edit may read the controller's own notes.
             foreach (var w in waiting)
             {
-                try { w.Edit(asked); }
+                try { w.Edit(asked); step?.Invoke(asked); }
                 catch (Exception ex) { Trace.WriteLine("TxAudioConditioning: a waiting change could not be read ahead: " + ex.GetType().Name + ": " + ex.Message); }
             }
             return asked;
@@ -1660,10 +1664,13 @@ namespace JJFlexWpf
         /// <summary>One band of JJ Clarity on or off (the high band adds brightness, the low band fullness): a switch (S2).</summary>
         public static TxChangeResult SetClarityBandEnabled(bool high, bool on)
         {
-            // While edits wait, the loaded preset is still in force. A second
-            // press can undo the first. Restore its name only on a full match,
-            // never by guessing a preset from a custom setting.
-            var preset = JJPortaudio.ClarityPresets.Find(ClaritySetup.PresetId ?? "");
+            // While edits wait, a second press can undo the first. Restore the
+            // name of the preset last loaded, in force or itself still waiting
+            // (#1566), and only on a full match, never by guessing a preset
+            // from a custom setting.
+            string loaded = "";
+            AskedShaping(s => { if (s.Clarity.PresetId is { Length: > 0 } id) loaded = id; });
+            var preset = JJPortaudio.ClarityPresets.Find(loaded);
             return ShapingSwitch(s =>
             {
                 s.Clarity.Band(high).Enabled = on;

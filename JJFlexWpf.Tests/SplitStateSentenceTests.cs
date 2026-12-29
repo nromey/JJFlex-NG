@@ -204,10 +204,10 @@ public sealed class SplitStateSentenceTests : IDisposable
 
     /// <summary>Every door that releases a slice says it through the one helper: the doors a test cannot press are held from source.</summary>
     [Theory]
-    [InlineData("FreqOutHandlers.cs", 2)]
-    [InlineData("KeyCommands.cs", 1)]
-    [InlineData("NativeMenuBar.cs", 2)]
-    [InlineData("Controls/ScreenFieldsPanel.xaml.cs", 2)]
+    [InlineData("FreqOutHandlers.cs", 1)]
+    [InlineData("SliceDoors.cs", 1)]   // the extras, for all four doors (#1617)
+    [InlineData("NativeMenuBar.cs", 1)]
+    [InlineData("Controls/ScreenFieldsPanel.xaml.cs", 1)]
     public void Every_release_door_says_the_split_state_through_the_one_helper(string file, int doors)
     {
         string source = File.ReadAllText(Path.Combine(Root(), "JJFlexWpf", file));

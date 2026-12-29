@@ -1733,31 +1733,7 @@ public partial class KeyCommands
             Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.command_needs_radio"), Radios.VerbosityLevel.Critical, true);
             return;
         }
-        int before = rig.MyNumSlices;
-        if (before <= 1)
-        {
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.slice.only_one_active"), Radios.VerbosityLevel.Terse, true);
-            return;
-        }
-        if (rig.ReleasingExtrasWouldHitTransmit)
-        {
-            FlexBase.SayReleaseRefusedWhileTransmitting();
-            return;
-        }
-        bool wasSplit = rig.IsSplit;
-        if (rig.ReleaseAllExtraSlices())
-        {
-            EarconPlayer.MuteAllOnTone();
-            int removed = before - 1;
-            string keptLetter = rig.VFOToLetter(rig.RXVFO);
-            Radios.ScreenReaderOutput.Speak(
-                SliceSentence.Released(rig, removed == 1
-                    ? Radios.Lexicon.Get("settings.slice.released_extras_one",
-                        ("removed", removed), ("keptLetter", keptLetter))
-                    : Radios.Lexicon.Get("settings.slice.released_extras_many",
-                        ("removed", removed), ("keptLetter", keptLetter)), wasSplit),
-                Radios.VerbosityLevel.Terse, true);
-        }
+        SliceDoors.ReleaseExtras(rig, FreqOutHandlers.SaySliceDoor);
     }
 
     private void ShowStatusDialogHandler()

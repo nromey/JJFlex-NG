@@ -111,6 +111,13 @@ namespace Radios
         private volatile int _pendingRemovals;
 
         /// <summary>
+        /// The slices whose removal has been asked for and not answered yet, so
+        /// that the next release does not land you on one of them. Under
+        /// <see cref="mySlices"/>'s lock.
+        /// </summary>
+        private readonly HashSet<Slice> _slicesGoing = new HashSet<Slice>();
+
+        /// <summary>
         /// number of Panadapters and slices for this radio instance.
         /// </summary>
         public int MyNumSlices
@@ -147,14 +154,16 @@ namespace Radios
         private enum DiagnosticSlicePurpose { None, Listenback, Loopback, OffAir }
         public bool NewSlice() => NewSlice(null);
 
-        private bool NewSlice(LoopbackSliceResources resources, DiagnosticSlicePurpose diagnosticPurpose = DiagnosticSlicePurpose.None)
+        // Use model-based TotalMaxSlices (always correct) instead of theRadio.MaxSlices
+        // which reports available-remaining (can be 0 at startup when profile fills all slots).
+        // Subtract _pendingRemovals to account for queued-but-not-yet-processed Close() calls.
+        private bool SlicesAreFull => (theRadio?.SliceList.Count ?? 0) - _pendingRemovals >= TotalMaxSlices;
+
+        /// <param name="ended">Told on the queue's thread, once, if true was returned: whether the slice came (<see cref="CreateSlice"/>).</param>
+        private bool NewSlice(LoopbackSliceResources resources, DiagnosticSlicePurpose diagnosticPurpose = DiagnosticSlicePurpose.None, Action<bool> ended = null)
         {
-            // Use model-based TotalMaxSlices (always correct) instead of theRadio.MaxSlices
-            // which reports available-remaining (can be 0 at startup when profile fills all slots).
-            // Subtract _pendingRemovals to account for queued-but-not-yet-processed Close() calls.
-            int effectiveCount = (theRadio?.SliceList.Count ?? 0) - _pendingRemovals;
-            Tracing.TraceLine($"NewSlice: effective={effectiveCount} totalMax={TotalMaxSlices}", TraceLevel.Info);
-            if (theRadio == null || effectiveCount >= TotalMaxSlices) return false;
+            Tracing.TraceLine($"NewSlice: ours={MyNumSlices} removals waiting={_pendingRemovals} totalMax={TotalMaxSlices}", TraceLevel.Info);
+            if (theRadio == null || SlicesAreFull) return false;
 
             // Capture the current RX/TX slices by IDENTITY (radio index) —
             // the new slice may insert below them and shift their positions,
@@ -163,7 +172,6 @@ namespace Radios
             int myRXSliceIndex = VFOToSliceIndex(RXVFO);
             int myTXSliceIndex = VFOToSliceIndex(TXVFO);
             resources?.ExpectCreationReply();
-            mySliceAdded = false; // need to know when slice added.
             // #117: an operator-requested layout is provisional and gets a
             // receipt. A check's temporary listener is not their request.
             if (diagnosticPurpose == DiagnosticSlicePurpose.None) NoteOperatorChangedSliceSet();
@@ -172,8 +180,11 @@ namespace Radios
             // Loopback and off-air share this setup. Their one purpose-specific
             // announcement belongs to the confirmed start line, after the
             // ears exist; a progress line here was rescued after keying.
-            q.Enqueue((FunctionDel)(() =>
+            return q.Enqueue((FunctionDel)(() =>
             {
+                // Cleared as this one is asked for: with two on the queue, the
+                // first one's arrival said yes for the second (#1617).
+                mySliceAdded = false;
                 if (resources == null) theRadio.RequestPanafall();
                 else theRadio.SendReplyCommand((sequence, code, reply) => resources.CreatedPanReply(code, reply),
                     "display panafall create x=100 y=100");
@@ -202,8 +213,8 @@ namespace Radios
                 {
                     Tracing.TraceLine("NewSlice:counts don't match", TraceLevel.Error);
                 }
+                ended?.Invoke(mySliceAdded);
             }));
-            return true;
         }
 
         /// <summary>
@@ -248,17 +259,28 @@ namespace Radios
             // still costs one receipt, not one per slice.
             NoteOperatorChangedSliceSet();
             _pendingRemovals++;
+            lock (mySlices) _slicesGoing.Add(slc);
+            Action<SliceReleaseAnswer> tell = came =>
+            {
+                lock (mySlices) _slicesGoing.Remove(slc);
+                ended?.Invoke(came);
+            };
             bool queued = q.Enqueue((FunctionDel)(() =>
             {
                 // A key may have come between the press and here (#1431).
-                if (RemovalRefusedAtItsRun(slc, move, ended)) { _pendingRemovals--; return; }
+                if (RemovalRefusedAtItsRun(slc, move) is { } refused)
+                {
+                    _pendingRemovals--;
+                    tell(refused);
+                    return;
+                }
                 // Noticed as it is sent (#1444, repair round six): a check whose
                 // route is on this slice is broken here, whatever was true when
                 // the removal was asked.
                 // Refused there (repair round eight): neither the slice nor its
                 // panadapter is closed, for closing the panadapter removes the
                 // slice too.
-                if (!CloseSliceNoticed(slc, "removing a slice")) { _pendingRemovals--; ended?.Invoke(SliceReleaseAnswer.Refused); return; }
+                if (!CloseSliceNoticed(slc, "removing a slice")) { _pendingRemovals--; tell(SliceReleaseAnswer.Refused); return; }
                 pan?.Close();   // a slice whose panadapter has not been told to us yet still gets its answer
                 _pendingRemovals--;
                 // This slice, not any slice: with two releases on the queue the
@@ -266,15 +288,19 @@ namespace Radios
                 if (!await(() => { lock (mySlices) return !mySlices.Contains(slc); }, 3000))
                 {
                     Tracing.TraceLine("RemoveSlice:the slice was still in our list three seconds after its removal was sent", TraceLevel.Error);
-                    ended?.Invoke(SliceReleaseAnswer.Refused);
+                    tell(SliceReleaseAnswer.StillThere);
                 }
                 else
                 {
                     Tracing.TraceLine($"RemoveSlice:sent, and the slice has left our list, new count={MyNumSlices}", TraceLevel.Info);
-                    ended?.Invoke(SliceReleaseAnswer.Released);
+                    tell(SliceReleaseAnswer.Released);
                 }
             }));
-            if (!queued) _pendingRemovals--;
+            if (!queued)
+            {
+                _pendingRemovals--;
+                lock (mySlices) _slicesGoing.Remove(slc);
+            }
             return queued;
         }
 
