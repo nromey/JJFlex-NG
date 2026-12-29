@@ -112,7 +112,8 @@ public sealed class NoiseOwnDefaultTests
         {
             f.Radio.LevelAnswerMs = 120;
             f.Radio.Levels["radio_nr"] = 40;
-            string none = Lexicon.Get("audio.noise_surface.defaults_radio", ("engine", Lexicon.Get(f.Catalog.Find("radio_nr")!.LabelKey)));
+            string label = f.Catalog.Find("radio_nr")!.LabelKey;
+            string none = Lexicon.Get("audio.noise_surface.defaults_radio", ("engine", Lexicon.Get(label)));
             keys.Handle(Keys.Back);
             Assert.Equal(none, f.Spoken.Last);
             Assert.True(keys.Handle(Save));
