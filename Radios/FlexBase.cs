@@ -10427,43 +10427,32 @@ namespace Radios
         public int RXVFO
         {
             get { return _RXVFO; }
-            set { SetReceiveVFO(value, null); }
-        }
-
-        /// <param name="puttingBackAfter">
-        /// Null for a choice. Otherwise this only puts a slice back, and does
-        /// nothing, now or as the command runs, once a choice newer than this
-        /// one was made (#1617).
-        /// </param>
-        private void SetReceiveVFO(int value, SliceChoice puttingBackAfter)
-        {
-            int old;
-            lock (mySlices)
+            set
             {
-                if (puttingBackAfter == null) _rxChosen = new SliceChoice(VFOToSlice(value));
-                else if (!ReferenceEquals(_rxChosen, puttingBackAfter)) return;
-                old = _RXVFO;
-                _RXVFO = value;
+                if (_RXVFO != value)
+                {
+                    int old = _RXVFO;
+                    _RXVFO = value;
+                    // Counted before anything is sent (repair 3), by identity (repair 4).
+                    NoteReceiveSliceSelection("setter");
+                    Tracing.TraceLine($"RXVFO:{old}→{value} valid={ValidVFO(value)} slices={MyNumSlices}", TraceLevel.Info);
+                    // A spoken tuning correction was about the slice left behind (R3),
+                    // and so was Home's return status (round three).
+                    RetireTuneCorrection("a change of selected slice");
+                    RetireReturnStatus("a change of selected slice");
+                    if (ValidVFO(value))
+                    {
+                        // Capture the slice at set time (identity): if the
+                        // roster shifts before the queue runs, the command
+                        // still lands on the slice the user addressed, not on
+                        // whatever occupies that position later. (QB Track J)
+                        Slice s = VFOToSlice(value);
+                        if (s != null) q.Enqueue((FunctionDel)(() => { if (StillOurs(s)) s.Active = true; }), "Active");
+                        //await(() => { return (_RXVFO == value); }, 1000);
+                    }
+                    // else we don't reset it.
+                }
             }
-            if (old == value) return;
-            // Counted before anything is sent (repair 3), by identity (repair 4).
-            NoteReceiveSliceSelection("setter");
-            Tracing.TraceLine($"RXVFO:{old}→{value} valid={ValidVFO(value)} slices={MyNumSlices}", TraceLevel.Info);
-            // A spoken tuning correction was about the slice left behind (R3),
-            // and so was Home's return status (round three).
-            RetireTuneCorrection("a change of selected slice");
-            RetireReturnStatus("a change of selected slice");
-            if (!ValidVFO(value)) return;   // we don't reset it
-            // Capture the slice at set time (identity): if the
-            // roster shifts before the queue runs, the command
-            // still lands on the slice the user addressed, not on
-            // whatever occupies that position later. (QB Track J)
-            Slice s = VFOToSlice(value);
-            if (s != null) q.Enqueue((FunctionDel)(() =>
-            {
-                if (puttingBackAfter != null && !ReferenceEquals(_rxChosen, puttingBackAfter)) return;
-                if (StillOurs(s)) s.Active = true;
-            }), "Active");
         }
 
         internal int _TXVFO = noVFO;
@@ -10474,39 +10463,32 @@ namespace Radios
         }
 
         /// <param name="forRelease">The release this move is for, which asks again as it is sent (#1431).</param>
-        /// <param name="puttingBackAfter">As <see cref="SetReceiveVFO"/>'s, for transmit.</param>
-        private void SetTransmitVFO(int value, TransmitMoveForRelease forRelease, SliceChoice puttingBackAfter = null)
+        private void SetTransmitVFO(int value, TransmitMoveForRelease forRelease)
         {
-            if (puttingBackAfter != null && !ReferenceEquals(_txChosen, puttingBackAfter)) return;
-            // While an Audio Check holds the transmitter, moving the
-            // transmit slice is refused before anything records it
-            // (#1444, repair round eight).
-            if (_TXVFO != value && ValidVFO(value) && VFOToSlice(value) is Slice moving
-                && RefusedWhileCheckHolds("transmit-slice",
-                    new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
-                return;
-            lock (mySlices)
+            if (_TXVFO != value)
             {
-                if (puttingBackAfter == null)
-                {
-                    _txChosen = new SliceChoice(VFOToSlice(value));
-                    if (forRelease != null) forRelease.Choice = _txChosen;
-                }
-                else if (!ReferenceEquals(_txChosen, puttingBackAfter)) return;
-                if (_TXVFO == value) return;
+                // While an Audio Check holds the transmitter, moving the
+                // transmit slice is refused before anything records it
+                // (#1444, repair round eight).
+                if (ValidVFO(value) && VFOToSlice(value) is Slice moving
+                    && RefusedWhileCheckHolds("transmit-slice",
+                        new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
+                    return;
                 _TXVFO = value;
+                if (ValidVFO(value))
+                {
+                    // Capture at set time — see RXVFO. The old raw
+                    // mySlices[value] inside the lambda resolved the
+                    // position at queue-execution time, which could be a
+                    // different slice (or out of range) after churn.
+                    Slice s = VFOToSlice(value);
+                    // Through the one designation path (#1444, repair round
+                    // six): pending from now, noticed as it is sent.
+                    if (s != null) QueueTransmitDesignationUnless(s, true, "the transmit slice designation",
+                        forRelease == null ? null : () => TransmitMoveRefusedAtItsRun(forRelease, s));
+                    //await(() => { return (_TXVFO == value); }, 1000);
+                }
             }
-            if (!ValidVFO(value)) return;
-            // Capture at set time — see RXVFO. The old raw
-            // mySlices[value] inside the lambda resolved the
-            // position at queue-execution time, which could be a
-            // different slice (or out of range) after churn.
-            Slice s = VFOToSlice(value);
-            // Through the one designation path (#1444, repair round
-            // six): pending from now, noticed as it is sent.
-            if (s != null) QueueTransmitDesignationUnless(s, true, "the transmit slice designation",
-                forRelease != null ? () => TransmitMoveRefusedAtItsRun(forRelease, s)
-                : puttingBackAfter != null ? () => !ReferenceEquals(_txChosen, puttingBackAfter) : null);
         }
 
         /// <summary>
@@ -10519,10 +10501,7 @@ namespace Radios
         /// the radio until one is designated again. A legitimate radio state
         /// (slice set N tx=0 with no successor); doubles as a soft TX lockout.
         /// </summary>
-        public void ClearTransmitSlice() => ClearTransmitSlice(null);
-
-        /// <param name="puttingBackAfter">As <see cref="SetReceiveVFO"/>'s: puts back that none transmits.</param>
-        private void ClearTransmitSlice(SliceChoice puttingBackAfter)
+        public void ClearTransmitSlice()
         {
             int vfo = _TXVFO;
             var s = VFOToSlice(vfo);
@@ -10530,15 +10509,9 @@ namespace Radios
             if (s != null && RefusedWhileCheckHolds("transmit-slice",
                     new CheckPowerClaim.PowerRoute.Change(null, null, null, s.Index, null, false)))
                 return;
-            lock (mySlices)
-            {
-                if (puttingBackAfter == null) _txChosen = new SliceChoice(null, cleared: true);
-                else if (!ReferenceEquals(_txChosen, puttingBackAfter)) return;
-                _TXVFO = noVFO;
-            }
             if (s != null)
-                QueueTransmitDesignationUnless(s, false, "clearing the transmit slice",
-                    puttingBackAfter == null ? null : () => !ReferenceEquals(_txChosen, puttingBackAfter));
+                QueueTransmitDesignation(s, false, "clearing the transmit slice");
+            _TXVFO = noVFO;
             CommitSliceFacts(null, () => ForgetTransmitCaches(null));
             Tracing.TraceLine($"ClearTransmitSlice: was vfo={vfo}", TraceLevel.Info);
         }
