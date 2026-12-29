@@ -165,6 +165,12 @@ namespace Radios
             Tracing.TraceLine($"NewSlice: ours={MyNumSlices} removals waiting={_pendingRemovals} totalMax={TotalMaxSlices}", TraceLevel.Info);
             if (theRadio == null || SlicesAreFull) return false;
 
+            // Capture the current RX/TX slices by IDENTITY (radio index) —
+            // the new slice may insert below them and shift their positions,
+            // so a stored position replayed after the add can land on the
+            // wrong slice. (QB Track J)
+            int myRXSliceIndex = VFOToSliceIndex(RXVFO);
+            int myTXSliceIndex = VFOToSliceIndex(TXVFO);
             resources?.ExpectCreationReply();
             // #117: an operator-requested layout is provisional and gets a
             // receipt. A check's temporary listener is not their request.
@@ -179,7 +185,6 @@ namespace Radios
                 // Cleared as this one is asked for: with two on the queue, the
                 // first one's arrival said yes for the second (#1617).
                 mySliceAdded = false;
-                var before = SlicesNow();
                 if (resources == null) theRadio.RequestPanafall();
                 else theRadio.SendReplyCommand((sequence, code, reply) => resources.CreatedPanReply(code, reply),
                     "display panafall create x=100 y=100");
@@ -195,7 +200,14 @@ namespace Radios
                 {
                     if (resources?.Slice != null && diagnosticPurpose != DiagnosticSlicePurpose.None)
                         lock (_sliceSettleLock) _diagnosticSlices[resources.Slice] = diagnosticPurpose;
-                    PutBackWhatTheNewSliceTook(before);
+                    // restore VFOs by identity.
+                    int rxVfo = SliceIndexToVFO(myRXSliceIndex);
+                    if (rxVfo >= 0) RXVFO = rxVfo;
+                    if (CanTransmit)
+                    {
+                        int txVfo = SliceIndexToVFO(myTXSliceIndex);
+                        if (txVfo >= 0) TXVFO = txVfo;
+                    }
                 }
                 else
                 {

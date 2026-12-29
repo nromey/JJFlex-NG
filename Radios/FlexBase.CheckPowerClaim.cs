@@ -1823,6 +1823,8 @@ public partial class FlexBase
     /// when the queue runs; the pending record is cleared then, unless a newer
     /// one has replaced it.
     /// </summary>
+    private void QueueTransmitDesignation(Slice s, bool transmit, string route) => QueueTransmitDesignationUnless(s, transmit, route, null);
+
     /// <param name="refusedAtItsRun">Asked as the queue runs it; true sends nothing.</param>
     private void QueueTransmitDesignationUnless(Slice s, bool transmit, string route, Func<bool>? refusedAtItsRun)
     {

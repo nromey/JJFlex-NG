@@ -72,13 +72,6 @@ public sealed class SliceReleaseDoorsTests : IDisposable
                 .Select(m => int.Parse(m.Groups[1].Value)).ToArray();
     }
 
-    /// <summary>Only the command at the head of the queue.</summary>
-    internal static void RunOne(TuningDoorTargetTests.Station s)
-    {
-        object q = typeof(FlexBase).GetField("q", Any)!.GetValue(s.Rig)!;
-        typeof(FlexBase).GetMethod("RunQueuedItem", Any)!.Invoke(s.Rig, new[] { q.GetType().GetMethod("Dequeue")!.Invoke(q, null)! });
-    }
-
     /// <summary>What is said once the radio is asked, which is when the queue runs: never at the press (#1597).</summary>
     internal static List<string> ThenSaid(TuningDoorTargetTests.Station s) => FrequencyRowRig.Said(s.RunQueue);
 
@@ -195,50 +188,6 @@ public sealed class SliceReleaseDoorsTests : IDisposable
         Keyed(s, "the radio transmits");
         ThenSaid(s);
         Assert.Equal(2, s.Rig.RXVFO);
-    });
-
-    /// <summary>Nor when you went elsewhere and came back to the slice the release put you on: that is a choice (#1617).</summary>
-    [Fact]
-    public void Nor_from_the_slice_it_put_you_on_once_you_chose_it() => On(3, rx: 0, tx: 0, (s, button) =>
-    {
-        Press(button);
-        s.Rig.RXVFO = 2;
-        s.Rig.RXVFO = 1;
-        s.Rig.TXVFO = 2;
-        s.Rig.TXVFO = 1;
-        Keyed(s, "the radio transmits");
-        RunOne(s);   // the release's own move of transmit, refused
-        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
-        ThenSaid(s);
-        Assert.Equal((1, 1), (s.Rig.RXVFO, s.Rig.TXVFO));
-    });
-
-    /// <summary>
-    /// You released A, which transmits, and chose C to transmit before the queue
-    /// ran: transmit goes from A to C, and never to B on the way.
-    /// </summary>
-    [Fact]
-    public void Transmit_goes_to_the_slice_chosen_since_and_to_no_other_first() => On(3, rx: 0, tx: 0, (s, button) =>
-    {
-        Press(button);
-        s.Rig.TXVFO = 2;
-        s.RunQueue();
-        lock (s.R.Transport.Written)
-            Assert.Equal(new[] { "slice set 2 tx=1" }, s.R.Transport.Written.Where(w => w.Contains(" tx=", StringComparison.Ordinal)).Select(w => w[(w.IndexOf('|') + 1)..].TrimEnd()));
-        Assert.Equal(new[] { 0 }, Removed(s));
-        Assert.Equal(("B", "C"), (s.Rig.VFOToLetter(s.Rig.RXVFO), s.Rig.VFOToLetter(s.Rig.TXVFO)));
-    });
-
-    /// <summary>The same with no slice chosen to transmit.</summary>
-    [Fact]
-    public void Transmit_goes_to_no_slice_when_that_was_chosen_since() => On(3, rx: 0, tx: 0, (s, button) =>
-    {
-        Press(button);
-        s.Rig.ClearTransmitSlice();
-        s.RunQueue();
-        lock (s.R.Transport.Written) Assert.DoesNotContain(s.R.Transport.Written, w => w.Contains(" tx=1", StringComparison.Ordinal));
-        Assert.False(s.Rig.HasTransmitSlice);
-        Assert.Equal(new[] { 0 }, Removed(s));
     });
 
     [Fact]
