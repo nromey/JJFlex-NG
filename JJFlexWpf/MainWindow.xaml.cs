@@ -2158,6 +2158,13 @@ public partial class MainWindow : UserControl
         _fallenRig != null && ReferenceEquals(_fallenRig, RigControl) && !_fallenRig.IsConnected;
 
     /// <summary>
+    /// The no-radio Home is up and no radio is connected: a change of UI mode
+    /// during the wait must not bring the radio's fields back (#1596). A radio
+    /// still there, after a Disconnect that failed, is not this.
+    /// </summary>
+    private bool NoRadioHomeHeld => _disconnectShellUp && RigControl?.IsConnected != true;
+
+    /// <summary>
     /// The connection fell with nobody closing the radio (#1596): Home becomes
     /// the no-radio Home every close makes, and the wait for the page starts.
     /// Layout only. The radio is not closed, and nothing that releases a key or
@@ -3301,12 +3308,13 @@ public partial class MainWindow : UserControl
         // LoadFieldsPanelVisibleCallback branch that used to stand here was
         // dead — the callback was never assigned — so this line is what has
         // always decided the panel's visibility.
-        FieldsPanel.Visibility = FieldsPanelUserVisible ? Visibility.Visible : Visibility.Collapsed;
+        // Not while Home has no radio: its fields would be the radio's that went.
+        FieldsPanel.Visibility = FieldsPanelUserVisible && !NoRadioHomeHeld ? Visibility.Visible : Visibility.Collapsed;
 
         SetTextAreasVisible(true);
         LoggingPanel.Visibility = Visibility.Collapsed;
 
-        if (RigControl != null && _radioPowerOn)
+        if (RigControl != null && _radioPowerOn && !HomeRadioFell)
             SetupFreqout();
     }
 
@@ -4835,7 +4843,18 @@ public partial class MainWindow : UserControl
         // A radio is genuinely here now, which retires the rescue page. Done at
         // Started rather than at power-on because everything below assumes the
         // full Home layout exists, and the two are only milliseconds apart.
-        ExitRescueMode();
+        //
+        // Unless it has gone again since: the start's answer is from before the
+        // Connecting window closed, and the radio may have powered on and
+        // dropped in between (#1596). Then Home has no radio, and the wait that
+        // drop started goes on, or starts here if its notice is still queued.
+        if (RigControl is { IsConnected: false } gone)
+        {
+            Tracing.TraceLine("MainWindow.OnRadioStarted: the radio has gone since it started; Home stays without one", TraceLevel.Warning);
+            _radioWasOnHome = true;
+            RadioFellFromHome(gone);
+        }
+        else ExitRescueMode();
 
         SetupBoxes();
         if (RigControl != null) Dialogs.AudioWorkshopDialog.NotifyRigReady(RigControl);
@@ -4860,15 +4879,24 @@ public partial class MainWindow : UserControl
         // ten hooks and nothing ever assigned one.
         WireLoggingRadioPane();
 
-        // Disable controls initially — PowerNowOn enables them when radio powers on
-        EnableDisableWindowControls(false);
-
         // Start polling
         PollTimerEnabled = true;
 
-        StatusText.Text = Radios.Lexicon.Get("connect.home.status_waiting_power_on");
+        HomeWaitsForPowerOn();
 
         RunStartupAdvisories();
+    }
+
+    /// <summary>
+    /// Disable the controls and say what is waited for: PowerNowOn enables them.
+    /// A radio that has gone is not waited for, and one back by itself powers
+    /// nothing on again, so its controls are left as they are (#1596).
+    /// </summary>
+    private void HomeWaitsForPowerOn()
+    {
+        if (HomeRadioFell) return;
+        EnableDisableWindowControls(false);
+        StatusText.Text = Radios.Lexicon.Get("connect.home.status_waiting_power_on");
     }
 
     /// <summary>
@@ -6083,6 +6111,12 @@ public partial class MainWindow : UserControl
             _enableDisableControls.Add(TransmitButton);
             _enableDisableControls.Add(TuneToggleButton);
             _enableDisableControls.Add(AntennaTuneButton);
+        }
+        // A power-on notice can come after the drop: the no-radio Home keeps
+        // them away until the radio is back (#1596).
+        if (HomeRadioFell) return;
+        if (RigControl.MyCaps.HasCap(RigCaps.Caps.ManualTransmit))
+        {
             TransmitButton.Visibility = Visibility.Visible;
             TuneToggleButton.Visibility = Visibility.Visible;
         }

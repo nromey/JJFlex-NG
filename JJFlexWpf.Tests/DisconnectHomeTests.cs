@@ -547,6 +547,117 @@ public sealed class DisconnectHomeTests
         Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
     });
 
+    /// <summary>Out of Logging mode while the three minutes still run: the no-radio Home, not the dead radio's fields.</summary>
+    [Fact]
+    public void Leaving_Logging_mode_during_the_wait_shows_the_no_radio_Home() => RunOnTheAir((h, transport) =>
+    {
+        h.Toggle(open: true);
+        h.Main.ApplyUIMode(UIMode.Logging);
+        Falls(transport);
+        object display = DisplayFields(h);
+        h.Main.ApplyUIMode(UIMode.Radio);
+
+        Assert.True(h.Countdown!.IsEnabled);
+        Assert.Equal(Visibility.Visible, h.RadioControls.Visibility);
+        AssertNoRadioHome(h);
+        Assert.Same(display, DisplayFields(h));   // and the display is not built again from a radio that has gone
+
+        transport.Reconnect();
+        Layout.Drain();
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+        h.AssertMeters(open: true);
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+        Assert.NotSame(display, DisplayFields(h));
+    });
+
+    /// <summary>A Disconnect that failed leaves the radio there: leaving Logging mode still brings its fields.</summary>
+    [Fact]
+    public void Leaving_Logging_mode_with_the_radio_still_there_shows_its_fields() => RunWithARadio(h =>
+    {
+        GiveCaps(h, true);
+        RadioIs(h, connected: true);
+        TearDownAndThrow(h);
+        h.Main.ApplyUIMode(UIMode.Logging);
+        h.Main.ApplyUIMode(UIMode.Radio);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+    });
+
+    private static void AssertNoRadioHome(Layout h)
+    {
+        Assert.Equal(Visibility.Collapsed, h.Fields.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Meters.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.Panadapter.Visibility);
+        AssertRadioButtons(h, Visibility.Collapsed, Visibility.Collapsed);
+    }
+
+    /// <summary>The frequency display's fields: a new set each time it is built for a radio.</summary>
+    private static object DisplayFields(Layout h) => typeof(JJFlexWpf.Controls.FrequencyDisplay).GetField("_fields", Any)!.GetValue(h.FreqOut)!;
+
+    // ── The radio goes between its power-on and the end of the connect (#1596) ──
+
+    /// <summary>
+    /// The end of a connect, on the word of a start that had succeeded. The
+    /// window's constructor did not run, so it stops at the first control that
+    /// is not there; the layout has been decided by then.
+    /// </summary>
+    private static void TheConnectEnds(Layout h)
+    {
+        try { h.Main.OnRadioStarted(); }
+        catch (NullReferenceException) { }
+        Layout.Drain();
+    }
+
+    /// <param name="heard">Whether the window has been told of the drop before the connect ends, or hears of it after.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_drop_before_the_connect_ends_is_not_undone_by_its_end(bool heard) => RunOnTheAir((h, transport) =>
+    {
+        if (heard) Falls(transport); else transport.Fall();
+        TheConnectEnds(h);
+        Assert.False(h.Rig.IsConnected);
+        Assert.True(h.Countdown?.IsEnabled ?? false);
+        AssertNoRadioHome(h);
+        h.Call("HomeWaitsForPowerOn");   // the end of the same step
+        Assert.Equal(Lexicon.Get("connect.home.status_ready_no_radio"), ((System.Windows.Controls.TextBlock)Get(h, "StatusText")!).Text);
+
+        PowersOn(h);                     // its power-on notice was still on its way
+        AssertNoRadioHome(h);
+
+        TheWaitEnds(h);
+        Assert.True(h.Main.InRescueMode);
+
+        transport.Reconnect();
+        Layout.Drain();
+        Assert.False(h.Main.InRescueMode);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+        AssertRadioButtons(h, Visibility.Visible, Visibility.Visible);
+    });
+
+    /// <summary>The page was up when he chose the radio: the end of a connect that lost it again leaves the page.</summary>
+    [Fact]
+    public void A_connect_from_the_page_that_loses_its_radio_leaves_the_page() => RunOnTheAir((h, transport) =>
+    {
+        Put(h, "_rescueMode", true);
+        h.Main.ApplyUIMode(UIMode.Radio);
+        transport.Fall();
+        TheConnectEnds(h);
+        Assert.True(h.Main.InRescueMode);
+        Assert.Equal(Visibility.Visible, h.RescuePage.Visibility);
+        Assert.Equal(Visibility.Collapsed, h.RadioControls.Visibility);
+    });
+
+    /// <summary>Control: the radio is there at the end of the connect, and Home is given back as ever.</summary>
+    [Fact]
+    public void A_connect_that_ends_with_its_radio_there_ends_the_wait() => RunOnTheAir((h, transport) =>
+    {
+        h.Call("RestoreNoRadioShell");
+        Assert.True(h.Countdown!.IsEnabled);
+        TheConnectEnds(h);
+        Assert.False(h.Countdown.IsEnabled);
+        Assert.Equal(Visibility.Visible, h.Fields.Visibility);
+    });
+
     /// <summary>A drop can come under a dialog or another program, and must not take the operator out of it.</summary>
     [Fact]
     public void A_drop_while_Home_has_no_focus_takes_none() => RunOnTheAir((h, transport) =>
