@@ -1438,7 +1438,7 @@ public partial class MetersPanel : UserControl
     private void PersistMeterChoices()
     {
         if (_loading) return;
-        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, PanelChoicesNow());
+        PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, PanelChoicesNow(), panel: true);
     }
 
     /// <summary>
@@ -1489,11 +1489,12 @@ public partial class MetersPanel : UserControl
     /// </remarks>
     internal static bool PersistChoice(Action<AudioOutputConfig> writeInto)
     {
-        if (AudioOutputConfig.EngineHoldsSavedConfig
-            && Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke() is { } held)
-            writeInto(held);
-        return PersistMeterChoices(AudioConfigSource, RadioConfig.AppDataRoot, writeInto);
+        // One object: with a radio open the two sources give the same one.
+        var held = Dialogs.AudioWorkshopDialog.AudioConfigSource?.Invoke();
+        return PersistMeterChoices(() => AudioConfigSource?.Invoke() ?? held, RadioConfig.AppDataRoot, writeInto);
     }
+
+    private static readonly ChoiceNotSavedNotice PanelNotSaved = new();
 
     /// <summary>
     /// The save itself, apart from the panel so a test can run it.
@@ -1515,27 +1516,33 @@ public partial class MetersPanel : UserControl
     /// </remarks>
     /// <returns>True when the change was written. One that could not be is said
     /// (<see cref="AudioOutputConfig.SayChoiceNotSaved"/>), and stays in use.</returns>
+    /// <param name="panel">The panel's own save, which hands over all its settings each time: only the
+    /// ones changed since they were put in use or last saved are written (#1583).</param>
     internal static bool PersistMeterChoices(
-        Func<AudioOutputConfig?>? liveSource, string? rootDir, Action<AudioOutputConfig> writeInto)
+        Func<AudioOutputConfig?>? liveSource, string? rootDir, Action<AudioOutputConfig> writeInto, bool panel = false)
     {
         // Before the saved config has reached the engine, the engine holds no
         // meters, and saving it would write an empty list over the operator's.
         if (!AudioOutputConfig.EngineHoldsSavedConfig)
         {
             System.Diagnostics.Trace.WriteLine("MetersPanel: the saved meters are not loaded yet; the change was not saved");
+            // With settings that stand in for a file that could not be read, nothing saves the
+            // meters for the rest of the session, so a change to one is said not to be saved. The
+            // panel's own switches are saved alone, and say so themselves when they are not.
+            if (panel && AudioOutputConfig.MetersChangedWithoutTheFile(liveSource?.Invoke(), writeInto)) PanelNotSaved.Note(false);
             return false;
         }
         bool saved = false;
         try
         {
-            if (liveSource?.Invoke() is { } live) writeInto(live);
-            saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto);
+            saved = AudioOutputConfig.UpdateSaved(rootDir, writeInto, liveSource?.Invoke(), panelChangesOnly: panel);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine("MetersPanel: saving the meters failed: " + ex.Message);
         }
-        if (!saved) AudioOutputConfig.SayChoiceNotSaved();
+        if (panel) PanelNotSaved.Note(saved);   // a slider saves at every step
+        else if (!saved) AudioOutputConfig.SayChoiceNotSaved();
         return saved;
     }
 

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Radios.KeyOwnership;
 using Xunit;
 using static Radios.Tests.KeyOwn;
@@ -48,23 +49,27 @@ namespace Radios.Tests
             Assert.Empty(fake.Refusals);
         }
 
-        public static IEnumerable<object[]> MenuNavigationKeys()
+        /// <summary>By name, so that every row is listed before a run: a chord cannot be.</summary>
+        private static Dictionary<string, KeyChord> MenuChords() => new()
         {
-            yield return new object[] { new KeyChord(GestureKey.Up) };
-            yield return new object[] { new KeyChord(GestureKey.Left) };
-            yield return new object[] { new KeyChord(GestureKey.Enter) };
-            yield return new object[] { new KeyChord(GestureKey.Escape) };
-            yield return new object[] { new KeyChord(GestureKey.F) };               // first-letter navigation
-            yield return new object[] { new KeyChord(GestureKey.S, Alt: true) };    // a mnemonic
-            yield return new object[] { new KeyChord(GestureKey.Down, Alt: true) }; // band-down everywhere else
-            yield return new object[] { new KeyChord(GestureKey.PageDown) };        // the relocation answer everywhere else
-            yield return new object[] { new KeyChord(GestureKey.Q) };               // a key the menu has no use for
-        }
+            { "Up", new KeyChord(GestureKey.Up) },
+            { "Left", new KeyChord(GestureKey.Left) },
+            { "Enter", new KeyChord(GestureKey.Enter) },
+            { "Escape", new KeyChord(GestureKey.Escape) },
+            { "F, first-letter navigation", new KeyChord(GestureKey.F) },
+            { "Alt+S, a mnemonic", new KeyChord(GestureKey.S, Alt: true) },
+            { "Alt+Down, band down everywhere else", new KeyChord(GestureKey.Down, Alt: true) },
+            { "Page Down, the relocation answer everywhere else", new KeyChord(GestureKey.PageDown) },
+            { "Q, which the menu has no use for", new KeyChord(GestureKey.Q) },
+        };
+
+        public static IEnumerable<object[]> MenuNavigationKeys() => MenuChords().Keys.Select(which => new object[] { which });
 
         [Theory]
         [MemberData(nameof(MenuNavigationKeys))]
-        public void Inside_a_menu_every_navigation_mnemonic_and_unknown_key_is_the_menus(KeyChord chord)
+        public void Inside_a_menu_every_navigation_mnemonic_and_unknown_key_is_the_menus(string which)
         {
+            KeyChord chord = MenuChords()[which];
             var fake = new FakeActions();
             var decision = fake.Press(OnHome("home.slice-operations", chord) with { Menu = MenuOnHome(NativeMenuState.PopupOpen) });
             Assert.Equal(KeyOwnerKind.NativeMenu, Assert.IsType<HandToOwner>(decision).Owner);

@@ -98,7 +98,7 @@ public sealed class CallsignCheckSettingTests
         Assert.True(lockoutSave > 0 && settingsMain.IndexOf("SaveCallsignCheck();", System.StringComparison.Ordinal) > lockoutSave);
         string dialog = File.ReadAllText(Path.Combine(repo, "JJFlexWpf", "Dialogs", "SettingsDialog.CallsignCheck.cs"));
         Assert.Contains("RequireCallsignCheckbox.IsChecked = _audioConfig.RequireCallsignToTransmit;", dialog);
-        Assert.Contains("_audioConfig.RequireCallsignToTransmit = NewerCallsignCheck(", dialog);
+        Assert.Contains("config.RequireCallsignToTransmit = NewerCallsignCheck(loaded, ticked, liveNow);", dialog);
         // Repair 2: Apply is a commit. Once SettingsApplied has persisted it, in
         // the one method Apply and OK share, the baseline becomes the committed value.
         int commitAll = settingsMain.IndexOf("private bool ApplyAllSettings(bool closing)", System.StringComparison.Ordinal);

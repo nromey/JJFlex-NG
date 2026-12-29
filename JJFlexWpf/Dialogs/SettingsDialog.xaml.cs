@@ -139,6 +139,31 @@ namespace JJFlexWpf.Dialogs
         internal static int VerbosityToCommit(bool chosenHere, int comboIndex, VerbosityLevel live) =>
             chosenHere ? comboIndex : (int)live;
 
+        /// <summary>The verbosity a commit puts in <paramref name="config"/>. Untouched, it is no change to save (#1583).</summary>
+        internal static void PutVerbosity(AudioOutputConfig config, bool chosenHere, int comboIndex, VerbosityLevel live)
+        {
+            config.SpeechVerbosity = VerbosityToCommit(chosenHere, comboIndex, live);
+            config.NoteCommitted(nameof(config.SpeechVerbosity), chosenHere);
+        }
+
+        /// <summary>The offer to save the station on disconnect as this dialog showed it, or last committed it.</summary>
+        private bool _stationSaveOfferShown;
+
+        /// <summary>
+        /// The offer a commit puts in <paramref name="config"/> (the Windows account's value) and in the operator's
+        /// own file. Untouched, the operator's file is left alone, and the account's value is the live one and no
+        /// change to save: either can hold another copy's newer choice (#1583).
+        /// </summary>
+        /// <returns>What the box showed at this commit, for the next one to compare with.</returns>
+        internal static bool PutStationSaveOffer(AudioOutputConfig config, bool shown, bool ticked)
+        {
+            config.OfferStationSaveOnDisconnect = ticked != shown ? ticked : Radios.StationSaveOffer.AccountValue;
+            config.NoteCommitted(nameof(config.OfferStationSaveOnDisconnect), chosen: ticked != shown);
+            // #1113: the operator in use's own setting, written now (with no operator, the account value).
+            if (ticked != shown) Radios.FlexBase.OfferStationSaveOnDisconnect = ticked;
+            return ticked;
+        }
+
         /// <summary>The level this commit writes, from this dialog's own record of a choice (#1014).</summary>
         internal int VerbosityForThisCommit(int comboIndex, VerbosityLevel live) =>
             VerbosityToCommit(_verbosityChosenHere, comboIndex, live);
@@ -574,7 +599,7 @@ namespace JJFlexWpf.Dialogs
             AnnounceSwrAfterTuneCheck.IsChecked = _audioConfig.AnnounceSwrAfterTune;
             SpeakConnectionProgressCheck.IsChecked = _audioConfig.SpeakConnectionProgress;
             // The operator in use's own setting (#1113), not the account file's.
-            OfferStationSaveOnDisconnectCheck.IsChecked = Radios.FlexBase.OfferStationSaveOnDisconnect;
+            OfferStationSaveOnDisconnectCheck.IsChecked = _stationSaveOfferShown = Radios.FlexBase.OfferStationSaveOnDisconnect;
 
             // Network tab — defaults shown until Rig property is set (see RefreshNetworkTabFromRig)
             PortForwardEnabledCheck.IsChecked = false;
@@ -2132,8 +2157,7 @@ namespace JJFlexWpf.Dialogs
             // untouched combo still shows the level Settings opened with, and
             // the verbosity key may have chosen another since, so the live
             // level is kept and the key's own save stands.
-            _audioConfig.SpeechVerbosity = VerbosityToCommit(_verbosityChosenHere,
-                SpeechVerbosityCombo.SelectedIndex, ScreenReaderOutput.CurrentVerbosity);
+            PutVerbosity(_audioConfig, _verbosityChosenHere, SpeechVerbosityCombo.SelectedIndex, ScreenReaderOutput.CurrentVerbosity);
             // The latest choice wins (#1014, repair round 2): a level the
             // verbosity key held for the first power-on, or its save still
             // pending, yields to this one, which Apply below makes live and
@@ -2181,12 +2205,8 @@ namespace JJFlexWpf.Dialogs
             _audioConfig.ShowPanadapter = ShowPanadapterCheck.IsChecked == true;
             _audioConfig.AnnounceSwrAfterTune = AnnounceSwrAfterTuneCheck.IsChecked == true;
             _audioConfig.SpeakConnectionProgress = SpeakConnectionProgressCheck.IsChecked == true;
-            _audioConfig.OfferStationSaveOnDisconnect =
-                OfferStationSaveOnDisconnectCheck.IsChecked == true;
-            // #1113: the operator in use's own setting, written now (with no
-            // operator, the account value the line above keeps).
-            Radios.FlexBase.OfferStationSaveOnDisconnect =
-                OfferStationSaveOnDisconnectCheck.IsChecked == true;
+            _stationSaveOfferShown = PutStationSaveOffer(_audioConfig, _stationSaveOfferShown,
+                OfferStationSaveOnDisconnectCheck.IsChecked == true);
             // The one countdown (#835), made live by Apply() below.
             CommitCountdown();
             // #999's overwrite warning is committed in ApplyAllSettings, so a

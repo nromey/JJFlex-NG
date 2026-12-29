@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -403,22 +404,49 @@ namespace Radios.Tests
         //  The change signals, each lifting the hold at once
         // ──────────────────────────────────────────────────────────────────
 
-        public static TheoryData<string, ReflectedCutHold.TransmitSetup> Changes => new()
+        /// <summary>Each change by name: why the hold lifts, and the setup after it. The test
+        /// takes the name alone, so that every row is listed before a run: a setup cannot be.</summary>
+        private static Dictionary<string, (string Why, ReflectedCutHold.TransmitSetup Now)> ChangedSetups() => new()
         {
-            { "the transmit antenna changed", Setup(antenna: "ANT1") },
-            { "the transmit frequency changed", Setup(hz: 14_250_500) },
-            { "the transmit frequency changed", Setup(hz: 7_150_000) },          // a band change moves it
-            { "the transmit frequency changed", Setup(hz: 0) },                  // the TX slice went away
-            { "the RF power changed", Setup(power: 5) },
-            { "the tune power changed", Setup(tunePower: 5) },
-            { "a tune started", Setup(tuning: true) },
-            { "the amplifier changed", Setup(amps: "0x1=Standby") },             // an amplifier appeared
+            { "another antenna", ("the transmit antenna changed", Setup(antenna: "ANT1")) },
+            { "tuned 500 hertz", ("the transmit frequency changed", Setup(hz: 14_250_500)) },
+            { "another band", ("the transmit frequency changed", Setup(hz: 7_150_000)) },
+            { "the transmit slice went away", ("the transmit frequency changed", Setup(hz: 0)) },
+            { "another RF power", ("the RF power changed", Setup(power: 5)) },
+            { "another tune power", ("the tune power changed", Setup(tunePower: 5)) },
+            { "a tune", ("a tune started", Setup(tuning: true)) },
+            { "an amplifier appeared", ("the amplifier changed", Setup(amps: "0x1=Standby")) },
         };
+
+        public static IEnumerable<object[]> Changes() => ChangedSetups().Keys.Select(change => new object[] { change });
+
+        /// <summary>
+        /// The rows against the program: every part of <see cref="ReflectedCutHold.TransmitSetup"/>
+        /// is changed by at least one row. A row taken away is missing from the list and from
+        /// the run alike, so only this notices it, and it notices a part that is added.
+        /// </summary>
+        [Fact]
+        public void Every_part_of_the_transmit_setup_has_a_change_that_lifts_the_hold()
+        {
+            // The one part that is not a change signal; its own test is
+            // A_mode_change_is_not_a_change_that_lifts.
+            const string NotASignal = nameof(ReflectedCutHold.TransmitSetup.TxMode);
+
+            var parts = typeof(ReflectedCutHold.TransmitSetup).GetProperties(BindingFlags.Public | BindingFlags.Instance);
+            Assert.Contains(parts, p => p.Name == NotASignal);
+            object atCut = Setup();
+            var without = parts.Where(p => p.Name != NotASignal
+                    && !ChangedSetups().Values.Any(row => !Equals(p.GetValue(atCut), p.GetValue(row.Now))))
+                .Select(p => p.Name).ToList();
+            Assert.True(without.Count == 0, "Nothing here shows that the hold lifts when this changes: "
+                + string.Join(", ", without) + ". Add a row to ChangedSetups for it.");
+        }
 
         [Theory]
         [MemberData(nameof(Changes))]
-        public void A_changed_transmit_setup_lifts_the_hold_and_the_next_press_keys(string why, ReflectedCutHold.TransmitSetup now)
+        public void A_changed_transmit_setup_lifts_the_hold_and_the_next_press_keys(string change)
         {
+            (string why, ReflectedCutHold.TransmitSetup now) = ChangedSetups()[change];
             var hold = Begin();
             _now += 300;
             Assert.True(hold.Tick(now, _now));

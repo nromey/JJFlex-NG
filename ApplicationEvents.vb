@@ -255,14 +255,17 @@ Namespace My
             '
             ' Two channels, and each does a different job. The earcon does not
             ' touch the speech stack at all, so it survives whatever broke - it
-            ' is the alarm. The dialog is the explanation, and it is genuinely
-            ' reachable: the operator's screen reader is NOT the broken part,
-            ' our bridge to it is, so NVDA or JAWS reads an ordinary Windows
-            ' dialog through the platform exactly as it always does.
+            ' is the alarm, and it sounds here, at once. The dialog is the
+            ' explanation, and it is genuinely reachable: the operator's screen
+            ' reader is NOT the broken part, so NVDA or JAWS reads an ordinary
+            ' Windows dialog through the platform exactly as it always does.
             '
-            ' Raised HERE, before ShellForm exists, so nothing of ours can sit
-            ' on top of it - which is the trap #331 records on the connect path.
-            RaiseSpeechFailureAlertIfNeeded()
+            ' The dialog waits for GetConfigInfo to open the diagnostic log,
+            ' because it sends the operator there (#1591). Our own window is made
+            ' by then but not shown, so nothing of ours can sit on top of it -
+            ' which is the trap #331 records on the connect path.
+            SoundSpeechFailureAlarmIfNeeded()
+            DiagnosticLogOpened = AddressOf ShowSpeechFailureBoxIfNeeded
 
             ' Initialize compiled help file launcher.
             phaseClock.Restart()
@@ -693,10 +696,33 @@ Namespace My
         '''
         ''' The decision itself lives in
         ''' <see cref="Radios.Speech.SpeechFailureAlert"/> so it can be tested;
-        ''' this is only the two acts of telling. Nothing here may throw: a
-        ''' failure to REPORT a startup failure must not become a second one.
+        ''' this and the box below are only the two acts of telling. Nothing here
+        ''' may throw: a failure to REPORT a startup failure must not become a
+        ''' second one.
+        '''
+        ''' The alarm is the only earcon in the app that ignores the mute
+        ''' switches — see SpeechUnavailableAlarm. It plays while the rest of the
+        ''' program is still being made, so the sound arrives before the silence
+        ''' has to be interpreted.
         ''' </summary>
-        Private Sub RaiseSpeechFailureAlertIfNeeded()
+        Private Sub SoundSpeechFailureAlarmIfNeeded()
+            Try
+                If Radios.Speech.SpeechFailureAlert.ShouldAlert(
+                        Radios.OutputChannelRecorder.RenderEnabled,
+                        Radios.ScreenReaderOutput.IsAvailable) Then JJFlexWpf.EarconPlayer.SpeechUnavailableAlarm()
+            Catch ex As Exception
+                JJTrace.Tracing.TraceLine(
+                    "Speech failure alarm could not sound: " & ex.Message, TraceLevel.Error)
+            End Try
+        End Sub
+
+        ''' <summary>
+        ''' The explanation, once the diagnostic log is open (or is known to be
+        ''' switched off), which already says why there is no speech. A screen
+        ''' reader started since the alarm may have given the program its voice:
+        ''' then there is nothing to explain.
+        ''' </summary>
+        Private Sub ShowSpeechFailureBoxIfNeeded()
             Try
                 If Not Radios.Speech.SpeechFailureAlert.ShouldAlert(
                         Radios.OutputChannelRecorder.RenderEnabled,
@@ -705,26 +731,16 @@ Namespace My
                 JJTrace.Tracing.TraceLine(Radios.Speech.SpeechFailureAlert.TraceLine,
                                           TraceLevel.Error)
 
-                ' The alarm first, and it is the only earcon in the app that
-                ' ignores the mute switches — see SpeechUnavailableAlarm. It
-                ' plays while the dialog is still being built, so the sound
-                ' arrives before the silence has to be interpreted.
-                Try
-                    JJFlexWpf.EarconPlayer.SpeechUnavailableAlarm()
-                Catch ex As Exception
-                    JJTrace.Tracing.TraceLine(
-                        "Speech failure alarm could not sound: " & ex.Message, TraceLevel.Error)
-                End Try
-
-                ' Ownerless on purpose: no window of ours exists yet, which is
-                ' precisely what keeps this from ending up underneath one.
-                MessageBox.Show(Radios.Speech.SpeechFailureAlert.AlertMessage,
+                ' Ownerless on purpose: our own window is not shown yet, which is
+                ' precisely what keeps this from ending up underneath it.
+                MessageBox.Show(Radios.Speech.SpeechFailureAlert.AlertMessage(
+                                    Radios.ScreenReaderOutput.WhyNoSpeech, JJTrace.Tracing.TraceFile IsNot Nothing),
                                 Radios.Speech.SpeechFailureAlert.AlertTitle,
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Warning)
             Catch ex As Exception
                 JJTrace.Tracing.TraceLine(
-                    "RaiseSpeechFailureAlertIfNeeded failed: " & ex.Message, TraceLevel.Error)
+                    "ShowSpeechFailureBoxIfNeeded failed: " & ex.Message, TraceLevel.Error)
             End Try
         End Sub
 

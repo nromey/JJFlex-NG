@@ -192,17 +192,18 @@ namespace Radios.Tests
             Assert.Contains(RuledHomeKeyMap.Declarations, d => d.LayerKinds != KeyLayerKinds.None && d.Chord.Key == GestureKey.Down);
         }
 
-        public static IEnumerable<object[]> MalformedDeclarations()
+        /// <summary>By name, so that every row is listed before a run: a declaration cannot be.</summary>
+        private static Dictionary<string, GestureDeclaration> Malformed() => new()
         {
-            yield return new object[] { HomeKey("", GestureKey.G) };
-            yield return new object[] { HomeKey("test.no-key", GestureKey.None) };
-            yield return new object[] { HomeKey("test.retired-to-nowhere", GestureKey.G) with { Kind = DeclarationKind.Retired } };
-            yield return new object[] { HomeKey("test.reserved-but-local", GestureKey.G) with { Reserved = true } };
-            yield return new object[] { HomeKey("test.step-without-direction", GestureKey.G) with { Step = StepSource.TuningCoarse } };
-            yield return new object[] { HomeKey("test.slice-by-key-without-letters", GestureKey.G) with { Target = TargetRule.SliceNamedByKey } };
-            yield return new object[] { HomeKey("test.layer-value-outside-a-layer", GestureKey.G) with { Target = TargetRule.LayerCurrentTarget } };
-            yield return new object[]
+            { "no command", HomeKey("", GestureKey.G) },
+            { "no key", HomeKey("test.no-key", GestureKey.None) },
+            { "retired to nowhere", HomeKey("test.retired-to-nowhere", GestureKey.G) with { Kind = DeclarationKind.Retired } },
+            { "reserved but local", HomeKey("test.reserved-but-local", GestureKey.G) with { Reserved = true } },
+            { "a step without a direction", HomeKey("test.step-without-direction", GestureKey.G) with { Step = StepSource.TuningCoarse } },
+            { "a slice named by key, without letters", HomeKey("test.slice-by-key-without-letters", GestureKey.G) with { Target = TargetRule.SliceNamedByKey } },
+            { "a layer value outside a layer", HomeKey("test.layer-value-outside-a-layer", GestureKey.G) with { Target = TargetRule.LayerCurrentTarget } },
             {
+                "selects a target nobody declared",
                 new GestureDeclaration
                 {
                     CommandId = "test.selects-an-undeclared-target",
@@ -211,14 +212,17 @@ namespace Radios.Tests
                     LayerId = "audio",
                     Target = TargetRule.LayerTargetSelected,
                     SelectsLayerTargetId = "no-such-target",
-                },
-            };
-        }
+                }
+            },
+        };
+
+        public static IEnumerable<object[]> MalformedDeclarations() => Malformed().Keys.Select(which => new object[] { which });
 
         [Theory]
         [MemberData(nameof(MalformedDeclarations))]
-        public void A_declaration_that_contradicts_itself_is_refused(GestureDeclaration bad)
+        public void A_declaration_that_contradicts_itself_is_refused(string which)
         {
+            GestureDeclaration bad = Malformed()[which];
             Assert.False(GestureDeclarationSet.TryCreate(new[] { bad }, RuledHomeKeyMap.LayerTargets, null, out _, out var conflicts));
             Assert.Contains(conflicts, c => c.Kind == DeclarationConflictKind.Malformed);
         }

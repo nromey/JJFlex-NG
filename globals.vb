@@ -270,6 +270,9 @@ Module globals
     ''' traced, and never heard. Drained in openTheRadio.
     ''' </summary>
     Friend PendingConnectVerdict As String = Nothing
+
+    ''' <summary>Run once by GetConfigInfo as soon as the diagnostic log is open, or known to be switched off.</summary>
+    Friend DiagnosticLogOpened As Action = Nothing
     Friend ReadOnly Property BootTraceFileName As String
         Get
             Dim rv As String = BaseConfigDir & "\" & InternalName
@@ -2380,6 +2383,7 @@ Module globals
             End If
         Catch ex As Exception
             Tracing.ErrMessageTrace(ex)
+            DiagnosticLogOpened?.Invoke()   ' no log will open
             Exit Sub
         End Try
 
@@ -2502,6 +2506,10 @@ Module globals
         ' report, and on 2026-08-17 it was the one thing the trace could not
         ' answer.
         Radios.ScreenReaderOutput.TraceBackend()
+
+        ' The box that says the program has no speech sends the operator to the
+        ' log, so it waited for it (#1591). Here nothing of ours is shown yet.
+        DiagnosticLogOpened?.Invoke()
 
         ' Per-radio serial-keyed store root. This MUST happen here, at true
         ' startup, not in any radio-window wiring: the store is read and
@@ -3891,7 +3899,10 @@ Module globals
         Try
             Dim cfg = JJFlexWpf.AudioOutputConfig.Load(BaseConfigDir)
             Return JJFlexWpf.Dialogs.AudioDevicesDialog.ShowPicker(
-                Nothing, AudioDevicesFile, cfg, Sub() cfg.Save(BaseConfigDir))
+                Nothing, AudioDevicesFile, cfg,
+                Sub()
+                    If Not cfg.Save(BaseConfigDir) Then JJFlexWpf.AudioOutputConfig.SayChoiceNotSaved()
+                End Sub)
         Catch ex As Exception
             Tracing.TraceLine("GetNewAudioDevices failed: " & ex.Message, TraceLevel.Error)
             ScreenReaderOutput.Speak(Radios.Lexicon.Get("audio.startup.picker_failed", ("message", ex.Message)),

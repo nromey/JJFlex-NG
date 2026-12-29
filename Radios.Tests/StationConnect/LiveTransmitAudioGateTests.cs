@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using Radios;
 using Radios.StationConnect;
 using Xunit;
@@ -202,35 +203,113 @@ namespace Radios.Tests.StationConnect
             Assert.Null(DeferredLiveAudioGate.Refusal(Clean()));
         }
 
-        public static IEnumerable<object[]> Refusals()
+        /// <summary>Each condition withdrawn from the clean case, by name, with a piece of the
+        /// refusal it must give. The test takes the name alone, so that every row is listed
+        /// before a run: code cannot be.</summary>
+        private static Dictionary<string, (Action<DeferredLiveAudioFacts> Withdraw, string Fragment)> Withdrawals() => new()
         {
-            yield return new object[] { "operation ended", (Action<DeferredLiveAudioFacts>)(f => { f.OperationLive = false; f.OperationEndReason = "superseded"; }), "operation ended" };
-            yield return new object[] { "other attempt", (Action<DeferredLiveAudioFacts>)(f => f.ApplyAttemptMatches = false), "different connection attempt" };
-            yield return new object[] { "not connected", (Action<DeferredLiveAudioFacts>)(f => f.Connected = false), "not connected" };
-            yield return new object[] { "hold", (Action<DeferredLiveAudioFacts>)(f => f.HoldArmed = true), "hold" };
-            yield return new object[] { "company", (Action<DeferredLiveAudioFacts>)(f => f.StrictRoster = RosterVerdict.OthersPresent), "roster" };
-            yield return new object[] { "roster unknown", (Action<DeferredLiveAudioFacts>)(f => f.StrictRoster = RosterVerdict.Unknown), "roster" };
-            yield return new object[] { "intent changed", (Action<DeferredLiveAudioFacts>)(f => f.Intent = ProfileGuestIntent.LeaveAlone), "intent" };
-            yield return new object[] { "preset choice changed", (Action<DeferredLiveAudioFacts>)(f => f.ChosenLocalPreset = "Ragchew"), "choice changed" };
-            yield return new object[] { "payload not held", (Action<DeferredLiveAudioFacts>)(f => f.PendingPayloadHeld = false), "payload" };
-            yield return new object[] { "no snapshot", (Action<DeferredLiveAudioFacts>)(f => f.SnapshotHeld = false), "snapshot" };
-            yield return new object[] { "snapshot other attempt", (Action<DeferredLiveAudioFacts>)(f => f.SnapshotAttemptMatches = false), "snapshot belongs" };
-            yield return new object[] { "chain changed", (Action<DeferredLiveAudioFacts>)(f => f.ChainGenerationNow = 4), "chain changed" };
-            yield return new object[] { "unsaved work", (Action<DeferredLiveAudioFacts>)(f => f.OwnerHasUnsavedWork = true), "unsaved" };
-            yield return new object[] { "autosave not reported off", (Action<DeferredLiveAudioFacts>)(f => f.ReportedAutosave = null), "autosave" };
-            yield return new object[] { "autosave reported on", (Action<DeferredLiveAudioFacts>)(f => f.ReportedAutosave = true), "autosave" };
-        }
+            { "operation ended", (f => { f.OperationLive = false; f.OperationEndReason = "superseded"; }, "operation ended") },
+            { "other attempt", (f => f.ApplyAttemptMatches = false, "different connection attempt") },
+            { "not connected", (f => f.Connected = false, "not connected") },
+            { "hold", (f => f.HoldArmed = true, "hold") },
+            { "company", (f => f.StrictRoster = RosterVerdict.OthersPresent, "roster") },
+            { "roster unknown", (f => f.StrictRoster = RosterVerdict.Unknown, "roster") },
+            { "intent changed", (f => f.Intent = ProfileGuestIntent.LeaveAlone, "intent") },
+            { "intent never answered", (f => f.Intent = ProfileGuestIntent.NotAnswered, "intent") },
+            { "intent now the operator's own setup", (f => f.Intent = ProfileGuestIntent.LoadMineAndPutBack, "intent") },
+            { "intent could not be read", (f => f.Intent = ProfileGuestIntent.ReadFailed, "intent") },
+            { "preset choice changed", (f => f.ChosenLocalPreset = "Ragchew", "choice changed") },
+            { "another preset held for it", (f => f.PendingPreset = "Ragchew", "choice changed") },
+            { "payload not held", (f => f.PendingPayloadHeld = false, "payload") },
+            { "no snapshot", (f => f.SnapshotHeld = false, "snapshot") },
+            { "snapshot other attempt", (f => f.SnapshotAttemptMatches = false, "snapshot belongs") },
+            { "chain changed", (f => f.ChainGenerationNow = 4, "chain changed") },
+            { "snapshot from after a chain change", (f => f.SnapshotChainGeneration = 4, "chain changed") },
+            { "unsaved work", (f => f.OwnerHasUnsavedWork = true, "unsaved") },
+            { "autosave not reported off", (f => f.ReportedAutosave = null, "autosave") },
+            { "autosave reported on", (f => f.ReportedAutosave = true, "autosave") },
+        };
+
+        public static IEnumerable<object[]> Refusals() => Withdrawals().Keys.Select(what => new object[] { what });
 
         [Theory]
         [MemberData(nameof(Refusals))]
-        public void EachWithdrawnCondition_Refuses(string what, Action<DeferredLiveAudioFacts> withdraw, string fragment)
+        public void EachWithdrawnCondition_Refuses(string what)
         {
+            (Action<DeferredLiveAudioFacts> withdraw, string fragment) = Withdrawals()[what];
             var f = Clean();
             withdraw(f);
             string refusal = DeferredLiveAudioGate.Refusal(f);
             Assert.NotNull(refusal);
             Assert.Contains(fragment, refusal, StringComparison.OrdinalIgnoreCase);
-            _ = what;
+        }
+
+        /// <summary>
+        /// The rows against the program: each fact on its own, at every value that makes the
+        /// gate refuse, has a row. A row taken away is missing from the list and from the run
+        /// alike, so only this notices it. A new fact fails here too, until it has its row.
+        /// </summary>
+        [Fact]
+        public void EveryFactThatRefuses_HasItsRow()
+        {
+            // The two facts that refuse nothing by themselves. RadioIsOurs only lifts the
+            // autosave condition (OnOurOwnRadio_AutosaveIsTheOperatorsOwn_AndNotRequiredOff),
+            // and OperationEndReason is the words said when the operation has ended.
+            var refuseNothing = new[] { nameof(DeferredLiveAudioFacts.RadioIsOurs), nameof(DeferredLiveAudioFacts.OperationEndReason) };
+
+            var facts = typeof(DeferredLiveAudioFacts).GetMembers(BindingFlags.Public | BindingFlags.Instance)
+                .Where(m => m is FieldInfo or PropertyInfo).ToList();
+            var problems = new List<string>();
+            foreach (MemberInfo fact in facts)
+            {
+                bool refuses = false;
+                foreach (object value in OtherValues(fact))
+                {
+                    var f = Clean();
+                    Set(fact, f, value);
+                    if (DeferredLiveAudioGate.Refusal(f) == null) continue;
+                    refuses = true;
+                    // Text and numbers: any other value stands for all of them.
+                    bool any = Get(fact, f) is string or long;
+                    bool hasRow = Withdrawals().Values.Any(row =>
+                    {
+                        var withdrawn = Clean();
+                        row.Withdraw(withdrawn);
+                        object now = Get(fact, withdrawn);
+                        return any ? !Equals(now, Get(fact, Clean())) : Equals(now, value);
+                    });
+                    if (!hasRow) problems.Add(fact.Name + " refuses at " + (value ?? "nothing reported") + " and no row withdraws it");
+                }
+                if (!refuses && !refuseNothing.Contains(fact.Name)) problems.Add(fact.Name + " refuses nothing: the gate does not read it");
+                if (refuses && refuseNothing.Contains(fact.Name)) problems.Add(fact.Name + " refuses now, and is named here as one that does not");
+            }
+            Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+            Assert.Empty(refuseNothing.Except(facts.Select(m => m.Name)));
+        }
+
+        /// <summary>Every value of the fact but the clean one; for text and numbers, one other.</summary>
+        private static IEnumerable<object> OtherValues(MemberInfo fact)
+        {
+            Type type = fact is FieldInfo field ? field.FieldType : ((PropertyInfo)fact).PropertyType;
+            Type inner = Nullable.GetUnderlyingType(type) ?? type;
+            object clean = Get(fact, Clean());
+            List<object> values =
+                inner == typeof(bool) ? new() { false, true }
+                : inner.IsEnum ? Enum.GetValues(inner).Cast<object>().ToList()
+                : inner == typeof(string) ? new() { clean + " and another" }
+                : inner == typeof(long) ? new() { Convert.ToInt64(clean) + 1 }
+                : throw new InvalidOperationException(fact.Name + " is a " + type.Name + ". Say here what other value it can have.");
+            if (inner != type) values.Add(null);
+            return values.Where(v => !Equals(v, clean)).ToList();
+        }
+
+        private static object Get(MemberInfo fact, DeferredLiveAudioFacts f)
+            => fact is FieldInfo field ? field.GetValue(f) : ((PropertyInfo)fact).GetValue(f);
+
+        private static void Set(MemberInfo fact, DeferredLiveAudioFacts f, object value)
+        {
+            if (fact is FieldInfo field) field.SetValue(f, value);
+            else ((PropertyInfo)fact).SetValue(f, value);
         }
 
         [Fact]

@@ -91,35 +91,39 @@ public sealed class HelperProtocolTests
 
     // ---------------------------------------------------------------- encode
 
-    public static IEnumerable<object[]> Encodings()
+    /// <summary>The messages, by fixture. The tests take the fixture's name alone, so
+    /// that every row is listed before a run: a message object cannot be.</summary>
+    private static Dictionary<string, object> Messages() => new()
     {
         // What JJ Flexible sends.
-        yield return new object[] { "heartbeat.bin", WdspHeartbeat.Instance };
-        yield return new object[] { "hello-v1.bin", new WdspHello(1, 1, "4.1.16.2859") };
-        yield return new object[] { "open-channel.bin", new WdspOpenChannel(1, 0, "nnr", Array.Empty<WdspNamedValue>()) };
-        yield return new object[] { "close-channel.bin", new WdspCloseChannel(7) };
-        yield return new object[] { "set-setting-number.bin", new WdspSetSetting(3, new WdspNamedValue("mask_floor_db", new WdspValue(0, -25, null))) };
-        yield return new object[] { "set-setting-choice.bin", new WdspSetSetting(3, new WdspNamedValue("gain_method", new WdspValue(1, 0, "log"))) };
-        yield return new object[] { "error-utf8.bin", new WdspError(0, WdspResult.Internal, "café") };
-        yield return new object[] { "open-channel-with-values.bin", new WdspOpenChannel(2, 0, "nnr", new[] {
+        { "heartbeat.bin", WdspHeartbeat.Instance },
+        { "hello-v1.bin", new WdspHello(1, 1, "4.1.16.2859") },
+        { "open-channel.bin", new WdspOpenChannel(1, 0, "nnr", Array.Empty<WdspNamedValue>()) },
+        { "close-channel.bin", new WdspCloseChannel(7) },
+        { "set-setting-number.bin", new WdspSetSetting(3, new WdspNamedValue("mask_floor_db", new WdspValue(0, -25, null))) },
+        { "set-setting-choice.bin", new WdspSetSetting(3, new WdspNamedValue("gain_method", new WdspValue(1, 0, "log"))) },
+        { "error-utf8.bin", new WdspError(0, WdspResult.Internal, "café") },
+        { "open-channel-with-values.bin", new WdspOpenChannel(2, 0, "nnr", new[] {
             new WdspNamedValue("model", new WdspValue(1, 0, "premium")),
-            new WdspNamedValue("mask_floor_db", new WdspValue(0, -30, null)) }) };
-        yield return new object[] { "frame.bin", new WdspFrame(1, 0, Ramp(480)) };
+            new WdspNamedValue("mask_floor_db", new WdspValue(0, -30, null)) }) },
+        { "frame.bin", new WdspFrame(1, 0, Ramp(480)) },
         // What the helper, and the stub that plays it, send.
-        yield return new object[] { "hello-reject.bin", new WdspHelloReject(2, 3, "this helper speaks protocol 2 to 3") };
-        yield return new object[] { "hello-ack.bin", FixtureHelloAck() };
-        yield return new object[] { "open-channel-ack-ok.bin", new WdspOpenChannelAck(2, WdspResult.Ok, 2448, new[] {
+        { "hello-reject.bin", new WdspHelloReject(2, 3, "this helper speaks protocol 2 to 3") },
+        { "hello-ack.bin", FixtureHelloAck() },
+        { "open-channel-ack-ok.bin", new WdspOpenChannelAck(2, WdspResult.Ok, 2448, new[] {
             new WdspNamedValue("model", new WdspValue(1, 0, "premium")),
-            new WdspNamedValue("mask_floor_db", new WdspValue(0, -30, null)) }, "") };
-        yield return new object[] { "open-channel-ack-refused.bin", new WdspOpenChannelAck(4, WdspResult.EngineNotOffered, 0,
-            Array.Empty<WdspNamedValue>(), "engine nr4 is not offered") };
-        yield return new object[] { "close-channel-ack.bin", new WdspCloseChannelAck(7, WdspResult.Ok) };
-        yield return new object[] { "frame-out.bin", new WdspFrameOut(1, 0, 123456, Ramp(480)) };
-        yield return new object[] { "setting-ack-ok.bin", new WdspSettingAck(3, WdspResult.Ok, "gain_method", new WdspValue(1, 0, "log")) };
-        yield return new object[] { "setting-ack-refused.bin", new WdspSettingAck(3, WdspResult.InvalidValue, "trained_t2", new WdspValue(0, 0.2, null)) };
-        yield return new object[] { "setting-ack-unknown.bin", new WdspSettingAck(3, WdspResult.UnknownSetting, "no_such_setting", WdspValue.None) };
-        yield return new object[] { "model-costs.bin", HelperModelCostTests.FixtureModelCosts() };
-    }
+            new WdspNamedValue("mask_floor_db", new WdspValue(0, -30, null)) }, "") },
+        { "open-channel-ack-refused.bin", new WdspOpenChannelAck(4, WdspResult.EngineNotOffered, 0,
+            Array.Empty<WdspNamedValue>(), "engine nr4 is not offered") },
+        { "close-channel-ack.bin", new WdspCloseChannelAck(7, WdspResult.Ok) },
+        { "frame-out.bin", new WdspFrameOut(1, 0, 123456, Ramp(480)) },
+        { "setting-ack-ok.bin", new WdspSettingAck(3, WdspResult.Ok, "gain_method", new WdspValue(1, 0, "log")) },
+        { "setting-ack-refused.bin", new WdspSettingAck(3, WdspResult.InvalidValue, "trained_t2", new WdspValue(0, 0.2, null)) },
+        { "setting-ack-unknown.bin", new WdspSettingAck(3, WdspResult.UnknownSetting, "no_such_setting", WdspValue.None) },
+        { "model-costs.bin", HelperModelCostTests.FixtureModelCosts() },
+    };
+
+    public static IEnumerable<object[]> Encodings() => Messages().Keys.Select(fixture => new object[] { fixture });
 
     internal static WdspHelloAck FixtureHelloAck()
     {
@@ -144,9 +148,9 @@ public sealed class HelperProtocolTests
 
     [Theory]
     [MemberData(nameof(Encodings))]
-    public void Encoding_the_stated_values_gives_the_fixture_byte_for_byte(string fixture, object message)
+    public void Encoding_the_stated_values_gives_the_fixture_byte_for_byte(string fixture)
     {
-        Assert.Equal(Fixture(fixture), WdspProtocol.Encode(message));
+        Assert.Equal(Fixture(fixture), WdspProtocol.Encode(Messages()[fixture]));
     }
 
     [Fact]
@@ -244,9 +248,8 @@ public sealed class HelperProtocolTests
     [Fact]
     public void Every_message_round_trips()
     {
-        foreach (var row in Encodings())
+        foreach (var message in Messages().Values)
         {
-            var message = row[1];
             var bytes = WdspProtocol.Encode(message);
             var (type, payload) = One(bytes);
             var receiver = WdspProtocol.SentBy(type, WdspRole.JJFlexible) && type is not (WdspMessageType.Heartbeat or WdspMessageType.Error)
