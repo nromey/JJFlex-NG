@@ -216,7 +216,8 @@ namespace JJFlexWpf
             if (HandleStage(k, transmit)) return true;
             if (EngineKeys.TryGetValue(k, out string? id))
             {
-                _cursor = StageCursor.Engine;
+                // An engine that is refused does not take the arrows from the equaliser either.
+                if (!_noise.NeverTheCursor(id)) _cursor = StageCursor.Engine;
                 bool before = transmit ? _noise.TransmitIsOn(id) : _noise.IsOn(id);
                 if (transmit) _noise.TransmitToggle(id, Source);
                 else _noise.Toggle(id, Source);

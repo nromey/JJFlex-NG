@@ -134,6 +134,26 @@ public sealed class NvidiaNotHereTests : IDisposable
 
     // ── A press says why, and changes nothing ──
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refused_key_leaves_the_arrows_with_the_equaliser(bool transmit)
+    {
+        string[] Press(params Keys[] pressed)
+        {
+            using var rig = new Rig(Card.None);
+            var keys = new NoiseLayerKeys(rig.F.Noise);
+            if (transmit) Assert.True(keys.Handle(NoiseLayerKeys.DirectionKey));
+            foreach (var k in pressed) { rig.F.Spoken.Clear(); Assert.True(keys.Handle(k)); }
+            return rig.Said;
+        }
+        var alone = Press(NoiseLayerKeys.EqualizerKey, Keys.Up);
+        Assert.NotEmpty(alone);
+        Assert.Equal(alone, Press(NoiseLayerKeys.EqualizerKey, Keys.Control | Keys.G, Keys.Up));
+        // An engine that can run does take them.
+        Assert.NotEqual(alone, Press(NoiseLayerKeys.EqualizerKey, Keys.Control | Keys.R, Keys.Up));
+    }
+
     public static IEnumerable<object[]> Presses()
     {
         foreach (var card in new[] { Card.None, Card.TooOld, Card.TooOldAndNothingInstalled, Card.NoneAndNothingInstalled })

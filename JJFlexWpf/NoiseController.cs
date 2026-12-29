@@ -248,7 +248,7 @@ namespace JJFlexWpf
         private string? _current;
 
         /// <summary>A computer engine this build has no factory for (none today), or that this computer cannot run at all (#768): refused, never a choice or the cursor.</summary>
-        private bool NeverTheCursor(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc } e && (e.Factory == null || NotOnThisComputer(e));
+        internal bool NeverTheCursor(string? id) => id != null && _catalog.Find(id) is { Side: DenoiseSide.Pc } e && (e.Factory == null || NotOnThisComputer(e));
 
         /// <summary>Which lever of <see cref="Current"/> the layer's arrows adjust; 0 is the primary lever.</summary>
         public int CurrentLeverIndex { get; private set; }
