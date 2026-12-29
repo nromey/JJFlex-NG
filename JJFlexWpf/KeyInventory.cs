@@ -1410,7 +1410,8 @@ public static class KeyInventory
             { ListName = Radios.Lexicon.Get("leader.help.name.noise_level_default") },
         new(NoiseLayerContext, "Noise layer", "Shift+Alt+] / Shift+Alt+[", "Next or previous noise preset",
             new[] { "preset", "presets", "next", "previous", "step", "apply" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "0", "Every computer engine off, and back",
+        // WORDING PLACEHOLDER (#1605): awaiting Codex.
+        new(NoiseLayerContext, "Noise layer", "0", "Every computer engine off, and back; on a setting with decimals, the start of a number",
             new[] { "zero", "computer", "off", "back", "bypass", "compare", "helping" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Space", "Say what noise reduction is active",
             new[] { "space", "active", "say", "what", "status", "which" }, "Radio", "DSP")

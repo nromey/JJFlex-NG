@@ -1309,6 +1309,14 @@ namespace Radios
                 return ValueLayerKeyResult.Closed;
             }
 
+            // On a value with decimals 0 begins a number, as every other digit
+            // does, because 0.7 is typed that way (#1605, ruled by Noel 2026-12-28
+            // 10:40). Before the host's keys and the jump, whose 0 it is on every
+            // other value. A 0 with nothing after it is a number like any other:
+            // Enter sets it, or says the range, and any other key drops it.
+            if (k == Keys.D0 && TypedTargetNow()?.Decimals == true && StartTyping(k))
+                return ValueLayerKeyResult.Handled;
+
             // Host-handled keys with the layer live: the universal slice jump
             // (#515). The host re-binds per-slice targets afterwards.
             if (_def.HostKeys != null && _def.HostKeys(k))
@@ -1528,8 +1536,9 @@ namespace Radios
         private string EntrySubject => Speech.SpeechSubject.ValueEntry("layer " + _def.Id);
 
         /// <summary>
-        /// Begin a number, where what is picked takes one. A lone 0 on the main
-        /// row never gets here: it is the jump to the centre. A digit the
+        /// Begin a number, where what is picked takes one. A 0 on the main row
+        /// gets here only on a value with decimals (#1605): on any other it is
+        /// the jump to the centre, or the host's own key. A digit the
         /// operator has moved a command onto stays that command.
         /// </summary>
         private bool StartTyping(Keys k)
@@ -1669,8 +1678,8 @@ namespace Radios
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Bare <c>0</c> never reaches this — it is the centre jump (#522) and
-        /// is handled above. <c>NumPad0</c> does reach it, deliberately: there
+        /// Bare <c>0</c> never reaches this — it is the centre jump (#522), or on
+        /// a value with decimals the start of a number, and is handled above. <c>NumPad0</c> does reach it, deliberately: there
         /// is no numpad binding in a value layer, because both NVDA and JAWS own
         /// the pad in their desktop layouts. Only keypad DIGIT key events are
         /// meant: with NumLock off the pad reports arrows, Home and End, which
