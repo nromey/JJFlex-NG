@@ -18,6 +18,16 @@ script refuses rather than stage a helper nobody else could rebuild.
   -Mode Check   at package time, on a build's output folder. Checks that every
                 file is there and is the one the pin records.
 
+  -Mode Source  at package time, for the zip we hand to testers. Writes the
+                pinned commit's whole source, from git archive, as
+                jjflex-wdsp-helper-source.zip at the top of the build's output
+                folder. The zip carries the program, so it carries the source
+                too, with no link that can go stale. Every file in it is compared
+                with the commit's own hash, because git archive passes files
+                through whatever filters this computer's git settings name.
+                Batch files keep the line endings a checkout gives them (CRLF,
+                the helper's .gitattributes): they do not run without.
+
 The pin is runtimes\win-x64\native\wdsp-helper-pin.txt. It holds the commit and
 the SHA-256 of the exe and of each notice, and it is tracked. Nothing in the
 output folder is believed: the SOURCE file there is compared with what the pin
@@ -44,16 +54,18 @@ EXIT CODES
   6  a copy failed, or a notice is not the text the pin records
   7  Check: a staged file is missing from the output
   8  Check: a file in the output is not the pinned one
+  9  Source: the source zip could not be made, or is not the whole commit
 
 Usage:
   stage-wdsp-helper.ps1 [-HelperRepo <folder>]
   stage-wdsp-helper.ps1 -Mode Check -OutputDir <build output>
+  stage-wdsp-helper.ps1 -Mode Source -OutputDir <build output> [-HelperRepo <folder>]
 
 The helper's repository is -HelperRepo, else the environment variable
 JJFLEX_WDSP_HELPER_REPO, else jjflex-wdsp-helper beside this one.
 #>
 param(
-  [ValidateSet('Stage', 'Check')] [string] $Mode = 'Stage',
+  [ValidateSet('Stage', 'Check', 'Source')] [string] $Mode = 'Stage',
   [string] $HelperRepo = '',
   [string] $OutputDir = '',
   [string] $NativeDir = ''
@@ -114,10 +126,10 @@ function Get-SourceText {
   return ($lines -join "`r`n") + "`r`n"
 }
 
+if ($Mode -ne 'Stage' -and (-not $OutputDir -or -not (Test-Path -LiteralPath $OutputDir))) {
+  Stop-Refused 1 @("no such build output folder: '$OutputDir'")
+}
 if ($Mode -eq 'Check') {
-  if (-not $OutputDir -or -not (Test-Path -LiteralPath $OutputDir)) {
-    Stop-Refused 1 @("no such build output folder: '$OutputDir'")
-  }
   $folder = Join-Path $OutputDir 'runtimes\win-x64\native'
   $missing = @($allFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $folder $_)) })
   if ($missing.Count -gt 0) {
@@ -134,17 +146,76 @@ if ($Mode -eq 'Check') {
   exit 0
 }
 
-# --- Stage ------------------------------------------------------------------
 if (-not $HelperRepo) { $HelperRepo = $env:JJFLEX_WDSP_HELPER_REPO }
 if (-not $HelperRepo) { $HelperRepo = Join-Path (Split-Path -Parent $root) 'jjflex-wdsp-helper' }
 
 # Windows PowerShell turns a native program's stderr into an error under 'Stop'.
 function Invoke-HelperGit {
   $ErrorActionPreference = 'Continue'
-  $out = & git -C $HelperRepo @args 2>$null
+  # A replacement ref would let another commit answer to the pinned one's name.
+  $out = & git --no-replace-objects -C $HelperRepo @args 2>$null
   return [pscustomobject]@{ Code = $LASTEXITCODE; Text = (@($out) -join "`n").Trim() }
 }
 
+# --- Source -----------------------------------------------------------------
+if ($Mode -eq 'Source') {
+  $sourceZip = Join-Path (Resolve-Path -LiteralPath $OutputDir).ProviderPath 'jjflex-wdsp-helper-source.zip'
+  try {
+    if (Test-Path -LiteralPath $sourceZip) { Remove-Item -LiteralPath $sourceZip -Force }
+    $listed = Invoke-HelperGit -c core.quotePath=false ls-tree -r $pin['commit']
+    if ($listed.Code -ne 0 -or -not $listed.Text) { throw "the pinned commit is not in $HelperRepo" }
+    $made = Invoke-HelperGit -c core.autocrlf=false archive --format=zip "--output=$sourceZip" $pin['commit']
+    if ($made.Code -ne 0) { throw 'git archive failed' }
+    $wanted = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($line in $listed.Text -split "`n") {
+      if ($line -notmatch '^\d+ blob ([0-9a-f]{40})\t(.+)$') { throw "not a file in the pinned commit: $line" }
+      $wanted[$Matches[2]] = $Matches[1]
+    }
+    $held = $wanted.Count
+    $sha1 = [System.Security.Cryptography.SHA1]::Create()
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    # git's name for a file's content: the SHA-1 of "blob <length>", a zero byte and the bytes.
+    $blobName = {
+      param([byte[]] $Content)
+      $head = [System.Text.Encoding]::ASCII.GetBytes("blob $($Content.Length)`0")
+      [void]$sha1.TransformBlock($head, 0, $head.Length, $null, 0)
+      [void]$sha1.TransformFinalBlock($Content, 0, $Content.Length)
+      $name = ([BitConverter]::ToString($sha1.Hash) -replace '-', '').ToLowerInvariant()
+      $sha1.Initialize()
+      return $name
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($sourceZip)
+    try {
+      foreach ($entry in $archive.Entries) {
+        $name = $entry.FullName
+        if ($name.EndsWith('/')) { continue }
+        if (-not $wanted.ContainsKey($name)) { throw "the zip holds a file the commit does not: $name" }
+        $memory = New-Object System.IO.MemoryStream
+        $stream = $entry.Open()
+        try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+        $content = $memory.ToArray()
+        $got = & $blobName $content
+        if ($got -cne $wanted[$name] -and $name -like '*.cmd') {
+          $got = & $blobName $latin1.GetBytes($latin1.GetString($content).Replace("`r`n", "`n"))
+        }
+        if ($got -cne $wanted[$name]) { throw "$name is not what the commit holds; look at this computer's git filters and attributes" }
+        [void]$wanted.Remove($name)
+      }
+    }
+    finally { $archive.Dispose(); $sha1.Dispose() }
+    if ($wanted.Count -gt 0) { throw "the zip leaves out $($wanted.Count) files of the commit, such as $(@($wanted.Keys)[0])" }
+  }
+  catch {
+    $why = $_.Exception.Message
+    Remove-Item -LiteralPath $sourceZip -Force -ErrorAction SilentlyContinue
+    Stop-Refused 9 @('the WDSP helper''s source could not be put in this build.', $why, ('Pinned commit: ' + $pin['commit']))
+  }
+  Write-Host ('WDSP helper source: ' + $held + ' files, commit ' + $pin['commit'])
+  exit 0
+}
+
+# --- Stage ------------------------------------------------------------------
 $exe = Join-Path $HelperRepo "build\x64-Release\$exeName"
 if (-not (Test-Path -LiteralPath $exe)) {
   Stop-Refused 2 @('the WDSP helper has not been built.', "Looked for $exe",

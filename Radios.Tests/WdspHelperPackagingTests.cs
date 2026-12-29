@@ -183,6 +183,90 @@ namespace Radios.Tests
             Assert.Empty(Directory.GetFiles(native));
         }
 
+        [Fact]
+        public void The_debug_zip_gets_the_helpers_source_before_it_is_made_and_refuses_without_it()
+        {
+            string text = Read("build-debug.bat").Replace("\r\n", "\n");
+            var source = Regex.Match(text, @"stage-wdsp-helper\.ps1"" -Mode Source -OutputDir ""%CD%\\%BIN_DIR%"" \|\| \(\n(?:    echo[^\n]*\n)+    exit /b 12\n\)");
+            Assert.True(source.Success, "build-debug.bat does not refuse with exit code 12 when the source is not there");
+            int manifest = text.IndexOf(@"%~dp0generate-install-manifest.ps1"" -OutputDir", StringComparison.Ordinal), notes = text.LastIndexOf(@"\build-debug-notes.ps1"" -Version", StringComparison.Ordinal);
+            int zipped = text.IndexOf(@"scripts\build-debug-zip.ps1"" -SourceDir", StringComparison.Ordinal);
+            Assert.True(source.Index < notes && notes < manifest && manifest < zipped, "the manifest is written again after everything is in the folder, then zipped");
+        }
+
+        /// <summary>The real script and real git, over a throwaway helper with a pin of its own.</summary>
+        [Fact]
+        public void Source_writes_the_whole_pinned_commit_and_refuses_anything_less()
+        {
+            string tree = Path.Combine(_scratch, "tree"), repo = Path.Combine(_scratch, "helper"), dest = Path.Combine(_scratch, "out");
+            string zip = Path.Combine(dest, "jjflex-wdsp-helper-source.zip");
+            foreach (string d in new[] { Path.Combine(tree, "scripts"), Path.Combine(tree, Native), Path.Combine(repo, "src"), dest }) Directory.CreateDirectory(d);
+            foreach (string f in new[] { "stage-wdsp-helper.ps1", "wdsp-helper-source-notice.txt" })
+                File.Copy(Path.Combine(Root, "scripts", f), Path.Combine(tree, "scripts", f));
+            string Commit()
+            {
+                Assert.Equal(0, Run("git", repo, "add", "-A").Exit);
+                var c = Run("git", repo, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "t");
+                Assert.True(c.Exit == 0, c.Output);
+                return Run("git", repo, "rev-parse", "HEAD").Output.Trim();
+            }
+            void PinTo(string commit) => File.WriteAllText(Path.Combine(tree, Native, "wdsp-helper-pin.txt"), "repository=https://example.invalid/helper\ncommit=" + commit + "\n"
+                + string.Concat(Staged.Where(f => !f.EndsWith("SOURCE.txt")).Select(f => f + "=" + Sha(f) + "\n")));
+            (int Exit, string Output) Source() => ScriptAt(tree, "-Mode", "Source", "-OutputDir", dest, "-HelperRepo", repo);
+
+            Assert.Equal(0, Run("git", repo, "init", "-q").Exit);
+            File.WriteAllText(Path.Combine(repo, "COPYING"), "licence");
+            File.WriteAllText(Path.Combine(repo, "src", "main.c"), "pinned\n");
+            File.WriteAllText(Path.Combine(repo, "build.cmd"), "@echo off\necho hello\n");
+            byte[] data = Enumerable.Range(0, 70000).Select(i => (byte)(i * 7 % 256)).ToArray();
+            File.WriteAllBytes(Path.Combine(repo, "model.bin"), data);
+            File.WriteAllText(Path.Combine(repo, ".gitattributes"), "*.cmd text eol=crlf\n");
+            string pinned = Commit();
+            File.WriteAllText(Path.Combine(repo, "src", "main.c"), "later\n");
+            string later = Commit();
+            PinTo(pinned);
+            // git answers with the later commit when asked for the pinned one, unless it is told not to.
+            Assert.Equal(0, Run("git", repo, "replace", pinned, later).Exit);
+            Assert.Equal("later", Run("git", repo, "show", pinned + ":src/main.c").Output.Trim());
+            var good = Source();
+            Assert.True(good.Exit == 0, good.Output);
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                Assert.Equal(new[] { ".gitattributes", "COPYING", "build.cmd", "model.bin", "src/main.c" }, archive.Entries.Select(e => e.FullName).Where(n => !n.EndsWith('/')).OrderBy(n => n, StringComparer.Ordinal));
+                using var reader = new StreamReader(archive.GetEntry("src/main.c")!.Open());
+                Assert.Equal("pinned\n", reader.ReadToEnd());
+                using var batch = new StreamReader(archive.GetEntry("build.cmd")!.Open());
+                Assert.Equal("@echo off\r\necho hello\r\n", batch.ReadToEnd());
+                using var model = new MemoryStream();
+                using (var from = archive.GetEntry("model.bin")!.Open()) from.CopyTo(model);
+                Assert.Equal(data, model.ToArray());
+            }
+
+            // A filter in this computer's git settings changes one source file on its way into the zip; so does a line ending rule.
+            string attributes = Path.Combine(_scratch, "attributes");
+            Assert.Equal(0, Run("git", repo, "config", "core.attributesFile", attributes.Replace('\\', '/')).Exit);
+            Assert.Equal(0, Run("git", repo, "config", "filter.review.smudge", "sed s/pinned/changed/").Exit);
+            foreach (string rule in new[] { "src/main.c filter=review\n", "*.c text eol=crlf\n" })
+            {
+                File.WriteAllText(attributes, rule);
+                var changed = Source();
+                Assert.True(changed.Exit == 9, rule + changed.Output);
+                Assert.Contains("src/main.c", changed.Output);
+                Assert.False(File.Exists(zip));
+            }
+            File.WriteAllText(attributes, "");
+            Assert.Equal(0, Source().Exit);
+
+            // A commit git leaves a file out of when it archives, then a commit that is not there. Neither leaves the last zip behind.
+            File.WriteAllText(Path.Combine(repo, ".gitattributes"), "src/main.c export-ignore\n");
+            PinTo(Commit());
+            Assert.Equal(9, Source().Exit);
+            Assert.False(File.Exists(zip));
+            PinTo(new string('a', 40));
+            Assert.Equal(9, Source().Exit);
+            Assert.False(File.Exists(zip));
+        }
+
         private static (int Exit, string Output) Script(params string[] args) => ScriptAt(Root, args);
 
         private static (int Exit, string Output) ScriptAt(string tree, params string[] args) =>

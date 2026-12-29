@@ -42,7 +42,7 @@ REM   9  NAS archive incomplete — this version has no bisectable copy
 REM  10  a helper script under scripts\ is missing — see PREFLIGHT below
 REM  11  the compiled help (JJFlexRadio.chm) is missing or stale — nothing was
 REM      zipped, archived or published. Run docs\help\build-help.bat.
-REM  12  the WDSP helper could not be staged, or is not in the build - nothing
+REM  12  the WDSP helper or its source is not in the build - nothing
 REM      was zipped, archived or published. See scripts\stage-wdsp-helper.ps1.
 REM
 REM NOTES FILE
@@ -352,6 +352,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-hel
     echo   Nothing was archived and nothing was published.
     exit /b 12
 )
+REM Its source goes inside the same zip (ruled 2026-12-28): who gets the program
+REM gets the source with it. Written into the build output, so the zip step
+REM below carries it like any other file.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" -Mode Source -OutputDir "%CD%\%BIN_DIR%" || (
+    echo.
+    echo REFUSING TO ZIP: the WDSP helper's source could not be put in the build.
+    echo   Nothing was archived and nothing was published.
+    exit /b 12
+)
 echo.
 
 REM ---------------------------------------------------------------------------
@@ -475,6 +484,15 @@ REM lock from a running app - was wrong. The real mechanism needs BOTH halves
 REM and neither on its own does it; see the header of that helper, which now
 REM carries the measurements. -ExecutionPolicy Bypass is required for the helper
 REM itself to run, exactly as for the NOTES helper above.
+REM The build wrote its manifest before the harness, BUILD-INFO.txt and the
+REM helper's source were added, and the app reports what is not listed as an
+REM unexpected file. Write it again over what the zip will really hold.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0generate-install-manifest.ps1" -OutputDir "%CD%\%BIN_DIR%" -Configuration Debug -Platform x64 || (
+    echo.
+    echo ERROR: writing install-manifest.json again failed. Nothing was zipped.
+    exit /b 5
+)
+
 echo Creating zip: %ZIP_PATH%
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build-debug-zip.ps1" -SourceDir "%CD%\%BIN_DIR%" -DestPath "%ZIP_PATH%"
 if errorlevel 1 (
