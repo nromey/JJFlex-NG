@@ -23,6 +23,7 @@ group needs-a-window | never | 0 | may build a window: run it through tools/desk
 
 JJFlexWpf.Tests.AccountWindowOverPickerTests : connecting
 JJFlexWpf.Tests.AdvancedDepthResetTests : noise-controls
+JJFlexWpf.Tests.AfterTheDropTests : connecting
 JJFlexWpf.Tests.AlertBufferSettingTests : speech-and-sounds
 JJFlexWpf.Tests.AlertDeviceGuardTests : speech-and-sounds
 JJFlexWpf.Tests.AlignedSwitchTests : noise-engines

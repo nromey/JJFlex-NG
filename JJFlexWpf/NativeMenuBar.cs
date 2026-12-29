@@ -680,6 +680,30 @@ public partial class NativeMenuBar : IDisposable
         SpeakAfterMenuClose(Radios.Lexicon.Get("connect.command_needs_radio"));
     }
 
+    /// <summary>Show Field Panel, on the ScreenFields menu: Home's field groups, shown or hidden, as the operator chose.</summary>
+    private void ToggleFieldPanel()
+    {
+        // With no radio on Home the panel's fields are of a radio that has
+        // gone. Refused, so the choice he made before stands for the next one.
+        if (_window.FieldPanelWaitsForARadio) { SpeakNoRadio(); return; }
+        var panel = _window.FieldsPanel;
+        bool newVisible = panel.Visibility != Visibility.Visible;
+        panel.Visibility = newVisible ? Visibility.Visible : Visibility.Collapsed;
+        _window.FieldsPanelUserVisible = newVisible;
+        // Traced because this menu item is the ONLY operator-facing control
+        // for the panel, so it is the first thing a "where did my fields go"
+        // investigation must be able to rule in or out. On 2026-09-01 it was
+        // suspected, wrongly, and the capture could not say (#500).
+        // The SaveFieldsPanelVisibleCallback?.Invoke that stood here was a
+        // no-op: the callback was never assigned anywhere. Deleted with it.
+        Tracing.TraceLine($"ScreenFields: Show Field Panel toggled to {newVisible}",
+            TraceLevel.Info);
+        EarconPlayer.ToggleTone(newVisible);
+        SpeakAfterMenuClose(newVisible
+            ? Radios.Lexicon.Get("settings.field_panel.shown")
+            : Radios.Lexicon.Get("settings.field_panel.hidden"));
+    }
+
     /// <summary>
     /// Record the operator's answer to "what may JJ Flexible do to this
     /// radio's profiles?" (#450, #451, #499, #501). Takes effect at the next
@@ -2885,25 +2909,8 @@ public partial class NativeMenuBar : IDisposable
 
         // === ScreenFields (Panel Navigation) ===
         var screenFields = AddPopup(bar, "Scree&nFields");
-        AddChecked(screenFields, "Show Field Panel", () =>
-        {
-            var panel = _window.FieldsPanel;
-            bool newVisible = panel.Visibility != Visibility.Visible;
-            panel.Visibility = newVisible ? Visibility.Visible : Visibility.Collapsed;
-            _window.FieldsPanelUserVisible = newVisible;
-            // Traced because this menu item is the ONLY operator-facing control
-            // for the panel, so it is the first thing a "where did my fields go"
-            // investigation must be able to rule in or out. On 2026-09-01 it was
-            // suspected, wrongly, and the capture could not say (#500).
-            // The SaveFieldsPanelVisibleCallback?.Invoke that stood here was a
-            // no-op: the callback was never assigned anywhere. Deleted with it.
-            Tracing.TraceLine($"ScreenFields: Show Field Panel toggled to {newVisible}",
-                TraceLevel.Info);
-            EarconPlayer.ToggleTone(newVisible);
-            SpeakAfterMenuClose(newVisible
-                ? Radios.Lexicon.Get("settings.field_panel.shown")
-                : Radios.Lexicon.Get("settings.field_panel.hidden"));
-        }, () => _window.FieldsPanel.Visibility == Visibility.Visible);
+        AddChecked(screenFields, "Show Field Panel", ToggleFieldPanel,
+            () => _window.FieldsPanel.Visibility == Visibility.Visible);
         AddSep(screenFields);
         AddWired(screenFields, "Noise Reduction and DSP\tCtrl+Shift+N",
             () => _window.FieldsPanel.ToggleCategory(0));
