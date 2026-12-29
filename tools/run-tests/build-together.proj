@@ -1,0 +1,15 @@
+<Project DefaultTargets="Build">
+  <!-- The app and both test projects as one build, so what they share is looked at
+       and built once. run-tests.py names the same three as PROJECT_FILES. -->
+  <ItemGroup>
+    <Tested Include="../../JJFlexRadio.vbproj" />
+    <Tested Include="../../Radios.Tests/Radios.Tests.csproj" />
+    <Tested Include="../../JJFlexWpf.Tests/JJFlexWpf.Tests.csproj" />
+  </ItemGroup>
+  <Target Name="Restore">
+    <MSBuild Projects="@(Tested)" Targets="Restore" BuildInParallel="true" />
+  </Target>
+  <Target Name="Build">
+    <MSBuild Projects="@(Tested)" Targets="Build" BuildInParallel="true" />
+  </Target>
+</Project>

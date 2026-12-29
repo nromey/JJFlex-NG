@@ -25,8 +25,8 @@ reason is printed), or its arguments were wrong.
 
 ## What it runs is what is in the checkout
 
-Every run starts with an ordinary build, which does little when nothing has
-changed. The run is refused when the build fails, or when a file changes while
+Every run starts with an ordinary build of all three as one
+(`build-together.proj`), which does little when nothing has changed. The run is refused when the build fails, or when a file changes while
 it builds. Like any such build, it goes by the time of a file: a file put back
 with an old date on it is not seen. Give it a new date, or clean first.
 

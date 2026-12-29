@@ -3,22 +3,24 @@
 # A class goes in needs-a-window unless it is known that it builds no window.
 #
 # group name | beside, alone or never | seconds when measured | what it covers
-group check-your-audio | beside | 68 | the Check Your Audio tool, sends and the audio chain checks
-group connecting | beside | 6 | discovery, the radio list, connecting, dropping, firmware and closing down
-group desk-harness | beside | 12 | the guard that keeps test windows off the desk, and the rules of tools/deskrun
-group facts-and-settings | beside | 15 | operators, settings files, saved facts, diagnostic logs, crash reports, updates, backup scripts
-group fix-tool | beside | 3 | the Fix tool: its runs, pages and reports
-group help-and-words | beside | 4 | help pages, the changelog, dialog names, and the rules that read the source
-group keys-and-tuning | beside | 11 | keys, the JJ key and its layers, Home fields, frequency entry, filters, modes, tuning steps
-group noise-controls | beside | 61 | the noise layer, menus, presets, favorites and remembered choices
-group noise-engines | beside | 164 | the noise reduction engines and the receive slots they run in
-group noise-helper | beside | 90 | the noise engine helper process, and whether an engine keeps up
-group speech-and-sounds | beside | 50 | what is said and when, the wording files, reminders, countdowns and warning sounds
-group takes-and-recordings | beside | 4 | takes, listening back, recorded contacts and slice recordings
-group transmit-audio | beside | 171 | the transmit sound chain: gate, equalizer, dynamics, JJ Clarity, the microphone path
-group transmit-fade | beside | 205 | one long measurement of the transmit fade, by itself because it is the longest test there is
-group transmit-safety | beside | 28 | the kill switch, push-to-talk, VOX, locks, limits on a held key, owed releases, refusals to transmit
-group alone-busy | alone | 149 | known to fail when the computer is busy
+group check-your-audio | beside | 49 | the Check Your Audio tool, sends and the audio chain checks
+group connecting | beside | 44 | discovery, the radio list, connecting, dropping, firmware and closing down
+group desk-harness | beside | 10 | the guard that keeps test windows off the desk, and the rules of tools/deskrun
+group facts-and-settings | beside | 52 | operators, settings files, saved facts, diagnostic logs, crash reports, updates, backup scripts
+group fix-tool | beside | 2 | the Fix tool: its runs, pages and reports
+group help-and-words | beside | 3 | help pages, the changelog, dialog names, and the rules that read the source
+group keys-and-tuning | beside | 96 | keys, the JJ key and its layers, Home fields, frequency entry, filters, modes, tuning steps
+group noise-controls | beside | 58 | the noise layer, menus, presets, favorites and remembered choices
+group noise-engines | beside | 145 | the noise reduction engines and the receive slots they run in
+group noise-helper | beside | 134 | the noise engine helper process, and whether an engine keeps up
+group nvidia-engine | beside | 143 | NVIDIA's noise reduction at work, on receive and transmit
+group nvidia-not-here | beside | 125 | what happens when NVIDIA's card or download is missing or goes away
+group speech-and-sounds | beside | 61 | what is said and when, the wording files, reminders, countdowns and warning sounds
+group takes-and-recordings | beside | 3 | takes, listening back, recorded contacts and slice recordings
+group transmit-audio | beside | 98 | the transmit sound chain: gate, equalizer, dynamics, JJ Clarity, the microphone path
+group transmit-fade | beside | 132 | one long measurement of the transmit fade, by itself because it is the longest test there is
+group transmit-safety | beside | 31 | the kill switch, push-to-talk, VOX, locks, limits on a held key, owed releases, refusals to transmit
+group alone-busy | alone | 56 | known to fail when the computer is busy
 group needs-a-window | never | 0 | may build a window: run it through tools/deskrun
 
 JJFlexWpf.Tests.AccountWindowOverPickerTests : connecting
@@ -215,13 +217,13 @@ JJFlexWpf.Tests.NoticeRepairThreeTests : speech-and-sounds
 JJFlexWpf.Tests.NoticeRepairTwoTests : speech-and-sounds
 JJFlexWpf.Tests.NvidiaFiguresTests : noise-engines
 JJFlexWpf.Tests.NvidiaLoaderTests : noise-engines
-JJFlexWpf.Tests.NvidiaNoiseEngineTests : noise-engines
-JJFlexWpf.Tests.NvidiaNotHereTests : noise-engines
+JJFlexWpf.Tests.NvidiaNoiseEngineTests : nvidia-engine
+JJFlexWpf.Tests.NvidiaNotHereTests : nvidia-not-here
 JJFlexWpf.Tests.NvidiaRealRuntimeTests : noise-engines
 JJFlexWpf.Tests.NvidiaRuntimeTests : noise-engines
-JJFlexWpf.Tests.NvidiaStandInTests : noise-engines
-JJFlexWpf.Tests.NvidiaSurfaceTests : noise-engines
-JJFlexWpf.Tests.NvidiaTransmitTests : noise-engines
+JJFlexWpf.Tests.NvidiaStandInTests : nvidia-not-here
+JJFlexWpf.Tests.NvidiaSurfaceTests : nvidia-engine
+JJFlexWpf.Tests.NvidiaTransmitTests : nvidia-engine
 JJFlexWpf.Tests.OfflineCatalogTests : noise-engines
 JJFlexWpf.Tests.OffsetFieldAnswerTests : keys-and-tuning
 JJFlexWpf.Tests.OffsetMarkRowTests : keys-and-tuning

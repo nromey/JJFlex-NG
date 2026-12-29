@@ -2,24 +2,24 @@
 # Every test class has exactly one line below. Add yours in alphabetical place.
 #
 # group name | beside, alone or never | seconds when measured | what it covers
-group alarms-and-meters | beside | 26 | alarms, the S meter, SWR, temperature and supply readings
-group check-your-audio | beside | 159 | the Check Your Audio tool, sends and the audio chain checks
-group connecting | beside | 28 | discovery, the radio list, connecting, dropping, firmware and closing down
-group facts-and-settings | beside | 85 | operators, settings files, saved facts, diagnostic logs, crash reports, updates, backup scripts
-group fix-tool | beside | 30 | the Fix tool: its runs, pages and reports
-group help-and-words | beside | 61 | help pages, the changelog, dialog names, and the rules that read the source
-group keys-and-tuning | beside | 121 | keys, the JJ key and its layers, Home fields, frequency entry, filters, modes, tuning steps
-group receive-audio | beside | 64 | the receive sound path, audio devices, gain, slice audio
-group sixty-meters-and-licence | beside | 7 | band tables, license classes, transmit lockout, 60 meters, repeater offset
-group smartlink | beside | 107 | SmartLink sign-in, registration, ports, routes and network checks
-group speech-and-sounds | beside | 126 | what is said and when, the wording files, reminders, countdowns and warning sounds
-group station-connect | beside | 38 | opening your station: guest slots, station profiles, saved layouts, who owns the radio
-group takes-and-recordings | beside | 142 | takes, listening back, recorded contacts and slice recordings
-group transmit-audio | beside | 76 | the transmit sound chain: gate, equalizer, dynamics, JJ Clarity, the microphone path
-group transmit-safety | beside | 41 | the kill switch, push-to-talk, VOX, locks, limits on a held key, owed releases, refusals to transmit
-group tune-and-power | beside | 33 | Tune, the antenna tuner, power settings and limits, unexpected carriers
+group alarms-and-meters | beside | 23 | alarms, the S meter, SWR, temperature and supply readings
+group check-your-audio | beside | 119 | the Check Your Audio tool, sends and the audio chain checks
+group connecting | beside | 26 | discovery, the radio list, connecting, dropping, firmware and closing down
+group facts-and-settings | beside | 62 | operators, settings files, saved facts, diagnostic logs, crash reports, updates, backup scripts
+group fix-tool | beside | 28 | the Fix tool: its runs, pages and reports
+group help-and-words | beside | 36 | help pages, the changelog, dialog names, and the rules that read the source
+group keys-and-tuning | beside | 87 | keys, the JJ key and its layers, Home fields, frequency entry, filters, modes, tuning steps
+group receive-audio | beside | 47 | the receive sound path, audio devices, gain, slice audio
+group sixty-meters-and-licence | beside | 3 | band tables, license classes, transmit lockout, 60 meters, repeater offset
+group smartlink | beside | 57 | SmartLink sign-in, registration, ports, routes and network checks
+group speech-and-sounds | beside | 102 | what is said and when, the wording files, reminders, countdowns and warning sounds
+group station-connect | beside | 43 | opening your station: guest slots, station profiles, saved layouts, who owns the radio
+group takes-and-recordings | beside | 99 | takes, listening back, recorded contacts and slice recordings
+group transmit-audio | beside | 52 | the transmit sound chain: gate, equalizer, dynamics, JJ Clarity, the microphone path
+group transmit-safety | beside | 48 | the kill switch, push-to-talk, VOX, locks, limits on a held key, owed releases, refusals to transmit
+group tune-and-power | beside | 24 | Tune, the antenna tuner, power settings and limits, unexpected carriers
 group alone-shared | alone | 3 | writes a file into the source tree that tests in every other group read
-group alone-busy | alone | 43 | known to fail when the computer is busy
+group alone-busy | alone | 42 | known to fail when the computer is busy
 
 Radios.Tests.AccessibilityChoicesHomeTests : facts-and-settings
 Radios.Tests.AccessibleNameTests : help-and-words

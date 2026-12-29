@@ -29,6 +29,7 @@ from test_times import seconds  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECTS = ("Radios.Tests", "JJFlexWpf.Tests")
 PROJECT_FILES = ("JJFlexRadio.vbproj",) + tuple("%s/%s.csproj" % (p, p) for p in PROJECTS)
+TOGETHER = "tools/run-tests/build-together.proj"  # builds PROJECT_FILES as one build
 LIST_NAME = "test-groups.txt"
 SLOW_LIST = "slow-tests.txt"
 SKIP_LIST = "skipped-tests.txt"
@@ -37,7 +38,7 @@ KINDS = ("beside", "alone", "never")
 NEVER_RUN = ("JJFlexWpf.Tests", "needs-a-window")  # the one group of the kind never
 DEFAULT_AT_ONCE = 12
 
-BUILD_LIMIT = 20 * 60  # seconds, for each project
+BUILD_LIMIT = 30 * 60  # seconds
 ASK_LIMIT = 5 * 60  # for a question to MSBuild, vstest or git
 STOP_LIMIT = 15  # for each way of stopping a process
 
@@ -324,13 +325,12 @@ def build(configuration, built):
     if os.path.exists(note):
         os.remove(note)
     before = sources()
-    for project_file in PROJECT_FILES:
-        say("Building %s." % project_file)
-        code, out, err = output_of(["dotnet", "build", project_file, "-c", configuration, "-p:Platform=x64",
-                                    "--disable-build-servers", "-nodeReuse:false", "--verbosity", "quiet"], BUILD_LIMIT)
-        if code != 0:
-            errors = sorted({line.strip() for line in out.splitlines() if ": error " in line})
-            raise Refused("%s did not build.\n%s" % (project_file, "\n".join(errors[:20]) or (out + err)[-2000:]))
+    say("Building %s." % ", ".join(PROJECT_FILES))
+    code, out, err = output_of(["dotnet", "build", TOGETHER, "-m", "-c", configuration, "-p:Platform=x64",
+                                "--disable-build-servers", "-nodeReuse:false", "--verbosity", "quiet"], BUILD_LIMIT)
+    if code != 0:
+        errors = sorted({line.strip() for line in out.splitlines() if ": error " in line})
+        raise Refused("The build failed.\n%s" % ("\n".join(errors[:20]) or (out + err)[-2000:]))
     changed = first_difference(before, sources())
     if changed:
         raise Refused("%s changed while the tests were being built. Run it again." % changed)
